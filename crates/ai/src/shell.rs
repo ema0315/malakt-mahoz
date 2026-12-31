@@ -54,6 +54,19 @@ pub enum Shell {
     Unix { program: String },
 }
 
+pub const PS_GUIDE: &str = "Write PowerShell syntax. bash and cmd syntax cannot be used.";
+pub const CMD_GUIDE: &str = "Write cmd syntax. Join commands with `&` or `&&`; `;` cannot join them. sh and PowerShell syntax cannot be used.";
+pub const WSL_GUIDE: &str = "This is a login shell inside Linux. Write bash syntax. PowerShell and cmd syntax cannot be used. Point to Windows files as /mnt/c/....";
+pub const SH_GUIDE: &str = "Write POSIX sh syntax. bash-only syntax (`[[ ]]`, arrays and so on) and PowerShell and cmd syntax cannot be used.";
+
+pub fn syntax_only(name: &str) -> String {
+    format!("Write {name} syntax. PowerShell and cmd syntax cannot be used.")
+}
+
+pub fn unlike_bash(name: &str) -> String {
+    format!("Write {name} syntax. Mind where it differs from bash. PowerShell and cmd syntax cannot be used.")
+}
+
 impl Shell {
     pub fn standard() -> Self {
         static STANDARD: std::sync::OnceLock<Shell> = std::sync::OnceLock::new();
@@ -212,34 +225,18 @@ impl Shell {
 
     pub fn guide(&self) -> String {
         match self {
-            Self::PowerShell { legacy: false, .. } => {
-                "PowerShell の書き方で書いてください。bash や cmd の書き方は使えません。".into()
-            }
-            Self::PowerShell { legacy: true, .. } => {
-                "PowerShell の書き方で書いてください。bash や cmd の書き方は使えません。\
-                 `&&` と `||` も使えないので、コマンドは `;` でつなぎ、前のコマンドの成功で分けるときは \
-                 `if ($?) { ... }` を使ってください。"
-                    .into()
-            }
-            Self::Cmd => "cmd の書き方で書いてください。コマンドは `&` や `&&` でつなぎ、`;` ではつなげません。\
-                 sh や PowerShell の書き方は使えません。"
-                .into(),
-            Self::Wsl { .. } => "Linux の中のログインシェルです。bash の書き方で書いてください。\
-                 PowerShell や cmd の書き方は使えません。Windows のファイルは /mnt/c/... で指します。"
-                .into(),
+            Self::PowerShell { legacy: false, .. } => PS_GUIDE.into(),
+            Self::PowerShell { legacy: true, .. } => format!(
+                "{PS_GUIDE} `&&` and `||` cannot be used either: join commands with `;`, and when the next command depends on the success of the previous one use `if ($?) {{ ... }}`."
+            ),
+            Self::Cmd => CMD_GUIDE.into(),
+            Self::Wsl { .. } => WSL_GUIDE.into(),
             Self::Unix { program } => {
                 let name = unix_name(program);
                 match name.as_str() {
-                    "bash" | "zsh" => format!(
-                        "{name} の書き方で書いてください。PowerShell や cmd の書き方は使えません。"
-                    ),
-                    "sh" | "dash" => "POSIX の sh の書き方で書いてください。bash だけの書き方\
-                         （`[[ ]]`、配列など）と、PowerShell や cmd の書き方は使えません。"
-                        .into(),
-                    _ => format!(
-                        "{name} の書き方で書いてください。bash と書き方が違うところに気をつけてください。\
-                         PowerShell や cmd の書き方は使えません。"
-                    ),
+                    "bash" | "zsh" => syntax_only(&name),
+                    "sh" | "dash" => SH_GUIDE.into(),
+                    _ => unlike_bash(&name),
                 }
             }
         }
@@ -1930,7 +1927,7 @@ mod tests {
             }
         );
         assert_eq!(wsl.label(), "WSL の Ubuntu");
-        assert!(wsl.guide().contains("bash の書き方"));
+        assert_eq!(wsl.guide(), WSL_GUIDE);
         assert_eq!(
             Shell::of_profile(&profile("pwsh", "PowerShell", Kind::Shell, "pwsh.exe")).label(),
             "PowerShell 7"
@@ -1958,7 +1955,7 @@ mod tests {
         assert_eq!(zsh.label(), "zsh");
         assert_eq!(zsh.mark(), "$");
         let fish = Shell::of_profile(&profile("fish", "fish", Kind::Shell, "/usr/bin/fish"));
-        assert!(fish.guide().contains("bash と書き方が違う"));
+        assert_eq!(fish.guide(), unlike_bash("fish"));
     }
 
     #[test]
@@ -2271,9 +2268,7 @@ mod tests {
 
     #[test]
     fn each_shell_tells_the_ai_how_to_write_commands() {
-        assert!(Shell::Cmd
-            .guide()
-            .starts_with("cmd の書き方で書いてください。"));
+        assert_eq!(Shell::Cmd.guide(), CMD_GUIDE);
         for program in ["bash", "/bin/zsh"] {
             let name = unix_name(program);
             assert_eq!(
@@ -2281,9 +2276,7 @@ mod tests {
                     program: program.into()
                 }
                 .guide(),
-                format!(
-                    "{name} の書き方で書いてください。PowerShell や cmd の書き方は使えません。"
-                )
+                syntax_only(&name)
             );
         }
         for program in ["sh", "/usr/bin/dash"] {
@@ -2291,7 +2284,7 @@ mod tests {
                 program: program.into()
             }
             .guide()
-            .starts_with("POSIX の sh の書き方で書いてください。"));
+            .starts_with(SH_GUIDE));
         }
         assert!(!Shell::PowerShell {
             program: "pwsh.exe".into(),

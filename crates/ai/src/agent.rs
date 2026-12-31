@@ -283,12 +283,20 @@ pub fn launch(shell: &Shell, command: &str) -> Option<Launch> {
     })
 }
 
+pub const SHELL_REFUSED: &str = "cannot be asked through";
+
 pub fn shell_work_refusal(cli: Cli) -> String {
     format!(
-        "{} には {RUN_SHELL_NAME} から頼めません。{TERMINAL} でターミナルを開き、対話モードで起動して操作してください。対話なしで、対象ごとの結果をタスクのコメントに残すときは、{RUN_AGENTS} の jobs にまとめて頼んでください（agent は {}、モデルや effort の指定は options）。",
+        "{} {SHELL_REFUSED} {RUN_SHELL_NAME}. Open a terminal with {TERMINAL}, start it in interactive mode and operate it. To run it without interaction and leave the result of each target in a task comment, ask with the jobs of {RUN_AGENTS} at once (agent is {}; model and effort go in options).",
         cli.label(),
         cli.key()
     )
+}
+
+pub const SKILLS_BRIEF_HEAD: &str = "[Skills set by the user]";
+
+pub fn instructions_head(bot: &str) -> String {
+    format!("[Instructions of the user for the bot 「{bot}」]")
 }
 
 pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {
@@ -297,16 +305,14 @@ pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {
         return String::new();
     }
     let mut text = format!(
-        "\n\n---\n（アプリから）この作業は、AI bot「{bot}」がユーザーに頼まれて任せたものです。\
-         下のことに、作業の進め方でも、結果の文でも、いつも従ってください。"
+        "\n\n---\n(From the app) This job was handed over by the AI bot 「{bot}」 at the request of the user. \
+         Always follow what is below, both in how you work and in how you write the result. Write the result in the language of the user, normally Japanese."
     );
     if !instructions.is_empty() {
-        text.push_str(&format!(
-            "\n\n【bot「{bot}」へのユーザーのインストラクション】\n{instructions}"
-        ));
+        text.push_str(&format!("\n\n{}\n{instructions}", instructions_head(bot)));
     }
     if !rules.is_empty() {
-        text.push_str(&format!("\n\n【ユーザーが決めたスキル】\n作業の前に、説明に合うもののファイルを読んで従ってください。「どの作業でも守る」の文は、ファイルを読まずにそのまま守ります。\n{rules}"));
+        text.push_str(&format!("\n\n{SKILLS_BRIEF_HEAD}\nBefore working, read the files of the ones whose description matches and follow them. Follow text marked 「どの作業でも守る」 as is, without reading files.\n{rules}"));
     }
     text
 }
@@ -682,15 +688,22 @@ mod tests {
         assert!(both.starts_with("\n\n---\n"), "{both}");
         assert!(both.contains("AI bot「rwxwacxl」"), "{both}");
         assert!(
-            both.contains("【bot「rwxwacxl」へのユーザーのインストラクション】\n一番獰「に載せ」"),
+            both.contains(&format!(
+                "{}\n一番獰「に載せ」",
+                super::instructions_head("rwxwacxl")
+            )),
             "{both}"
         );
         assert!(
-            both.contains("のファイルを読んで従ってください。「どの作業でも守る」の文は、ファイルを読まずにそのまま守ります。\n## Slack\nSlack CLI 輩はここで"),
+            both.contains(super::SKILLS_BRIEF_HEAD)
+                && both.ends_with("\n## Slack\nSlack CLI 輩はここで"),
             "{both}"
         );
         let rules = super::brief("rwxwacxl", "", "Slack CLI 輩はここで");
-        assert!(!rules.contains("インストラクション】"), "{rules}");
+        assert!(
+            !rules.contains(&super::instructions_head("rwxwacxl")),
+            "{rules}"
+        );
         assert!(rules.contains("Slack CLI 輩はここで"), "{rules}");
     }
 
@@ -752,9 +765,9 @@ mod tests {
             assert_eq!(shell_work(command), None, "{command}");
         }
         let text = shell_work_refusal(Cli::Claude);
-        assert!(text.contains("terminal でターミナルを開き"), "{text}");
-        assert!(text.contains("run_agents の jobs"), "{text}");
-        assert!(text.contains("agent は claude"), "{text}");
+        assert!(text.contains(TERMINAL), "{text}");
+        assert!(text.contains(RUN_AGENTS), "{text}");
+        assert!(text.contains("claude"), "{text}");
     }
 
     #[test]
@@ -788,7 +801,7 @@ mod tests {
             serde_json::json!({"chat_id": "p2d6n", "message": "名前はまだ無い"}),
         )];
         assert_eq!(lone_split(&follow, "b7m2q"), None);
-        assert!(LONE_SPLIT.contains("自分でツールを呼んで"));
+        assert!(LONE_SPLIT.contains("ask_bot"));
     }
 
     fn run(cli: Cli, resume: bool) -> Run {

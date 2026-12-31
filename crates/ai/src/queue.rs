@@ -2,9 +2,9 @@ use crate::route::{self, Moved, Route};
 use malakt_words::say;
 
 pub const STOPPED_NOTE: &str =
-    "ユーザーが、この前の依頼の実行を途中で止めました（会話には「中止しました。」と出ています）。\
-     その依頼の発言と、止めるまでに読んだ中身やツールの結果は、この会話に残っています。\
-     「さっきの」「読めてた？」のように前の依頼を指す発言には、それを読んで答えてください。";
+    "The user stopped the run of the previous request partway (the chat shows 「中止しました。」). \
+     The messages of that request and what was read and returned by tools before the stop remain in this chat. \
+     Answer messages that point back to it, such as 「さっきの」 or 「読めてた？」, by reading them.";
 
 const RECENT_LINES: usize = 6;
 const LINE_CHARS: usize = 300;
