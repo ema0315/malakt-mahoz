@@ -1001,7 +1001,7 @@ pub(crate) mod tests {
     fn a_bot_is_told_what_it_remembers_and_which_shell_runs_its_commands() {
         let bot = AiBot {
             memory: "q7xk2mvp".into(),
-            ..Default::default()
+            ..Desk::new().store.ai_bots().unwrap().remove(0)
         };
         let shell = Shell::standard();
         let note = app_note(&bot, &shell);
