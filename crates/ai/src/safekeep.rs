@@ -378,6 +378,149 @@ fn walk(
     unsure
 }
 
+const DISCARDS: [&str; 7] = [
+    "checkout", "clean", "reset", "restore", "rm", "stash", "switch",
+];
+
+#[derive(Debug, PartialEq, Eq)]
+struct Discard {
+    at: Vec<String>,
+    ignored: bool,
+}
+
+fn discard(args: &[String]) -> Option<Discard> {
+    let mut at = Vec::new();
+    let mut args = args.iter();
+    let verb = loop {
+        let arg = args.next()?;
+        if arg == "-C" {
+            at.push(args.next()?.clone());
+        } else if arg == "-c" {
+            args.next()?;
+        } else if !arg.starts_with('-') {
+            break arg.as_str();
+        }
+    };
+    let ignored = verb == "clean"
+        && args.any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(['x', 'X']));
+    DISCARDS.contains(&verb).then_some(Discard { at, ignored })
+}
+
+fn listed(status: &str) -> Vec<&str> {
+    let mut entries = status.split('\0');
+    let mut paths = Vec::new();
+    while let Some(entry) = entries.next() {
+        let Some((state, path)) = entry.split_at_checked(3) else {
+            continue;
+        };
+        paths.push(path);
+        if state.starts_with(['R', 'C']) {
+            paths.extend(entries.next());
+        }
+    }
+    paths
+}
+
+fn git(dir: &Path, wsl: Option<&str>, args: &[&str]) -> std::io::Result<Option<String>> {
+    let mut command = match wsl {
+        Some(distro) => {
+            let mut command = std::process::Command::new("wsl.exe");
+            command.args(["-d", distro, "--cd"]).arg(dir);
+            command.args(["--exec", "git"]);
+            command
+        }
+        None => {
+            let mut command = std::process::Command::new("git");
+            command.current_dir(dir);
+            command
+        }
+    };
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    let out = command.args(args).output()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    Ok(out.status.success().then_some(text))
+}
+
+fn changed(dir: &Path, wsl: Option<&str>, ignored: bool) -> std::io::Result<Vec<PathBuf>> {
+    let Ok(Some(up)) = git(dir, wsl, &["rev-parse", "--show-cdup"]) else {
+        return Ok(Vec::new());
+    };
+    let root = dir.join(up.trim());
+    let mut args = vec!["status", "--porcelain", "-z", "--untracked-files=all"];
+    if ignored {
+        args.push("--ignored");
+    }
+    let Some(status) = git(dir, wsl, &args)? else {
+        return Err(std::io::Error::other("git status"));
+    };
+    Ok(listed(&status)
+        .into_iter()
+        .map(|path| root.join(path))
+        .collect())
+}
+
+fn discarded(
+    places: &Places,
+    line: &str,
+    mut here: PathBuf,
+    depth: u8,
+) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for words in harm::parts(line) {
+        let Some(at) = harm::first_program(&words) else {
+            continue;
+        };
+        let name = harm::program(&words[at]);
+        let args = &words[at + 1..];
+        let plain: Vec<&str> = args
+            .iter()
+            .filter(|a| !a.starts_with('-'))
+            .map(String::as_str)
+            .collect();
+        if ["cd", "chdir", "pushd", "set-location"].contains(&name.as_str()) {
+            if let Some(to) = plain.first() {
+                here = places.path(&here, to);
+            }
+        } else if INSIDE.contains(&name.as_str()) && depth < 3 {
+            found.extend(discarded(
+                places,
+                &plain.join(" "),
+                here.clone(),
+                depth + 1,
+            )?);
+        } else if name == "git" {
+            if let Some(discard) = discard(args) {
+                let dir = discard
+                    .at
+                    .iter()
+                    .fold(here.clone(), |dir, to| places.path(&dir, to));
+                found.extend(changed(&dir, places.wsl, discard.ignored)?);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn changes(line: &str, dir: &Path, wsl: Option<&str>) -> Result<Vec<PathBuf>, String> {
+    let places = Places::of(wsl, line);
+    let mut paths = touched(line, dir, wsl);
+    let thrown = discarded(&places, line, dir.to_path_buf(), 0).map_err(not_kept)?;
+    for path in thrown {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
+fn not_kept(e: std::io::Error) -> String {
+    say!(
+        "変える前のコピーを取れなかったので、コマンドは実行していません: {e}",
+        e
+    )
+}
+
 fn spare(path: &Path) -> bool {
     let scratch = crate::stage::root(&std::env::temp_dir(), "");
     let text = path.to_string_lossy();
@@ -602,7 +745,7 @@ pub fn before(
     if makes_folder_without_mkdir(line) {
         return Err(MKDIR.to_owned());
     }
-    kept_in(&touched(line, dir, wsl), root)
+    kept_in(&changes(line, dir, wsl)?, root)
 }
 
 pub fn before_edit(file: &Path, root: Option<&Path>) -> Result<Option<PathBuf>, String> {
@@ -624,12 +767,7 @@ fn kept_in(paths: &[PathBuf], root: Option<&Path>) -> Result<Option<PathBuf>, St
         None if paths.is_empty() => Ok(None),
         None => Err(std::io::ErrorKind::NotFound.into()),
     };
-    kept.map_err(|e| {
-        say!(
-            "変える前のコピーを取れなかったので、コマンドは実行していません: {e}",
-            e
-        )
-    })
+    kept.map_err(not_kept)
 }
 
 pub fn before_typed(
@@ -645,7 +783,7 @@ pub fn before_typed(
     if overwrites(line, dir, wsl) == Some(TAKEN) {
         return Err(TAKEN.to_owned());
     }
-    kept_in(&touched(line, dir, wsl), root)
+    kept_in(&changes(line, dir, wsl)?, root)
 }
 
 pub fn note(folder: &Path) -> String {
@@ -785,6 +923,37 @@ mod tests {
         }
         assert!(inside(None).lost("~/k3v"));
         assert!(!inside(None).lost("k3v~"));
+    }
+
+    #[test]
+    fn the_git_commands_that_throw_changes_away_are_told_from_the_rest() {
+        let of = |line: &str| {
+            let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            discard(&words)
+        };
+        for line in [
+            "checkout -- q7x",
+            "reset --hard",
+            "restore .",
+            "stash",
+            "switch -f k3v",
+            "rm -f q7x",
+        ] {
+            assert_eq!(of(line).map(|d| d.ignored), Some(false), "{line}");
+        }
+        assert_eq!(of("clean -fdx").map(|d| d.ignored), Some(true));
+        assert_eq!(of("-C k3v -c a=b clean -fd").unwrap().at, ["k3v"]);
+        for line in ["status", "log --oneline", "commit -m reset", "-C k3v diff"] {
+            assert_eq!(of(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn every_path_of_the_status_of_git_is_read() {
+        assert_eq!(
+            listed(" M q7x\0?? 吾輩は 猫.txt\0R  w8r\0k3v\0"),
+            ["q7x", "吾輩は 猫.txt", "w8r", "k3v"]
+        );
     }
 
     #[test]
