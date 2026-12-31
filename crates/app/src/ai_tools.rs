@@ -464,10 +464,17 @@ impl MainView {
                 if let Some(folder) = path.parent() {
                     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
                 }
+                let root = malakt_ai::safekeep::root();
+                let kept = malakt_ai::safekeep::before_edit(&path, root.as_deref())?;
                 let manifest = archive::export_to_path(&self.db.read(cx).store, &path)
                     .map_err(|e| e.to_string())?;
                 cx.notify();
-                json!({"path": path.display().to_string(), "tasks": manifest.counts.tasks})
+                let mut made =
+                    json!({"path": path.display().to_string(), "tasks": manifest.counts.tasks});
+                if let Some(folder) = kept {
+                    made["copies"] = json!(malakt_ai::safekeep::note(&folder));
+                }
+                made
             }
             "import_data" => {
                 let path = malakt_ai::tools::expand_dir(required(args, "path")?);

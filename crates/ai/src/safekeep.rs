@@ -1,4 +1,8 @@
+#[cfg(feature = "desktop")]
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "desktop")]
+use std::sync::{Mutex, PoisonError};
 
 use malakt_words::say;
 
@@ -100,21 +104,72 @@ pub fn makes_folder_without_mkdir(line: &str) -> bool {
 struct Places<'a> {
     wsl: Option<&'a str>,
     home: Option<PathBuf>,
+    inside: Option<String>,
 }
 
-impl Places<'_> {
+fn after_home<'w>(word: &'w str, marks: &[&str]) -> Option<&'w str> {
+    marks.iter().find_map(|mark| {
+        let start = word.get(..mark.len())?;
+        if !start.eq_ignore_ascii_case(mark) {
+            return None;
+        }
+        let rest = &word[mark.len()..];
+        (rest.is_empty() || rest.starts_with(['/', '\\'])).then_some(rest)
+    })
+}
+
+#[cfg(feature = "desktop")]
+fn asked_home(distro: &str) -> Option<String> {
+    static HELD: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(home) = held.get(distro) {
+        return Some(home.clone());
+    }
+    let shell = crate::shell::Shell::Wsl {
+        distro: distro.to_owned(),
+    };
+    let spec = shell.spec("printf '%s' \"$HOME\"");
+    let Ok((Some(0), out, _)) = crate::shell::run(&spec) else {
+        return None;
+    };
+    let home = out.trim().to_owned();
+    if !home.starts_with('/') {
+        return None;
+    }
+    held.insert(distro.to_owned(), home.clone());
+    Some(home)
+}
+
+#[cfg(not(feature = "desktop"))]
+fn asked_home(_: &str) -> Option<String> {
+    None
+}
+
+impl<'a> Places<'a> {
+    fn of(wsl: Option<&'a str>, line: &str) -> Self {
+        let homeward = line.contains('~') || line.contains("$HOME");
+        Self {
+            wsl,
+            home: dirs::home_dir(),
+            inside: wsl.filter(|_| homeward).and_then(asked_home),
+        }
+    }
+
+    fn lost(&self, word: &str) -> bool {
+        self.wsl.is_some() && self.inside.is_none() && after_home(word, &["~"]).is_some()
+    }
+
     fn path(&self, here: &Path, word: &str) -> PathBuf {
         let word = word.trim_matches(',');
+        let homed = self
+            .inside
+            .as_ref()
+            .and_then(|home| after_home(word, &["~", "$HOME"]).map(|rest| format!("{home}{rest}")));
+        let word = homed.as_deref().unwrap_or(word);
         if let Some(home) = self.home.as_ref().filter(|_| self.wsl.is_none()) {
-            for mark in ["~", "$env:userprofile", "$home", "%userprofile%"] {
-                let start = word.get(..mark.len());
-                if !start.is_some_and(|start| start.eq_ignore_ascii_case(mark)) {
-                    continue;
-                }
-                let rest = &word[mark.len()..];
-                if rest.is_empty() || rest.starts_with(['/', '\\']) {
-                    return home.join(rest.trim_start_matches(['/', '\\']));
-                }
+            let marks = ["~", "$env:userprofile", "$home", "%userprofile%"];
+            if let Some(rest) = after_home(word, &marks) {
+                return home.join(rest.trim_start_matches(['/', '\\']));
             }
         }
         if let Some(distro) = self.wsl {
@@ -179,11 +234,7 @@ fn matches(pattern: &[char], name: &[char]) -> bool {
 }
 
 pub fn resolve(dir: &Path, word: &str, wsl: Option<&str>) -> PathBuf {
-    let places = Places {
-        wsl,
-        home: dirs::home_dir(),
-    };
-    places.path(dir, word)
+    Places::of(wsl, word).path(dir, word)
 }
 
 fn from_git_bash(word: &str) -> Option<String> {
@@ -196,10 +247,7 @@ fn from_git_bash(word: &str) -> Option<String> {
 }
 
 pub fn touched(line: &str, dir: &Path, wsl: Option<&str>) -> Vec<PathBuf> {
-    let places = Places {
-        wsl,
-        home: dirs::home_dir(),
-    };
+    let places = Places::of(wsl, line);
     let mut found = Vec::new();
     let unsure = walk(&places, line, dir.to_path_buf(), &mut found, 0);
     if unsure {
@@ -362,10 +410,7 @@ impl Plan {
 }
 
 pub fn overwrites(line: &str, dir: &Path, wsl: Option<&str>) -> Option<&'static str> {
-    let places = Places {
-        wsl,
-        home: dirs::home_dir(),
-    };
+    let places = Places::of(wsl, line);
     let mut plan = Plan {
         taken: Default::default(),
         folders: Default::default(),
@@ -461,7 +506,10 @@ fn check(
                 let path = places.path(&here, word);
                 path.to_string_lossy().contains(['$', '%', '`'])
             };
-            if unknown(into) || sources.iter().any(|s| unknown(s)) {
+            if unknown(into) || sources.iter().any(|s| unknown(s) || places.lost(s)) {
+                return Err(UNCLEAR);
+            }
+            if places.lost(into) {
                 return Err(UNCLEAR);
             }
             for word in sources {
@@ -717,6 +765,26 @@ mod tests {
         for to_agent in [true, false] {
             assert_eq!(typed("mv q7x.pdf w8r.pdf", to_agent), Err(TAKEN.to_owned()));
         }
+    }
+
+    #[test]
+    fn the_home_inside_wsl_is_read_as_the_folder_it_is() {
+        let inside = |home: Option<&str>| Places {
+            wsl: Some("zr4n"),
+            home: None,
+            inside: home.map(str::to_owned),
+        };
+        let known = inside(Some("/mnt/c/q7x"));
+        for word in ["~/k3v", "$HOME/k3v"] {
+            assert_eq!(
+                known.path(Path::new("/w8r"), word),
+                known.path(Path::new("/w8r"), "/mnt/c/q7x/k3v"),
+                "{word}"
+            );
+            assert!(!known.lost(word), "{word}");
+        }
+        assert!(inside(None).lost("~/k3v"));
+        assert!(!inside(None).lost("k3v~"));
     }
 
     #[test]
