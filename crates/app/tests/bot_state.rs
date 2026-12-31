@@ -121,7 +121,8 @@ fn usage_does_not_start_programs(cx: &mut gpui_kit::App) {
     usage::set_shell_run(Arc::new(|_, _| Err("名前はまだ無い。".into())), cx);
 }
 
-fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)) -> World {
+fn start_with(cx: &mut TestAppContext, mut store: Store, bots: (AiBot, AiBot, AiBot)) -> World {
+    ask_before_deleting(&mut store);
     cx.executor().allow_parking();
     let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
     let replies: Arc<Mutex<VecDeque<Value>>> = Arc::default();

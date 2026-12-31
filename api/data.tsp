@@ -292,7 +292,7 @@ op set_assignee_done(
 @writes
 op move_task(id: string, workspace_id: string | null): void;
 
-@doc("タスクを削除する。元に戻せないので、実行の前にユーザーに確認が出る。")
+@doc("タスクを削除する。元に戻せない。")
 @writes
 @confirm
 op delete_task(id: string): void;
@@ -341,7 +341,7 @@ op update_workspace(
   @minValue(0) index?: int32,
 ): void;
 
-@doc("ワークスペースを、サブワークスペースとタスクごと削除する。元に戻せないので、実行の前にユーザーに確認が出る。")
+@doc("ワークスペースを、サブワークスペースとタスクごと削除する。元に戻せない。")
 @writes
 @confirm
 op delete_workspace(id: string): void;
@@ -355,7 +355,7 @@ op update_person(
   workspace_ids?: string[],
 ): void;
 
-@doc("担当者を削除する。担当から外れるだけで、タスクは残る。元に戻せないので、実行の前にユーザーに確認が出る。")
+@doc("担当者を削除する。担当から外れるだけで、タスクは残る。元に戻せない。")
 @writes
 @confirm
 op delete_person(id: string): void;
@@ -371,7 +371,7 @@ op update_comment(
   resolved?: boolean,
 ): void;
 
-@doc("コメントを削除する。元に戻せないので、実行の前にユーザーに確認が出る。")
+@doc("コメントを削除する。元に戻せない。")
 @writes
 @confirm
 op delete_comment(id: string): void;
@@ -389,7 +389,7 @@ op reorder_tasks(ids: string[]): void;
 @localFiles
 op add_attachment(task_id: string, path: string): void;
 
-@doc("添付を削除する。元に戻せないので、実行の前にユーザーに確認が出る。")
+@doc("添付を削除する。元に戻せない。")
 @writes
 @confirm
 op delete_attachment(id: string): void;
@@ -398,7 +398,7 @@ op delete_attachment(id: string): void;
 @writes
 op issue_ticket(task_id: string, person_id?: string): void;
 
-@doc("タスクの、まだ使われていない完了チケットをすべて取り消す。元に戻せないので、実行の前にユーザーに確認が出る。")
+@doc("タスクの、まだ使われていない完了チケットをすべて取り消す。元に戻せない。")
 @writes
 @confirm
 op revoke_tickets(task_id: string): void;
@@ -1119,6 +1119,6 @@ op import_staged_artifacts(
   overwrite?: boolean,
 ): void;
 
-@doc("ほかの AI bot に、指示や質問を送る。ユーザーにほかの bot へ送るよう頼まれたときだけ使う。相手の bot は、自分のインストラクションと覚えたことに従って別の会話で実行し、終わったら返事を返す。bot_id は相手の bot で、list_ai_bots の id。message は相手に送る文。相手にはこの会話が見えないので、対象と、してほしいことを全部書く。ユーザーの指示は言い換えずに書き、ユーザーが言っていない禁止・条件・制限を追加しない。アプリは、頼んだもとのユーザーの発言を相手に添える。結果には、相手の返事と、その会話の ID の chat_id が付く。同じ会話の続きを送るときは、同じ bot_id とその chat_id を渡す。ユーザーは、その会話を別ウィンドウで見て、相手の bot に追加で指示できる。送る前の確認は出ない。1 回の返事でいくつもの bot に送ると、全部が同時に動く。bot_id を省くと、自分と同じ bot が別の会話で実行する。対象がいくつもある大きな作業を、リポジトリや検索の対象のような対象ごとに 2 つ以上に分けて同時に進めるときに、1 回の返事にまとめて呼ぶ。bot_id を省いた呼び出しが 1 回の返事に 1 つだけのときは、アプリが断る。対象が 1 つの作業は、分けずに自分で実行する。相手の bot がコマンドの実行・エージェントへの依頼・削除・取り込みをするときは、ユーザーに確認が出る。")
+@doc("ほかの AI bot に、指示や質問を送る。ユーザーにほかの bot へ送るよう頼まれたときだけ使う。相手の bot は、自分のインストラクションと覚えたことに従って別の会話で実行し、終わったら返事を返す。bot_id は相手の bot で、list_ai_bots の id。message は相手に送る文。相手にはこの会話が見えないので、対象と、してほしいことを全部書く。ユーザーの指示は言い換えずに書き、ユーザーが言っていない禁止・条件・制限を追加しない。アプリは、頼んだもとのユーザーの発言を相手に添える。結果には、相手の返事と、その会話の ID の chat_id が付く。同じ会話の続きを送るときは、同じ bot_id とその chat_id を渡す。ユーザーは、その会話を別ウィンドウで見て、相手の bot に追加で指示できる。送る前の確認は出ない。1 回の返事でいくつもの bot に送ると、全部が同時に動く。bot_id を省くと、自分と同じ bot が別の会話で実行する。対象がいくつもある大きな作業を、リポジトリや検索の対象のような対象ごとに 2 つ以上に分けて同時に進めるときに、1 回の返事にまとめて呼ぶ。bot_id を省いた呼び出しが 1 回の返事に 1 つだけのときは、アプリが断る。対象が 1 つの作業は、分けずに自分で実行する。相手の bot がコマンドの実行・エージェントへの依頼・取り込みをするときは、ユーザーに確認が出る。")
 @inAppOnly
 op ask_bot(message: string, bot_id?: string, chat_id?: string): void;

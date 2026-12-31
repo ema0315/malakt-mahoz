@@ -1029,7 +1029,13 @@ open class NativeTest : Screens() {
 
     private fun left() = ask(screen("list", "scope" to "all")).rows("rows").map { it.text("id") }
 
+    private fun askBefore(tool: String) {
+        val rule = json("operation" to tool, "level" to "ask").toString()
+        change("put", "kind" to "settings", "id" to "", "key" to "AiAutonomy", "value" to rule)
+    }
+
     private fun deleteAlways(talk: Talk) {
+        askBefore("delete_task")
         val task = write(CAT)
         askFor("delete_task", task)
         await("pc-ask")
@@ -1050,6 +1056,7 @@ open class NativeTest : Screens() {
     }
 
     @Test fun aKindThatIsAlwaysAllowedDoesNotAllowAnother() {
+        askBefore("delete_ai_bot")
         val other = change("new_bot").text("id")
         val talk = echoing()
         deleteAlways(talk)

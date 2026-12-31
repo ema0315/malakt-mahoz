@@ -861,3 +861,8 @@ pub fn level(
         });
     }
 }
+
+pub fn ask_before_deleting(store: &mut malakt_core::Store) {
+    let rule = r#"{"tools":{"delete_task":"ask"}}"#;
+    store.set_setting("ai.autonomy", Some(rule)).unwrap();
+}

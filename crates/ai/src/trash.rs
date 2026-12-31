@@ -153,9 +153,13 @@ pub fn run(args: &Value, recycle: &dyn Fn(&Path) -> Result<(), String>) -> Resul
     }
     if !failed.is_empty() {
         return Err(say!(
-            "ごみ箱へ移せませんでした。コマンドで消すと確認が出ます。\n{failed}\n移せたもの: {done}",
+            "ごみ箱へ移せませんでした。コマンドで消せます。\n{failed}\n移せたもの: {done}",
             failed = failed.join("\n"),
-            done = trashed.into_iter().chain(removed).collect::<Vec<_>>().join(", ")
+            done = trashed
+                .into_iter()
+                .chain(removed)
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     Ok(json!({"trashed": trashed, "removed": removed}).to_string())

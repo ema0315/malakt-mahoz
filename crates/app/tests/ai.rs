@@ -1192,12 +1192,28 @@ fn a_miscalled_tool_tells_the_bot_the_reason_and_the_user_a_plain_one(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn deleting_asks_first(cx: &mut TestAppContext) {
+fn deleting_a_task_does_not_ask(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = store
+        .create_task(None, &TaskDraft::titled("消さないで"))
+        .unwrap();
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+    world.tool("t1", "delete_task", json!({"id": task.id}));
+    world.reply(text_reply("削除しました。"));
+    say(cx, window, &pane, "消して");
+    wait(cx, "消して", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    assert!(all_tasks(cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn deleting_asks_first_when_the_rule_says_to_ask(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
         .create_task(None, &malakt_core::TaskDraft::titled("消さないで"))
         .unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
 
     world.tool("t1", "delete_task", json!({"id": task.id}));
     world.reply(text_reply("は時々我々を捕えて。"));
@@ -2415,6 +2431,7 @@ fn a_bot_asked_by_a_github_check_confirms_on_the_chat_in_front(cx: &mut TestAppC
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let world = start_keyed(cx, store, "k");
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     let task = watched_task(cx, 1440);
     set_pull(&world, pull("OPEN", json!([]), json!([])));
     tick(cx, 1);
@@ -2536,6 +2553,7 @@ fn the_periodic_check_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
     );
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     world.tool("t3", "delete_task", json!({"id": task}));
     say(cx, window, &pane, "を見た");
     assert!(read(cx, |s| s.pending.is_some()));
@@ -2758,13 +2776,11 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
     world.tool("t4", "delete_task", json!({"id": id}));
     world.reply(text_reply("を見た、実行しました。"));
     say(cx, window, &pane, "生というのは時");
-    wait(cx, "れてぷ", |s| s.pending.is_some());
+    wait(cx, "れてぷ", |s| !s.busy);
     assert!(read(cx, |s| s
         .shell
         .iter()
         .any(|l| l.text == "second-auto")));
-    click(cx, window, "ai-allow");
-    wait(cx, "れてぷ", |s| !s.busy);
     assert!(read(cx, |s| s.pending.is_none()));
     assert!(all_tasks(cx).is_empty());
 
@@ -6094,6 +6110,7 @@ fn busy_chat(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>
         .create_task(None, &TaskDraft::titled("消さないで"))
         .unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     world.tool("t1", "delete_task", json!({"id": task.id}));
     say(cx, window, &pane, "ャーニャー");
     assert!(read(cx, |s| s.busy && s.pending.is_some()), "泣いていた事");
@@ -6252,6 +6269,7 @@ fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut
         .create_task(None, &TaskDraft::titled("消さないで"))
         .unwrap();
     let world = start_keyed(cx, store, "k");
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     *world.slack.lock().unwrap() = "hang".into();
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
@@ -6288,6 +6306,7 @@ fn the_parallel_row_shows_only_the_bot_that_asked(cx: &mut TestAppContext) {
         .create_task(None, &TaskDraft::titled("消さないで"))
         .unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     world.tool("t1", "delete_task", json!({"id": task.id}));
     say(cx, window, &pane, "ャーニャー");
     world.route("CONTINUE");
@@ -13485,6 +13504,7 @@ fn busy_chat_with_helper(
         .create_task(None, &TaskDraft::titled("名前はまだ無い"))
         .unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     world.tool("t1", "delete_task", json!({"id": task.id}));
     say(cx, window, &pane, "ャーニャー");
     assert!(read(cx, |s| s.busy && s.pending.is_some()));
@@ -14483,6 +14503,7 @@ fn an_asked_bot_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
         .create_task(None, &TaskDraft::titled("古いメモ"))
         .unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     world.tool(
         "a1",
         "ask_bot",
@@ -15910,6 +15931,7 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
         .unwrap()
         .id;
     let world = start_keyed(cx, store, "sk-ant-1");
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     session(cx).update(cx, |s, cx| s.set_track(false, cx));
     let (window, view) = open(cx, size(px(2000.), px(2400.)));
     click(cx, window, "nav-all");
@@ -20289,6 +20311,7 @@ fn a_confirmation_of_one_bot_waits_while_another_bot_confirms(cx: &mut TestAppCo
         .unwrap();
     let helper = store.create_ai_bot("t7xq3hvk", "かったから").unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     let shared = session(cx);
     let first = cx.update(|cx| shared.read(cx).current_bot(cx).unwrap().id);
     world.tool("t1", "delete_task", json!({"id": task_a.id}));
@@ -20347,6 +20370,7 @@ fn a_task_removed_while_its_deletion_waits_fails_the_bot_call_and_the_reply_goes
         .create_task(None, &TaskDraft::titled("名前はまだ無い"))
         .unwrap();
     let (world, window, view, pane) = chat_with(cx, store, "k");
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     world.tool("t1", "delete_task", json!({"id": task.id}));
     world.reply(text_reply("しかもあとで聞くとそれは書生"));
     say(cx, window, &pane, "ャーニャー");

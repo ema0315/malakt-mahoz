@@ -395,7 +395,7 @@ op save_theme(name: string): void;
 @view
 op rename_theme(name: string, new_name: string): void;
 
-@doc("自分で保存したテーマを削除する。今の見た目は変わらない。元に戻せないので、実行の前にユーザーに確認が出る。")
+@doc("自分で保存したテーマを削除する。今の見た目は変わらない。元に戻せない。")
 @confirm
 @view
 op delete_theme(name: string): void;
