@@ -6,7 +6,7 @@ crates/app/src/mcp.rs	malakt-mahoz はロックされています。アプリを
 crates/app/src/mcp.rs	malakt-mahoz にはアクセスキーが必要です。アプリの設定の「アクセスキー」でキーを発行して、環境変数 MALAKT_MAHOZ_KEY（HTTP では Authorization: Bearer）で渡してください。
 crates/app/src/mcp.rs	アクセスキーが違うか、失効しています。アプリの設定の「アクセスキー」でキーを発行し直してください。
 crates/app/src/mcp.rs	タスク管理アプリ malakt-mahoz のタスク、ワークスペース、担当者、コメントを読み書きします。ID は list_workspaces、list_people、list_tasks で調べてから使ってください。日付は YYYY-MM-DD、時刻つきなら YYYY-MM-DD HH:MM で渡します。変更は undo で 1 つずつ元に戻せます（このサーバーが動いている間）。ユーザーが決めたスキルは list_ai_skills で一覧できます。enabled が true のスキルが description に合う作業では、ids を渡して中身を読み、従ってください。ワークスペースのスキルは、そのワークスペースとサブワークスペースのタスクを扱うときに従ってください。
-crates/app/src/mcp.rs	元に戻せないので、実行の前にユーザーに確認が出る。
+crates/app/src/mcp.rs	元に戻せない。
 crates/app/src/mcp.rs	undo で元に戻せる。
 crates/app/src/mcp.rs	MCP サーバーの番号を {} に書けませんでした: {error}
 crates/app/src/mcp.rs	直前に開いた

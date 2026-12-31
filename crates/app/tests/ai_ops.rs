@@ -191,7 +191,10 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_ai_saves_and_deletes_a_theme_and_changes_the_layout(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
+    let mut store = Store::open_in_memory().unwrap();
+    let rule = r#"{"tools":{"delete_theme":"ask"}}"#;
+    store.set_setting("ai.autonomy", Some(rule)).unwrap();
+    let world = start(cx, store);
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);
 
@@ -476,6 +479,8 @@ fn ai_changes_are_undone_one_call_at_a_time(cx: &mut TestAppContext) {
 fn the_ai_writes_its_own_skills(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let ws = store.create_workspace(None, "仕事").unwrap();
+    let rule = r#"{"tools":{"delete_ai_skill":"ask"}}"#;
+    store.set_setting("ai.autonomy", Some(rule)).unwrap();
     let world = start(cx, store);
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);

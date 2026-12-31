@@ -75,10 +75,9 @@ pub fn tool_list() -> Vec<Value> {
         .iter()
         .filter(|t| t.group == Group::Data && !t.in_app_only)
         .map(|t| {
-            let description = t.description.replace(
-                "元に戻せないので、実行の前にユーザーに確認が出る。",
-                "undo で元に戻せる。",
-            );
+            let description = t
+                .description
+                .replace("元に戻せない。", "undo で元に戻せる。");
             json!({"name": t.name, "description": description, "inputSchema": t.schema})
         });
     let own = api::tools()
