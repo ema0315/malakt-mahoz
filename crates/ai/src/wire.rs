@@ -373,7 +373,12 @@ fn readable(turns: &[Turn], media: Media, wire: Wire) -> Cow<'_, [Turn]> {
     Cow::Owned(turns.collect())
 }
 
-pub fn unread_files(turns: &[Turn], media: Media, wire: Wire) -> Vec<String> {
+pub fn unread_files(
+    turns: &[Turn],
+    media: Media,
+    wire: Wire,
+    model: &dyn Fn() -> String,
+) -> Vec<String> {
     let parts = match turns {
         [.., Turn::Files(parts), Turn::User(_)] => parts,
         [.., Turn::Tool { .. }, Turn::Files(parts)] => parts,
@@ -392,10 +397,10 @@ pub fn unread_files(turns: &[Turn], media: Media, wire: Wire) -> Vec<String> {
         let audio = part.mime.starts_with("audio/");
         (video || audio || part.mime == "application/pdf") && unread(part)
     });
-    asked.map(unread_notice).collect()
+    asked.map(|part| unread_notice(part, model)).collect()
 }
 
-fn unread_notice(part: &FilePart) -> String {
+fn unread_notice(part: &FilePart, model: &dyn Fn() -> String) -> String {
     let name = &part.name;
     #[cfg(feature = "desktop")]
     if part.mime.starts_with("video/")
@@ -407,7 +412,15 @@ fn unread_notice(part: &FilePart) -> String {
             command = crate::av::INSTALL
         );
     }
-    say!("「{name}」の中身は、このモデルに渡せませんでした。", name)
+    let model = model();
+    if model.is_empty() {
+        return say!("「{name}」の中身は、このモデルに渡せませんでした。", name);
+    }
+    say!(
+        "「{name}」の中身は、{model} に渡せませんでした。",
+        name,
+        model
+    )
 }
 
 fn inline_of(turns: &[Turn], media: Media) -> Vec<Vec<bool>> {
@@ -2038,11 +2051,14 @@ mod tests {
         let bytes = b"%PDF-1.4\nq7xk2mvp".to_vec();
         let part = shelf.put("h4nd.pdf", bytes).unwrap();
         let turns = [Turn::Files(vec![part]), Turn::User("z3pw".into())];
+        let model = || "q7xk2mvp".to_owned();
         assert_eq!(
-            unread_files(&turns, Media::All, Wire::Chat),
+            unread_files(&turns, Media::All, Wire::Chat, &model),
             Vec::<String>::new()
         );
-        assert_eq!(unread_files(&turns, Media::Images, Wire::Chat).len(), 1);
+        let told = unread_files(&turns, Media::Images, Wire::Chat, &model);
+        assert_eq!(told.len(), 1);
+        assert!(told[0].contains("q7xk2mvp"), "{told:?}");
     }
 
     #[test]
