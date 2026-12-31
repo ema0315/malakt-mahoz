@@ -860,6 +860,10 @@ impl Line for Seat {
         self.stop.unless(&|_| {}, move |_| line.see(&seer, &asked))
     }
 
+    fn named(&self, model: &str) -> String {
+        self.line.named(model)
+    }
+
     fn learn(&self, lack: Lack) -> bool {
         self.line.learn(lack)
     }

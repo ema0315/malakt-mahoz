@@ -371,6 +371,7 @@ paths が必要です	paths is required
 ほか {n} 件	{n} more
 このモデルは画像を受け付けないので、画像を外して送りました。	This model doesn't take images, so they were left out.
 「{name}」の中身は、このモデルに渡せませんでした。	This model couldn't be given what's in “{name}”.
+「{name}」の中身は、{model} に渡せませんでした。	{model} couldn't be given what's in “{name}”.
 画像を生成: {prompt}	Generate image: {prompt}
 ドキュメントのフォルダーがありません	There is no Documents folder
 会話が閉じられました	The chat was closed

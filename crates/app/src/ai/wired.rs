@@ -828,6 +828,15 @@ impl Line for Wired {
         known.ok().flatten().into_iter().flatten().collect()
     }
 
+    fn named(&self, model: &str) -> String {
+        let asked = model.to_owned();
+        let label = self.ask(async move |live, _, cx| {
+            live.read_with(cx, |s, _| s.model_label(&asked).to_string())
+                .map_err(gone)
+        });
+        label.unwrap_or_else(|_| model.to_owned())
+    }
+
     fn learn(&self, lack: Lack) -> bool {
         if self.provider != Provider::Local {
             return false;
