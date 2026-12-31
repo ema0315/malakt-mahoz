@@ -436,4 +436,33 @@ mod tests {
             });
         }
     }
+
+    #[test]
+    fn the_version_row_offers_the_newer_release_that_was_found() {
+        let mut s = malakt_core::Store::open_in_memory().unwrap();
+        let running = malakt_update::Running {
+            version: "1.2.20261209".into(),
+            commit: option_env!("MALAKT_COMMIT")
+                .filter(|commit| !commit.is_empty())
+                .map(str::to_owned),
+            early: false,
+        };
+        let found = malakt_update::Release {
+            version: "1.2.20270101".into(),
+            archive: "q7xk2mvp.ipa".into(),
+            archive_url: "https://q7xk2mvp.example/q7xk2mvp.ipa".into(),
+            sums_url: "https://q7xk2mvp.example/q7xk2mvp.sha256".into(),
+        };
+        native::release::keep(&mut s, &running, Some(&found)).unwrap();
+        s.set_setting(native::release::CHECKING, Some("1")).unwrap();
+        let ctx = Ctx::new(&s).unwrap();
+        let whole = settings(&ctx, "").unwrap();
+        let version = rows(&whole["pages"])
+            .iter()
+            .flat_map(|page| rows(&page["sections"]))
+            .flat_map(|section| rows(&section["rows"]))
+            .find(|row| row["id"] == "Version")
+            .unwrap();
+        assert_eq!(version["newer"]["url"], json!(found.archive_url));
+    }
 }

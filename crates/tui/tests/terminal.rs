@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use malakt_core::artifact::Kind;
 use malakt_core::prefs::TaskPref;
 use malakt_core::settings::LANGUAGE;
 use malakt_core::{door, home, lock, Scope, Status, Store, TaskDefaults, TaskDraft, TaskFilter};
@@ -2157,4 +2158,72 @@ fn the_date_of_a_workspace_is_written_at_the_right_of_the_home_screen() {
     let name = row.rfind("w5r8k").unwrap();
     assert!(row[name..].contains("2001"), "{row}");
     assert!(date.0 > row[..name].chars().count() + 20, "{row}");
+}
+
+#[test]
+fn the_heading_of_the_tasks_names_the_chosen_order() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    store.set_setting("tui.tasks.sort", Some("Title")).unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "並び順が出る", |s| {
+        s.contains("タイトル順")
+    });
+}
+
+#[test]
+fn a_long_home_scrolls_to_the_chosen_row() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let names: Vec<String> = (10..20).map(|n| format!("q7xk{n}")).collect();
+    for name in &names {
+        store.create_workspace(None, name).unwrap();
+    }
+    let last = store.workspaces().unwrap().pop().unwrap().name;
+    let terminal = desk.open_sized(140, 12);
+    wait(&terminal, "マウスを受け取る", |_| {
+        terminal.mouse_mode()
+    });
+    click(&terminal, place(&terminal, "ホーム"));
+    wait(&terminal, "ホームが開く", |s| s.contains("╭ ホーム"));
+    press(&terminal, &[PREFIX, "s"]);
+    wait(&terminal, "一覧だけになる", |s| {
+        !s.contains("Malakt Mahoz")
+    });
+    terminal.write("\x1b[B".repeat(12).into_bytes());
+    wait(&terminal, "選んだ行が出る", |s| s.contains(&last));
+}
+
+#[test]
+fn the_title_of_an_artifact_is_not_covered_by_its_time() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let title = "k3v8x1w5t2n6";
+    store
+        .create_artifact(None, title, Kind::Markdown, "吾輩は猫である。")
+        .unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "マウスを受け取る", |_| {
+        terminal.mouse_mode()
+    });
+    click(&terminal, place(&terminal, "アーティファクト"));
+    wait(&terminal, "一覧が開く", |s| {
+        s.contains("╭ アーティファクト")
+    });
+    wait(&terminal, "題が全部出る", |s| s.contains(title));
+}
+
+#[test]
+fn the_notices_pane_is_duplicated_beside_itself() {
+    let desk = Desk::new();
+    let terminal = desk.open();
+    wait(&terminal, "マウスを受け取る", |_| {
+        terminal.mouse_mode()
+    });
+    click(&terminal, place(&terminal, "通知"));
+    wait(&terminal, "通知が開く", |s| s.contains("╭ 通知"));
+    press(&terminal, &[PREFIX, "d"]);
+    wait(&terminal, "通知が2つになる", |s| {
+        s.matches("╭ 通知").count() == 2
+    });
 }

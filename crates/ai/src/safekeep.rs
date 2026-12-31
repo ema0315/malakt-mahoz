@@ -873,4 +873,16 @@ mod tests {
         assert_eq!(found("echo y9 > w8r.pdf"), [at("w8r.pdf")]);
         assert_eq!(found("cat q7x.pdf; ls"), Vec::<PathBuf>::new());
     }
+
+    #[test]
+    fn a_download_by_wget_onto_a_file_that_is_there_does_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("q7x.pdf"), "k3v8").unwrap();
+        let run = |name: &str| {
+            let line = format!("wget -O {name} https://q7xk2mvp.example");
+            before(&line, dir.path(), None, None)
+        };
+        assert!(run("q7x.pdf").is_err());
+        assert_eq!(run("w8r.pdf"), Ok(None));
+    }
 }

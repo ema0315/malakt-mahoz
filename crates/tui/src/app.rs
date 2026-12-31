@@ -5578,4 +5578,62 @@ mod tests {
             _ => panic!(),
         }
     }
+
+    struct SignedInUntilSignOut {
+        screen: std::thread::ThreadId,
+        out: std::sync::atomic::AtomicBool,
+    }
+
+    impl KeyStore for SignedInUntilSignOut {
+        fn read(&self, name: &str, _: &str) -> Result<Option<String>, String> {
+            use std::sync::atomic::Ordering;
+            if name != "chatgpt-account" {
+                return Ok(None);
+            }
+            if std::thread::current().id() != self.screen {
+                self.out.store(true, Ordering::SeqCst);
+            }
+            let account = json!({"host_id": "q7xk", "client_id": "w5hk", "refresh_token": "k92c"});
+            Ok((!self.out.load(Ordering::SeqCst)).then(|| account.to_string()))
+        }
+
+        fn write(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn remove(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn enter_on_a_signed_in_chatgpt_account_signs_it_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, inbox) = channel();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
+        app.keychain = Arc::new(SignedInUntilSignOut {
+            screen: std::thread::current().id(),
+            out: Default::default(),
+        });
+        let bot = app.bots[0].id.clone();
+        seat::choose_provider(&mut app.store, &bot, malakt_ai::Provider::ChatGpt).unwrap();
+        settings_at(&mut app, ai_rows::CHATGPT);
+        let account = |app: &App| {
+            let mut rows = app.listed.iter();
+            let row = rows.find(|row| row.key == ai_rows::CHATGPT).unwrap();
+            row.value.clone()
+        };
+        let signed_in = account(&app);
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.signing, Some(SigningIn::Out)));
+        let done = loop {
+            if let Msg::ChatGpt(done) = inbox.recv_timeout(Duration::from_secs(2)).unwrap() {
+                break done;
+            }
+        };
+        assert_eq!(done, Ok(()));
+        app.signed(done);
+        assert!(app.signing.is_none());
+        assert_ne!(account(&app), signed_in);
+    }
 }
