@@ -5896,6 +5896,10 @@ impl Render for BrowserPane {
     }
 }
 
+pub fn locked_page() -> &'static str {
+    say!("ロック中はページを開けません")
+}
+
 pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, String> {
     let action = args
         .get("action")
@@ -5926,7 +5930,7 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
             let url = url_arg()?;
             let id = terms
                 .update(cx, |terms, cx| terms.open_page_behind(url, cx))
-                .ok_or(say!("ロック中はページを開けません"))?;
+                .ok_or(locked_page())?;
             let name = args
                 .get("group")
                 .and_then(Value::as_str)

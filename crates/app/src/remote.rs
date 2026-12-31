@@ -51,6 +51,39 @@ pub(crate) const NOT_A_PAGE: &str = mark!("この URL は開けません");
 pub(crate) const LOCKED: &str = mark!("PC がロックされています");
 const TELL: Duration = Duration::from_millis(200);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    ViewOnly,
+    Closed,
+    NotAPage,
+    Locked,
+    Stopped,
+    Ended,
+    UsersTerminal,
+    NoSuchTool,
+    Lost,
+}
+
+impl Refusal {
+    pub fn headline(self) -> &'static str {
+        match self {
+            Self::ViewOnly => tell(VIEW_ONLY),
+            Self::Closed => tell(CLOSED),
+            Self::NotAPage => tell(NOT_A_PAGE),
+            Self::Locked => tell(LOCKED),
+            Self::Stopped => tell(tool::STOPPED),
+            Self::Ended => tell(tool::ENDED),
+            Self::UsersTerminal => tool::NOT_YOURS,
+            Self::NoSuchTool => tool::no_such_tool(),
+            Self::Lost => tell(tool::LOST),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        error.starts_with(self.headline())
+    }
+}
+
 pub type Find = Arc<dyn Fn(bool) -> Vec<IpAddr> + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
