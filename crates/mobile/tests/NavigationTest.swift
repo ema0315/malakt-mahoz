@@ -3573,6 +3573,8 @@ private let turnLimit = 120
         func answers() -> Int { views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-bot" }.count }
         await answered(talk)
         await seek("said-bot")
+        let replies = talk.history.filter { $0.text("kind") == "bot" }.count
+        await wait("bubble of the written answer gone") { answers() == replies }
         let earlier = answers()
         talk.writing = "\(first)\(first)"
         await wait("answer while it is written") { answers() > earlier }
