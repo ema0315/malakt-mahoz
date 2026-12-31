@@ -21338,3 +21338,44 @@ fn a_failed_send_goes_again_on_the_model_picked_after_it(cx: &mut TestAppContext
         assert!(asked.contains("q7xk1") && asked.contains(text), "{asked}");
     }
 }
+
+#[gpui_kit::test]
+fn the_periodic_check_switch_stays_flipped_after_closing_the_settings_and_after_a_restart(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp.sqlite3");
+    let launch = |cx: &mut TestAppContext| {
+        start_with(cx, Store::open(&path).unwrap());
+        open(cx, size(px(1600.), px(2000.)))
+    };
+    let shown =
+        |cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>, flip: bool| {
+            open_section(
+                cx,
+                window,
+                view,
+                malakt_mahoz::state::CustomizeSection::AiGithub,
+            );
+            if flip {
+                click(cx, window, "ai-watch");
+                cx.run_until_parked();
+            }
+            let mut on = None;
+            ui(cx, window, |window, _| {
+                on = window.find("ai-watch").checked();
+            });
+            click(cx, window, "dialog-close");
+            on.unwrap()
+        };
+
+    let (window, view) = launch(first);
+    let before = shown(first, window, &view, false);
+    assert_eq!(shown(first, window, &view, true), !before);
+    assert_eq!(shown(first, window, &view, false), !before);
+
+    let (window, view) = launch(second);
+    assert_eq!(shown(second, window, &view, false), !before);
+    assert_eq!(shown(second, window, &view, true), before);
+}
