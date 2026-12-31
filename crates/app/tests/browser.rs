@@ -2184,6 +2184,45 @@ fn downloads_show_in_the_header_with_a_count_where(cx: &mut TestAppContext, with
 }
 
 #[gpui_kit::test]
+fn downloads_in_a_row_finish_from_their_files_when_no_end_is_told(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    cx.update(|cx| cx.set_global(downloads::RenamesWhenDone(true)));
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let dir = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = ["q7xk2mvp", "w4n9zt3h", "c6nij8nr"]
+        .iter()
+        .map(|name| dir.path().join(name))
+        .collect();
+    for path in &paths {
+        world.send(
+            tab,
+            Event::Download(Note::Started {
+                url: "https://ij8nrifm.example/pdf".into(),
+                path: path.clone(),
+                ask: false,
+            }),
+        );
+        std::fs::write(path, [0u8; 8]).unwrap();
+    }
+    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    let items = saved_items(cx);
+    assert_eq!(items.len(), paths.len());
+    for item in items {
+        assert_eq!(item.state, downloads::State::Done, "{item:?}");
+        assert_eq!(item.received, 8);
+    }
+    assert_eq!(
+        cx.update(|cx| downloads::shared(cx).read(cx).activity()),
+        None
+    );
+}
+
+#[gpui_kit::test]
 fn a_failed_download_says_so(cx: &mut TestAppContext) {
     let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
