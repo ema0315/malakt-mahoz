@@ -15795,3 +15795,179 @@ every_place!(
     every_place_keeps_a_quote_of_a_reply_inside_its_round_corners,
     keeps_a_quote_of_a_reply_inside_its_round_corners_here
 );
+
+fn prefixed(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    ui(cx, window, |_, _| {});
+    cx.simulate_keystrokes(window, "ctrl-b");
+    ui(cx, window, |_, _| {});
+    cx.simulate_keystrokes(window, key);
+    ui(cx, window, |_, _| {});
+}
+
+fn pane_count(cx: &mut TestAppContext, panes: &Entity<MainView>) -> usize {
+    cx.update(|cx| panes.read(cx).layout.panes().len())
+}
+
+fn pick_new_pane(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    panes: &Entity<MainView>,
+    name: &str,
+) -> Entity<AiPane> {
+    cx.simulate_input(window, name);
+    cx.simulate_keystrokes(window, "enter");
+    ui(cx, window, |_, _| {});
+    cx.update(|cx| {
+        let panes = panes.read(cx);
+        assert!(panes.pane_pick.is_none());
+        panes.children[&panes.layout.focus()]
+            .read(cx)
+            .bot_pane
+            .clone()
+            .expect("bot のペイン")
+    })
+}
+
+fn said_by_keys(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    world: &World,
+    talks: &[&Entity<AiPane>],
+    text: &str,
+) -> Vec<bool> {
+    let sent = world.sent_count();
+    world.say_back("名前はまだ無い。");
+    ui(cx, window, |_, _| {});
+    cx.simulate_input(window, text);
+    cx.simulate_keystrokes(window, "enter");
+    let sessions: Vec<Entity<Session>> = cx.update(|cx| {
+        talks
+            .iter()
+            .map(|talk| talk.read(cx).session().clone())
+            .collect()
+    });
+    for _ in 0..200 {
+        cx.run_until_parked();
+        let idle = cx.update(|cx| sessions.iter().all(|s| !s.read(cx).busy));
+        if world.sent_count() > sent && idle {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(world.sent_count(), sent + 1, "{text}");
+    cx.update(|cx| {
+        sessions
+            .iter()
+            .map(|s| format!("{:?}", s.read(cx).items).contains(text))
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn typing_follows_the_pane_the_keys_move_to_in_the_bots_window(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, chat) = open_bots_window(cx);
+    set_bot(cx, &world.a.id);
+    let panes = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    ui(cx, window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx))
+    });
+
+    prefixed(cx, window, "v");
+    let right = pick_new_pane(cx, window, &panes, &world.b.name);
+    let talks = [&chat, &right];
+    assert_eq!(
+        said_by_keys(cx, window, &world, &talks, "q7xk1"),
+        [false, true]
+    );
+    prefixed(cx, window, "h");
+    assert_eq!(
+        said_by_keys(cx, window, &world, &talks, "y9fz2"),
+        [true, false]
+    );
+    prefixed(cx, window, "l");
+    assert_eq!(
+        said_by_keys(cx, window, &world, &talks, "w4kd3"),
+        [false, true]
+    );
+    prefixed(cx, window, "x");
+    assert_eq!(pane_count(cx, &panes), 1);
+    assert_eq!(said_by_keys(cx, window, &world, &[&chat], "m2pv4"), [true]);
+
+    prefixed(cx, window, "v");
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |_, _| {});
+    assert_eq!(pane_count(cx, &panes), 2);
+    prefixed(cx, window, "x");
+    assert_eq!(pane_count(cx, &panes), 1);
+    prefixed(cx, window, "-");
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |_, _| {});
+    prefixed(cx, window, "k");
+    assert_eq!(said_by_keys(cx, window, &world, &[&chat], "j8tn5"), [true]);
+}
+
+#[gpui_kit::test]
+fn typing_follows_the_pane_the_keys_move_to_beside_the_tasks(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    ui(cx, window, |window, cx| {
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    prefixed(cx, window, "v");
+    let right = pick_new_pane(cx, window, &view, &world.a.name);
+    let talks = [&right];
+    assert_eq!(said_by_keys(cx, window, &world, &talks, "q7xk1"), [true]);
+
+    let sent = world.sent_count();
+    prefixed(cx, window, "h");
+    cx.simulate_input(window, "y9fz2");
+    cx.simulate_keystrokes(window, "enter");
+    ui(cx, window, |_, _| {});
+    assert_eq!(world.sent_count(), sent);
+    prefixed(cx, window, "l");
+    assert_eq!(said_by_keys(cx, window, &world, &talks, "w4kd3"), [true]);
+    let session = cx.update(|cx| right.read(cx).session().clone());
+    assert!(!cx.update(|cx| format!("{:?}", session.read(cx).items).contains("y9fz2")));
+}
+
+#[gpui_kit::test]
+fn a_failed_reply_is_followed_by_a_new_send_and_the_chat_comes_back(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, chat) = open_bots_window(cx);
+    set_bot(cx, &world.a.id);
+    ui(cx, window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx))
+    });
+    assert_eq!(said_by_keys(cx, window, &world, &[&chat], "q7xk1"), [true]);
+
+    let shared = session(cx);
+    cx.simulate_input(window, "y9fz2");
+    cx.simulate_keystrokes(window, "enter");
+    wait(cx, "名前はまだ無い", |s| !s.busy);
+    ui(cx, window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx))
+    });
+    assert_eq!(said_by_keys(cx, window, &world, &[&chat], "w4kd3"), [true]);
+    let held = cx.update(|cx| shared.read(cx).chat_id().to_owned());
+
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let (window, chat) = open_bots_window(cx);
+    ui(cx, window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx))
+    });
+    assert_eq!(cx.update(|cx| shared.read(cx).chat_id().to_owned()), held);
+    assert_eq!(current_bot(cx), world.a.id);
+    assert_eq!(said_by_keys(cx, window, &world, &[&chat], "m2pv4"), [true]);
+    let items = cx.update(|cx| format!("{:?}", shared.read(cx).items));
+    for text in ["q7xk1", "y9fz2", "w4kd3", "m2pv4"] {
+        assert!(items.contains(text), "{text}: {items}");
+    }
+}
