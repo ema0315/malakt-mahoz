@@ -713,6 +713,11 @@ mod tests {
         })
     }
 
+    fn ask_before_deleting(s: &mut Store) {
+        let rule = json!({"operation": "delete_task", "level": "ask"});
+        malakt_core::autonomy::Autonomy::change_saved(s, &rule).unwrap();
+    }
+
     fn last_said(body: &Value) -> &str {
         let all = body["messages"].as_array().unwrap();
         all.last().unwrap()["content"].as_str().unwrap()
@@ -1086,6 +1091,7 @@ mod tests {
         let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
         let task = s.add_task_in(None, "w4n9zt").unwrap().id;
+        ask_before_deleting(&mut s);
         let user = answered(&id, work::Answer::Allow);
         let mut turn = 0;
         let done = respond(&mut s, chat, values, |_, body| {
@@ -1129,6 +1135,7 @@ mod tests {
         let (_dir, mut s, chat, values) = talking("fx7aes");
         let id = chat["id"].as_str().unwrap().to_owned();
         let task = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+        ask_before_deleting(&mut s);
         let user = answered(&id, work::Answer::Deny);
         let mut replies = vec![
             "名前はまだ無い。".to_owned(),
@@ -1169,8 +1176,7 @@ mod tests {
             .map(|(key, value)| (key.to_owned(), value.to_owned())),
         );
         let list = json!({"tool":"gh","args":{"args":["issue","list","-R","h3nd8wzr/y9fz3wqd"]}});
-        let merge =
-            json!({"tool":"gh","args":{"args":["pr","merge","7","-R","h3nd8wzr/y9fz3wqd"]}});
+        let merge = json!({"tool":"gh","args":{"explain":"q7xk2mvp","args":["pr","merge","7","-R","h3nd8wzr/y9fz3wqd"]}});
         let mut said = vec![
             "書生という人間".to_owned(),
             merge.to_string(),
@@ -1188,7 +1194,8 @@ mod tests {
         })
         .unwrap();
         let asked = user.join().unwrap();
-        assert_eq!(asked["text"], "gh pr merge 7 -R h3nd8wzr/y9fz3wqd");
+        let text = asked["text"].as_str().unwrap();
+        assert!(text.ends_with("gh pr merge 7 -R h3nd8wzr/y9fz3wqd"));
         assert_eq!(done["history"][2]["s"], "done");
         assert_eq!(done["history"][3]["t"], "書生という人間");
         assert!(!s.setting(&key(&id)).unwrap().unwrap().contains("z4w9tn6c"));
@@ -1215,10 +1222,15 @@ mod tests {
         let user = answered(&id, work::Answer::Deny);
         let mut replies = vec![
             "名前はまだ無い。".to_owned(),
-            json!({"tool":"gh","args":{"args":["issue","close","7"]}}).to_string(),
+            json!({"tool":"gh","args":{"explain":"q7xk2mvp","args":["issue","close","7"]}})
+                .to_string(),
         ];
         let done = respond(&mut s, original, values, |_, _| Ok(replies.pop().unwrap())).unwrap();
-        assert_eq!(user.join().unwrap()["text"], "gh issue close 7");
+        let asked = user.join().unwrap();
+        assert!(asked["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("gh issue close 7"));
         assert_eq!(done["history"][1]["s"], "denied");
     }
 
