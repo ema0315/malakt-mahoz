@@ -26834,6 +26834,25 @@ fn the_last_of_many_long_named_workspaces_and_tasks_is_reached_renamed_and_finis
         assert!(title.right() <= row.right(), "{title:?} {row:?}");
     });
     click(cx, window, ("title", 29usize));
+    for _ in 0..60 {
+        let mut seen = false;
+        ui(cx, window, |window, _| {
+            let panel = window.find("detail-panel").bounds();
+            seen = window
+                .try_find("to-completed")
+                .is_some_and(|e| e.visible() && e.bounds().bottom() <= panel.bottom());
+        });
+        if seen {
+            break;
+        }
+        ui(cx, window, |window, cx| {
+            window.scroll(
+                "detail-panel",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-60.))),
+                cx,
+            )
+        });
+    }
     click(cx, window, "to-completed");
     click(cx, window, "close-panel");
     assert_eq!(tab_counts(cx, &view), (29, 1));

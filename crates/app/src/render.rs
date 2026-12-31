@@ -10468,10 +10468,10 @@ impl MainView {
             col().gap_2().child(editor).children(s.wanting(false, cx))
         });
         let body = col()
-            .id("ai-editor-body")
             .max_h(px(520.))
             .overflow_y_scrollbar()
             .child(inner.flex_none().pr_3());
+        let body = col().id("ai-editor-body").child(body).test_support();
         self.dialog_as("dialog", px(560.), title, col().child(body), cx)
     }
 
