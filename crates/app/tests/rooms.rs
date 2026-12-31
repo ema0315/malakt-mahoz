@@ -266,6 +266,7 @@ impl Screen {
         };
         cx.update(|cx| {
             malakt_mahoz::init_with(Store::open_in_memory().unwrap(), config, cx);
+            db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store));
             let root = ai::shared(cx);
             let chat = root.read(cx).chat_id().to_owned();
             let talks = cx.global::<Talks>().clone();

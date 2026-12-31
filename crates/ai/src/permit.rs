@@ -228,11 +228,12 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
     );
     let lasting = harm == Harm::Lasting;
     let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
-    if lasting && nobody && !denied {
-        return Verdict::Refuse(unwatched(&run, name));
-    }
     if name == TRASH_FILES && lasting {
-        return match bulk(args) {
+        let bulk = bulk(args);
+        if nobody && (bulk || run.strict || !run.instructed) {
+            return Verdict::Refuse(unwatched(&run, name));
+        }
+        return match bulk {
             true => Verdict::Ask,
             false => Verdict::Run,
         };
@@ -296,30 +297,6 @@ fn unwatched(run: &Run, name: &str) -> &'static str {
 
 fn action(args: &Value) -> &str {
     args.get("action").and_then(Value::as_str).unwrap_or("")
-}
-
-pub fn warning(name: &str, args: &Value) -> Option<&'static str> {
-    let line = match name {
-        RUN_SHELL => args.get("command"),
-        TERMINAL if action(args) == "open" => args.get("command"),
-        TERMINAL if action(args) == "send" => args.get("text"),
-        _ => None,
-    }
-    .and_then(Value::as_str)?;
-    if harm(name, args) != Harm::Lasting {
-        None
-    } else if harm::deletes_files(line) {
-        Some(say!("ファイルを削除するコマンドです。元に戻せません。"))
-    } else {
-        Some(say!("ファイルや変更が消えることがあるコマンドです。"))
-    }
-}
-
-fn warned(name: &str, args: &Value, asked: String) -> String {
-    match warning(name, args) {
-        Some(warning) => format!("{warning}\n{asked}"),
-        None => asked,
-    }
 }
 
 pub fn question(store: &Store, name: &str, args: &Value, shell: &str) -> String {
@@ -402,12 +379,11 @@ fn question_built_in(store: &Store, name: &str, args: &Value, shell: &str) -> St
                 .get("command")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let asked = say!(
+            say!(
                 "次のコマンドを {shell} で実行します。\n{command}",
                 shell,
                 command
-            );
-            warned(name, args, asked)
+            )
         }
         #[cfg(feature = "desktop")]
         RUN_AGENT => {
@@ -532,10 +508,7 @@ pub fn terminal_question(
     lent: Option<&str>,
     named: Option<&str>,
 ) -> String {
-    malakt_words::built_in(|| {
-        let asked = terminal_question_built_in(args, typed, lent, named);
-        warned(TERMINAL, args, asked)
-    })
+    malakt_words::built_in(|| terminal_question_built_in(args, typed, lent, named))
 }
 
 fn terminal_question_built_in(
@@ -596,26 +569,6 @@ mod tests {
             relayed: false,
             always: false,
             ruled: None,
-        }
-    }
-
-    #[test]
-    fn a_card_for_a_command_that_loses_something_starts_by_saying_so() {
-        for (command, first) in [
-            (
-                "rm /q7xk2mvp/y9fz3wqd",
-                "ファイルを削除するコマンドです。元に戻せません。",
-            ),
-            (
-                "git reset --hard",
-                "ファイルや変更が消えることがあるコマンドです。",
-            ),
-            ("ls /q7xk2mvp", "次のコマンドを k3v で実行します。"),
-        ] {
-            let args = json!({ "command": command });
-            let text = question(&Store::open_in_memory().unwrap(), RUN_SHELL, &args, "k3v");
-            assert_eq!(text.lines().next(), Some(first), "{command}");
-            assert!(text.ends_with(command), "{command}");
         }
     }
 
@@ -871,7 +824,8 @@ mod tests {
             instructed: true,
             ..Run::default()
         };
-        assert!(refused(judge(routine, call(TRASH_FILES, &expected))).contains("ルーティン"));
+        assert_eq!(judge(routine, call(TRASH_FILES, &expected)), Verdict::Run);
+        assert!(refused(judge(routine, call(TRASH_FILES, &surprising))).contains("ルーティン"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

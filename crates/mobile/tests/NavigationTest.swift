@@ -2751,6 +2751,7 @@ private let turnLimit = 120
 
     private func shortcutProposal() async throws {
         try await errands("echo")
+        try await askBefore("delete_task")
         let proposal = "{\"tool\":\"delete_task\",\"args\":\(line(["id": task]))}"
         let proposed = await fault { try await m.errand(bot, proposal, within: 5) { _ in throw Failure("x9d3") } }
         check(proposed == "bot が許可を待っています。アプリで確認してください", "change that waits: \(proposed)")
@@ -3063,6 +3064,10 @@ private let turnLimit = 120
         await capture("attached-sent")
     }
 
+    private func askBefore(_ tool: String) async throws {
+        try await put("settings", "", "AiAutonomy", line(["operation": tool, "level": "ask"]))
+    }
+
     private func propose(_ talk: Talk, _ tool: String, _ id: String) async {
         talk.send("{\"tool\":\"\(tool)\",\"args\":\(line(["id": id]))}")
         await wait("question or answer", 120) { talk.asks != nil || !talk.running }
@@ -3075,6 +3080,8 @@ private let turnLimit = 120
     }
 
     private func allowed() async throws {
+        try await askBefore("delete_task")
+        try await askBefore("delete_ai_bot")
         let made = try await act("add_task", ["scope": "unfiled", "title": first]).selfID
         let next = try await act("add_task", ["scope": "unfiled", "title": second]).selfID
         let talk = try await talking("echo")
@@ -3091,6 +3098,7 @@ private let turnLimit = 120
     }
 
     private func refused() async throws {
+        try await askBefore("delete_ai_bot")
         let other = try await act("new_bot").selfID
         let talk = try await talking("echo")
         await propose(talk, "delete_ai_bot", other)

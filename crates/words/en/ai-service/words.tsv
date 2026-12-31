@@ -370,7 +370,7 @@ OS のファイルと、ドライブやホーム全体は、削除も上書き�
 paths が必要です	paths is required
 想定より多い {n} 個のファイルをごみ箱へ移します。	Move {n} files to the trash? That is more than expected.
 この PC に見つからないので、何も消していません。WSL の中のファイルはコマンドで消してください: {paths}	Not found on this PC, so nothing was removed. Use a command for files inside WSL: {paths}
-ごみ箱へ移せませんでした。コマンドで消すと確認が出ます。\n{failed}\n移せたもの: {done}	Couldn't move to the trash. Removing with a command asks first.\n{failed}\nMoved: {done}
+ごみ箱へ移せませんでした。コマンドで消せます。\n{failed}\n移せたもの: {done}	Couldn't move to the trash. You can remove it with a command.\n{failed}\nMoved: {done}
 ほか {n} 件	{n} more
 このモデルは画像を受け付けないので、画像を外して送りました。	This model doesn't take images, so they were left out.
 「{name}」の中身は、このモデルに渡せませんでした。	This model couldn't be given what's in “{name}”.
@@ -397,5 +397,3 @@ pages は「3」か「11-20」の形で指定してください	Give pages as "3
 「{name}」は {total} ページです	“{name}” has {total} pages
 画像は {model} が読みました。	{model} read the image.
 {model} が画像を読めませんでした。	{model} could not read the image.
-ファイルを削除するコマンドです。元に戻せません。	This command deletes files. It can't be undone.
-ファイルや変更が消えることがあるコマンドです。	This command can discard files or changes.

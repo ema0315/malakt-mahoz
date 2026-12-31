@@ -4582,7 +4582,9 @@ fn cli_guide() -> String {
                 Some(wsl) => format!("{scratch}（WSL からは {wsl}）"),
                 None => scratch,
             };
-            lines.push(format!("- {RUN_SHELL} で作る一時ファイルは {scratch} の中に作ります。この中のファイルは、絶対パスをそのまま書いた削除コマンドなら、削除の確認なしで消せます。"));
+            lines.push(format!(
+                "- {RUN_SHELL} で作る一時ファイルは {scratch} の中に作ります。"
+            ));
         }
     }
     lines.push(format!("- tmux や herdr は {TERMINAL} 内で操作します。opened_by が user の端末は、ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ使います。初回はアプリが確認します。"));

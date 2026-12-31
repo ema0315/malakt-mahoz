@@ -4260,6 +4260,7 @@ fn a_terminal_hears_the_confirmation_and_the_text_while_the_bot_answers(cx: &mut
     *task.lock().unwrap() = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let draft = malakt_core::TaskDraft::titled("吾輩は猫である");
+            ask_before_deleting(&mut db.store);
             db.store.create_task(None, &draft).unwrap().id
         })
     });
