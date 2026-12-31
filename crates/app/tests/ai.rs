@@ -12584,7 +12584,7 @@ fn an_edit_while_agents_still_run_reaches_the_bot_at_once(cx: &mut TestAppContex
     assert_eq!(read(cx, job_states), [JobState::Done, JobState::Running]);
     let last = world.sent().last().unwrap().2["messages"].to_string();
     assert!(
-        last.contains("2 泣いていた事だけは") && last.contains("書き直した"),
+        last.contains("2 泣いていた事だけは") && last.contains(malakt_ai::tools::REWRITTEN_HEAD),
         "{last}"
     );
 
