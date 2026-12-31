@@ -301,7 +301,12 @@ impl Talk {
                     asked.insert(at, scope.spawn(move || attempt(tools, &calls[at])));
                 }
             }
-            for (at, call) in calls.iter().enumerate() {
+            let mut order: Vec<usize> = (0..calls.len()).collect();
+            if order.len() > 1 {
+                order.sort_by_cached_key(|at| !tools.surprise(&calls[*at]).is_empty());
+            }
+            for at in order {
+                let call = &calls[at];
                 let asked = asked.remove(&at);
                 let done = if is_stopped() && asked.is_none() {
                     Err(Fault::Failed(STOPPED.into()))
@@ -524,8 +529,8 @@ fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
         Verdict::Refuse(why) => Err(Fault::Failed(why.into())),
         Verdict::Ask if permit::unexplained(&call.name, &call.args) => Err(Fault::Unexplained),
         Verdict::Ask if !tools.confirm(call) => Err(Fault::Denied),
-        Verdict::Run if run.hooked => unsurprised(tools, call),
-        Verdict::Ask | Verdict::Run => Ok(()),
+        Verdict::Run => unsurprised(tools, call),
+        Verdict::Ask => Ok(()),
     }
 }
 

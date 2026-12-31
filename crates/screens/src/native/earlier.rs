@@ -378,6 +378,7 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
                 enabled,
             };
             s.update_catch_rule(&id, &patch)?;
+            s.want_expects()?;
         }
     }
     Ok(id)

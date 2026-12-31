@@ -5,6 +5,9 @@ use malakt_ai::runs::{record, save};
 use malakt_words::say;
 use serde_json::json;
 
+pub const EXPECT_CATCH: &str = "expect.catch";
+pub const EXPECT_WATCH: &str = "expect.watch";
+
 fn named(s: &Store, ids: &[String]) -> Vec<Value> {
     let tasks = ids.iter().filter_map(|id| s.task(id).ok());
     tasks
@@ -98,12 +101,13 @@ pub fn repeat(
 
 pub fn caught(
     s: &mut Store,
-    values: Values,
+    mut values: Values,
     ask: impl FnOnce(&mut Store, Values, String) -> Result<Value>,
 ) -> Result<Value> {
     let Some(job) = s.take_catch()? else {
         return Ok(json!({}));
     };
+    values.insert(EXPECT_CATCH.into(), job.prompt.clone());
     let end = ask(s, values, malakt_core::catch::prompt(&job)).and_then(|chat| ended(&chat));
     let end = malakt_ai::runs::caught(s, &job, end.map_err(|why| why.to_string()))?;
     record(s, "catch", &[], end)?;

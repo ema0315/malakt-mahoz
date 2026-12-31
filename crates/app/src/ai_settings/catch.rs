@@ -305,8 +305,13 @@ impl AiSettings {
 
     fn patch_catch(&mut self, id: &str, patch: CatchPatch, cx: &mut Context<Self>) -> bool {
         let id = id.to_owned();
-        self.write_catch(cx, |s| s.update_catch_rule(&id, &patch))
-            .is_some()
+        let saved = self
+            .write_catch(cx, |s| s.update_catch_rule(&id, &patch))
+            .is_some();
+        if saved {
+            crate::ai::want_expects(cx);
+        }
+        saved
     }
 
     fn delete_catch(&mut self, id: &str, cx: &mut Context<Self>) {

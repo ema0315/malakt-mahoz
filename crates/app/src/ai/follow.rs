@@ -919,8 +919,18 @@ impl Session {
         place: String,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
+        Self::talk_expecting(this, message, place, None, cx).await
+    }
+
+    pub(super) async fn talk_expecting(
+        this: &Live,
+        message: String,
+        place: String,
+        expecting: Option<(Trigger, String)>,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
         let ended = this
-            .update(cx, |s, cx| s.begin_apart(message, place, cx))
+            .update(cx, |s, cx| s.begin_apart(message, place, expecting, cx))
             .map_err(gone)??;
         let done = ended.recv().await;
         let done = done.unwrap_or_else(|_| Err(say!("チャットが閉じられました").into()));
@@ -933,6 +943,7 @@ impl Session {
         &mut self,
         text: String,
         place: String,
+        expecting: Option<(Trigger, String)>,
         cx: &mut Context<Self>,
     ) -> Result<async_channel::Receiver<Result<(), String>>, String> {
         let talks = talks(cx).ok_or(say!("会話を始められませんでした"))?;
@@ -941,6 +952,13 @@ impl Session {
         let chat = malakt_core::new_id();
         self.db
             .update(cx, |db, _| talks.store.read(&mut db.store, &[&chat]))?;
+        if let Some((trigger, instruction)) = expecting {
+            self.db
+                .update(cx, |db, _| {
+                    db.store.start_expecting(&chat, trigger, &instruction)
+                })
+                .map_err(|why| why.to_string())?;
+        }
         talks.desk.lend(&chat, &self.conversation, tell);
         self.apart = Some(Apart {
             talks: talks.clone(),

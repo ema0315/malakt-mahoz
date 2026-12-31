@@ -3231,6 +3231,11 @@ impl AiPane {
                 )
             })
             .collect();
+        let asking = if autos {
+            host.autos_asking()
+        } else {
+            Vec::new()
+        };
         if running.is_empty()
             && failed.is_empty()
             && routing.is_empty()
@@ -3287,6 +3292,36 @@ impl AiPane {
                             this.open_task(id, window, cx);
                         }
                     }))
+                    .test_support(),
+            );
+        }
+        for (ix, (conv, text)) in asking.into_iter().enumerate() {
+            let answer = |id: &'static str, label: &'static str, decision: Decision| {
+                let (host, conv) = (host_entity.clone(), conv.clone());
+                let answered = cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    host.update(cx, |s, cx| s.answer_behind(&conv, decision, cx));
+                });
+                (button((id, ix)).label(label).small(), answered)
+            };
+            let (allow, allowed) = answer("ai-running-allow", say!("許可"), Decision::Allow);
+            let (deny, denied) = answer("ai-running-deny", say!("拒否"), Decision::Deny);
+            tray = tray.child(
+                col()
+                    .id(("ai-running-confirm", ix))
+                    .gap_2()
+                    .p_3()
+                    .rounded(feel::md())
+                    .border_1()
+                    .border_color(theme.primary)
+                    .bg(theme.background)
+                    .child(div().text_sm().child(text))
+                    .child(
+                        row()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(feel::gloss(allow.primary().on_click(allowed)))
+                            .child(feel::gloss(deny.on_click(denied))),
+                    )
                     .test_support(),
             );
         }
