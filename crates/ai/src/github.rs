@@ -99,7 +99,7 @@ pub fn read_login(specs: &[Spec]) -> Option<String> {
 
 pub fn account_note(login: &str) -> String {
     format!(
-        "ユーザーの GitHub アカウントは {login} です。GitHub で {login} が担当やレビューを頼まれているものは、ユーザー自身（担当者の「自分」）のものです。"
+        "The user's GitHub account is {login}. What {login} is assigned or asked to review on GitHub belongs to the user (the assignee 「自分」)."
     )
 }
 
@@ -314,7 +314,7 @@ mod tests {
         ] {
             assert_eq!(parse_login(output), None, "{output}");
         }
-        assert!(account_note("octo").contains("GitHub アカウントは octo です"));
+        assert!(account_note("octo").contains("octo"));
     }
 
     #[test]

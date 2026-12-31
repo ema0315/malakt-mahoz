@@ -158,7 +158,13 @@ fn a_message_in_its_own_thread_keeps_the_workspace_and_the_service() {
 
 #[test]
 fn a_thread_saved_without_the_talk_before_it_is_told_it_when_it_goes_on() {
-    let told = |message: &str| message.contains("スレッドの元の発言:\nあなた: 名前はまだ無い。");
+    let told = |message: &str| {
+        message.contains(&format!(
+            "{}\n{}名前はまだ無い。",
+            malakt_ai::tools::THREAD_ROOT_HEAD,
+            malakt_ai::tools::SAID_BY_YOU
+        ))
+    };
     let (tell, asked) = mpsc::channel();
     let mut talk = talking(move |body| {
         let last = last_said(body);

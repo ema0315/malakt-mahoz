@@ -376,7 +376,7 @@ mod tests {
             &talks,
             vec![call(wrong), call(args), "書生という人間".into()],
         );
-        assert!(last(&seen[1]).contains("「t6wy8k」との会話です"));
+        assert!(last(&seen[1]).contains(&peers::talk_with("t6wy8k")));
         let again = heard.recv().unwrap().1.to_string();
         assert!(again.contains("薄暗いじめじめ") && again.contains("ニャーニャー"));
         assert_eq!(done["history"][3]["chat"], chat);
@@ -394,7 +394,7 @@ mod tests {
         let lone = call(json!({"message": "薄暗い"}));
         let both = call(json!([{"message": "見当が"}, {"message": "どこで"}]));
         let (done, seen) = room.ask(&talks, vec![lone, both, "書生という人間".into()]);
-        assert!(last(&seen[1]).contains("分けて実行"));
+        assert!(last(&seen[1]).contains(peers::LONE_SPLIT));
         assert_eq!(heard.iter().take(2).count(), 2);
         let rows = done["history"].as_array().unwrap().iter();
         let replies: Vec<_> = rows

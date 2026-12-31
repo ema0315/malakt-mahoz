@@ -343,13 +343,13 @@ fn a_script_that_rebuilds_a_work_folder_does_not_ask_the_user() {
 #[test]
 fn work_for_an_agent_is_not_sent_through_the_shell() {
     let runs = [
-        (permit::Run::default(), "から頼めません"),
+        (permit::Run::default(), crate::agent::SHELL_REFUSED),
         (
             permit::Run {
                 automatic: true,
                 ..Default::default()
             },
-            "から頼めません",
+            crate::agent::SHELL_REFUSED,
         ),
         (
             permit::Run {
