@@ -2848,15 +2848,31 @@ fn the_periodic_check_runs_the_same_with_auto_run_on(cx: &mut TestAppContext) {
     set_pull(&world, pull("OPEN", json!([]), json!([])));
     tick(cx, 1);
     set_pull(&world, pull("CLOSED", json!([]), json!([])));
+    world.tool(
+        "t0",
+        "add_comment",
+        json!({"task_id": task, "body": "名前はまだ無い。"}),
+    );
     world.tool("t1", "delete_task", json!({"id": task}));
     world.tool("t2", "run_shell", json!({"command": "echo never"}));
     world.reply(text_reply("削除しました。"));
-    tick(cx, 60);
-    assert_eq!(world.sent().len(), 3);
+    cx.executor().advance_clock(Duration::from_secs(60 * 60));
+    wait(cx, "とんと見当がつかぬ", |s| s.pending.is_some());
+    assert!(comments_of(cx, &task)
+        .iter()
+        .any(|body| body == "名前はまだ無い。"));
+    assert_eq!(all_tasks(cx).len(), 1);
+    allow_the_delete(cx);
+    wait(cx, "とんと見当がつかぬ", |s| {
+        !s.busy && world.sent().len() == 4
+    });
+    assert!(read(cx, |s| s.pending.is_none()));
     assert!(all_tasks(cx).is_empty());
     let sent = world.sent();
-    let ran = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_eq!(sent.len(), 4);
+    let ran = &sent[3].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
     assert_ne!(ran["is_error"], true, "{ran}");
+    assert!(ran["content"].as_str().unwrap().contains("never"), "{ran}");
 }
 
 fn type_line(cx: &mut TestAppContext, window: AnyWindowHandle, line: &str) {
@@ -6835,10 +6851,8 @@ fn stopping_tells_the_bot_about_unread_messages(cx: &mut TestAppContext) {
         .last()
         .unwrap()
         .to_string();
-    assert!(
-        last.contains("「吾輩は猫であ？」は、止めたので読んでいません"),
-        "{last}"
-    );
+    let told = malakt_ai::queue::unread_note("吾輩は猫であ？");
+    assert!(last.contains(&told), "{last}");
     assert!(!unread(cx), "ャーニャー泣いていた事だ");
 }
 
