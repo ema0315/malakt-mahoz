@@ -1717,6 +1717,65 @@ fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.error.clone()), None);
 }
 
+#[gpui_kit::test]
+fn a_bot_in_the_sidebar_picks_its_pane_in_a_bots_window_of_another_process(
+    cx: &mut TestAppContext,
+) {
+    use malakt_core::panes::Dir;
+    let world = start(cx);
+    let (first, a, b) = (
+        world.first.id.clone(),
+        world.a.id.clone(),
+        world.b.id.clone(),
+    );
+    let (main, view) = open(cx);
+    let order: Vec<String> =
+        cx.update(|cx| view.read(cx).bots.iter().map(|b| b.id.clone()).collect());
+    let row = |id: &str| {
+        order
+            .iter()
+            .position(|b| b == id)
+            .expect("左のメニューの行")
+    };
+    set_bot(cx, &a);
+    let mut child = start_child(cx, &world);
+    let bots = child.update(|cx| {
+        malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Bots, cx).unwrap();
+        cx.windows()[0]
+    });
+    cx.run_until_parked();
+    let (chat, _) = bots_window_panes(&mut child, bots);
+    let panes = child
+        .update_window(bots, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    let (left, right) = child
+        .update_window(bots, |_, window, cx| {
+            panes.update(cx, |p, cx| {
+                let right = p.split_pane(Dir::Right, window, cx);
+                p.pane_pick = None;
+                p.put_bot_in_pane(right, &b, window, cx);
+                (p.primary, right)
+            })
+        })
+        .unwrap();
+    child.update(|cx| panes.update(cx, |p, cx| p.focus_pane(left, cx)));
+    ui(&mut child, bots, |_, _| {});
+    ui(cx, main, |window, _| window.activate_window());
+
+    click(cx, main, ("bot", row(&b)));
+    ui(&mut child, bots, |_, _| {});
+    assert_eq!(child.update(|cx| panes.read(cx).layout.focus()), right);
+    assert_eq!(window_bots(&mut child, &panes), [a.clone(), b.clone()]);
+
+    ui(cx, main, |window, _| window.activate_window());
+    click(cx, main, ("bot", row(&first)));
+    ui(&mut child, bots, |_, _| {});
+    assert_eq!(window_bots(&mut child, &panes), [a, first]);
+    assert_eq!(read(cx, |s| s.error.clone()), None);
+}
+
 fn tray_rows(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
