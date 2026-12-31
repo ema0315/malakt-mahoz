@@ -41,9 +41,9 @@ pub const REPEAT_PLACE: &str = "定期実行（ユーザーは画面を見てい
 fn alone(commands: bool) -> &'static str {
     if commands {
         "コマンドとエージェントの CLI は、確認なしで使えます。\
-         どのツールで動かすかは、ユーザーが決めたスキルに従ってください。削除はできません。"
+         どのツールで動かすかは、ユーザーが決めたスキルに従ってください。"
     } else {
-        "どのツールで動かすかは、ユーザーが決めたスキルに従ってください。削除はできません。"
+        "どのツールで動かすかは、ユーザーが決めたスキルに従ってください。"
     }
 }
 
@@ -620,7 +620,7 @@ mod tests {
         assert!(!job.message(false).contains("コマンドとエージェントの CLI"));
         for told in [job.message(true), job.message(false)] {
             assert!(told.contains("「w4n9zt」（id: x6r82k）"));
-            assert!(told.contains("add_comment") && told.contains("削除はできません"));
+            assert!(told.contains("add_comment"));
             assert!(told.ends_with("指示: 名前はまだ無い。\n"));
         }
     }

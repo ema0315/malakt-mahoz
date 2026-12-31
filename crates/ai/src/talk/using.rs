@@ -507,7 +507,7 @@ fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
         return Err(Fault::Failed(crate::agent::shell_work_refusal(cli)));
     }
     let verdict = permit::judge(run, asked);
-    let watched = !run.automatic && !run.instructed;
+    let watched = !run.instructed;
     let refused = matches!(verdict, Verdict::Refuse(_));
     if !refused && watched && asked.ruled.is_none() {
         if let Some(why) = trash_instead(tools, call) {

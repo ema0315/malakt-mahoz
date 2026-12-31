@@ -240,11 +240,11 @@ fn a_tool_the_run_may_not_use_is_refused_without_asking() {
         allow: true,
         ..Mock::default()
     };
-    let calls = [("delete_task", json!({}))];
+    let calls = [("set_appearance", json!({}))];
     let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
     assert!(tools.asked.lock().unwrap().is_empty());
     assert!(tools.ran.lock().unwrap().is_empty());
-    assert!(results(&turns)[0].0.contains("定期チェックからは"));
+    assert!(results(&turns)[0].1);
 }
 
 #[test]

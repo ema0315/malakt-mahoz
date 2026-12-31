@@ -180,7 +180,6 @@ impl Errands {
             let message = catch::prompt(&job);
             let run = permit::Run {
                 automatic: true,
-                caught: true,
                 ..Default::default()
             };
             self.ask(minds, &bot, message, catch::PLACE, run, Errand::Catch(job));

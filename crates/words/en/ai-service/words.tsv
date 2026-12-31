@@ -148,9 +148,6 @@ OpenAI 互換	OpenAI-compatible
 ワークスペース「{name}」を、サブワークスペースとタスクごと削除します。元に戻せません。	Delete the workspace "{name}" with its sub-workspaces and tasks? This can't be undone.
 タスク（ID: {id}）を削除します。元に戻せません。	Delete the task (ID: {id})? This can't be undone.
 タスク「{title}」を削除します。元に戻せません。	Delete the task "{title}"? This can't be undone.
-定期チェックからは、タスクの削除とコマンドの実行はできません	Regular checks can't delete tasks or run commands
-外部通知からの実行では、削除とコマンドの実行はできません	Runs started by external notifications can't delete or run commands
-定期実行とルーティンからは、削除と取り込みはできません	Scheduled runs and routines can't delete or import
 ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください	Terminals opened by the user can only be used from the chat the user is viewing. Use open to open your own terminal
 アプリが自動で始めた実行からは、画面と設定は変えられません	Runs started automatically by the app can't change the screen or settings
 毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください	Daily check-ins can only use tools that read. Write any changes you recommend as suggestions to the user
@@ -358,10 +355,10 @@ bot が返事を書かずに終わりました。続きを頼んでも返事が�
 再試行中: 接続の失敗	Retrying: connection failed
 再試行中	Retrying
 ChatGPT が {name} を受け付けなかったので、指定を外して送りました。	ChatGPT did not accept {name}, so the message was sent without it.
-確認できる人がいない実行では、ページの削除や、ファイルとクリップボードの送信はできません	A run nobody can confirm can't delete on a page or send it files or the clipboard
 ページのツール {name} に、次の中身を送ります。\n{paths}	This content will be sent to the page tool {name}.\n{paths}
 PC のクリップボード	The PC's clipboard
 確認のあとでクリップボードが変わったので、送っていません。もう一度呼んで、確認を取り直してください	The clipboard changed after you were asked, so nothing was sent. Call again to ask again
+確認できる人がいない実行では、想定より大幅に多いファイルは削除できません	In a run with no one to confirm, far more files than expected can't be deleted
 確認のあとでページが変わったので、送っていません。もう一度呼んで、確認を取り直してください	The page changed after you were asked, so nothing was sent. Call again to ask again
 プラグインのツールで変換して送ります: {tools}	Converted by these plugin tools before sending: {tools}
 OS のファイルと、ドライブやホーム全体は、削除も上書きもできません	Operating system files, and a whole drive or home folder, can't be deleted or overwritten
