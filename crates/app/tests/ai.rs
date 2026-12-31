@@ -21272,3 +21272,69 @@ fn the_cancel_buttons_leave_the_saved_key_and_stop_the_sign_in(cx: &mut TestAppC
     click(cx, window, "ai-chatgpt-cancel");
     assert!(stopped.load(Ordering::SeqCst));
 }
+
+#[gpui_kit::test]
+fn a_reply_stopped_while_written_is_followed_by_a_new_send(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    let session = session(cx);
+    for (round, text) in ["q7xk1", "y9fz2"].into_iter().enumerate() {
+        world.write_until_stopped("名前はまだ無い。");
+        cx.update(|cx| {
+            session.update(cx, |s, cx| {
+                assert!(s.send(text, String::new(), cx));
+            })
+        });
+        for _ in 0..1000 {
+            while cx.executor().tick() {}
+            if read(cx, |s| s.streaming.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(read(cx, |s| s.busy), "{text}");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("ai-stop", cx);
+        })
+        .unwrap();
+        world.writing.store(false, Ordering::SeqCst);
+        cx.run_until_parked();
+        assert!(read(cx, |s| !s.busy && s.streaming.is_none()), "{text}");
+
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "w4kd3");
+        wait(cx, text, |s| !s.busy);
+        assert_eq!(world.sent().len(), round * 2 + 2, "{text}");
+        assert_eq!(
+            read(cx, |s| s.items.last().cloned()),
+            Some(Item::Assistant("吾輩は猫である。".into())),
+            "{text}"
+        );
+    }
+    let asked = world.sent().last().unwrap().2["messages"].to_string();
+    for text in ["q7xk1", "y9fz2"] {
+        assert!(asked.contains(text), "{asked}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_failed_send_goes_again_on_the_model_picked_after_it(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    world.fail("どこで生れたか");
+    say(cx, window, &pane, "q7xk1");
+    wait(cx, "とんと見当がつかぬ", |s| !s.busy);
+    let failed = world.sent().last().unwrap().2["model"].clone();
+    assert_eq!(failed, json!(Provider::Claude.models()[0]));
+
+    click(cx, window, "ai-pick-model");
+    press_keys(cx, window, &["down", "enter"]);
+    for text in ["y9fz2", "w4kd3"] {
+        world.reply(text_reply("名前はまだ無い。"));
+        say(cx, window, &pane, text);
+        wait(cx, text, |s| !s.busy);
+        let body = world.sent().last().unwrap().2.clone();
+        assert_eq!(body["model"], json!(Provider::Claude.models()[1]));
+        let asked = body["messages"].to_string();
+        assert!(asked.contains("q7xk1") && asked.contains(text), "{asked}");
+    }
+}
