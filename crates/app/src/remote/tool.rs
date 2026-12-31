@@ -185,21 +185,6 @@ impl Remote {
                 self.wait(&key, line, ask);
                 self.run_shell(key, &args, shell.as_deref(), cx);
             }
-            Some(malakt_ai::tools::TRASH_FILES) => {
-                self.jobs.all.insert(key.clone(), Job::default());
-                self.wait(&key, line, ask);
-                let at = key.clone();
-                let trashing = cx.spawn(async move |this, cx| {
-                    let done = cx
-                        .background_executor()
-                        .spawn(async move {
-                            malakt_ai::trash::run_for_phone(&args, &malakt_ai::trash::recycle)
-                        })
-                        .await;
-                    let _ = this.update(cx, |this, _| this.finish(&at, done));
-                });
-                self.waits_for(&key, trashing);
-            }
             Some("gh") => {
                 self.jobs.all.insert(key.clone(), Job::default());
                 self.wait(&key, line, ask);

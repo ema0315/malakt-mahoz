@@ -161,19 +161,6 @@ pub fn run(args: &Value, recycle: &dyn Fn(&Path) -> Result<(), String>) -> Resul
     Ok(json!({"trashed": trashed, "removed": removed}).to_string())
 }
 
-pub fn run_for_phone(
-    args: &Value,
-    recycle: &dyn Fn(&Path) -> Result<(), String>,
-) -> Result<Value, String> {
-    let home = dirs::home_dir().map(|home| home.to_string_lossy().into_owned());
-    let guarded = harm(args, home.as_deref()) == Harm::System;
-    if !guarded && args["confirmed"] != true && bulk(args) {
-        return Ok(json!({"ask": question(args)}));
-    }
-    let done = run(args, recycle)?;
-    serde_json::from_str(&done).map_err(|why| why.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,19 +193,6 @@ mod tests {
             assert_eq!(bulk(&asked), asks, "{files} {expected}");
             std::fs::remove_dir_all(dir).unwrap();
         }
-    }
-
-    #[test]
-    fn a_phone_is_asked_back_before_a_bulk_delete() {
-        let dir = folder("q7xk2mvp", 10);
-        let keep = |_: &Path| Ok(());
-        let asked = |confirmed: bool| {
-            let args = json!({"paths": [dir.to_string_lossy()], "confirmed": confirmed});
-            run_for_phone(&args, &keep).unwrap()
-        };
-        assert!(asked(false)["ask"].is_string());
-        assert!(asked(true)["trashed"].is_array());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

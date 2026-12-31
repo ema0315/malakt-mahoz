@@ -461,9 +461,7 @@ pub(crate) fn tools() -> Vec<Value> {
     let shared = malakt_ai::api::tools().iter();
     tools.extend(
         shared
-            .filter(|t| {
-                t.name == malakt_ai::tools::SLACK_FETCH || t.name == malakt_ai::tools::TRASH_FILES
-            })
+            .filter(|t| t.name == malakt_ai::tools::SLACK_FETCH)
             .map(|t| json!({"name":t.name,"description":t.description,"input_schema":t.schema})),
     );
     tools
