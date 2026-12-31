@@ -186,10 +186,7 @@ impl Talk {
         let reach = toolbox::reach(&offered, &tools.all());
         let reach: Vec<&str> = reach.iter().map(String::as_str).collect();
         let mut system = format!("{WORKER_PROMPT}\n\n{}", work_lines(ask.system, &reach));
-        for (_, guide) in crate::tools::guides_for(&given) {
-            system.push_str("\n\n");
-            system.push_str(guide.as_ref());
-        }
+        crate::tools::add_guides(&mut system, &given);
         let fixed = fixed_tokens(&system, &offered);
         let room = match roomy {
             true => TALK_TOKENS,
@@ -232,7 +229,7 @@ fn room_for_tools(system: &str, all: &[ToolDef]) -> u64 {
     let told = tokens_of(WORKER_PROMPT)
         + tokens_of(&work_lines(system, &every))
         + tokens_of(&toolbox::index(all));
-    FIXED_TOKENS.saturating_sub(told + SPARE_TOKENS)
+    (FIXED_TOKENS + crate::tools::told_guides(system)).saturating_sub(told + SPARE_TOKENS)
 }
 
 fn brief(turns: &[Turn], context: Option<&str>, room: u64) -> Vec<Turn> {

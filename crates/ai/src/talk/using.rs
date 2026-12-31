@@ -418,10 +418,7 @@ pub fn interrupted(turns: &mut [Turn]) {
 
 fn with_guides(system: &str, given: &[&str]) -> String {
     let mut system = system.to_owned();
-    for (_, guide) in tools::guides_for(given) {
-        system.push_str("\n\n");
-        system.push_str(&guide);
-    }
+    tools::add_guides(&mut system, given);
     system
 }
 

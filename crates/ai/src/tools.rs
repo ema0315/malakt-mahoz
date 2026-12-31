@@ -4640,6 +4640,22 @@ pub fn guides_for(names: &[&str]) -> Vec<(&'static str, String)> {
     guides
 }
 
+pub fn add_guides(system: &mut String, names: &[&str]) {
+    for (_, guide) in guides_for(names) {
+        if !system.contains(&guide) {
+            system.push_str("\n\n");
+            system.push_str(&guide);
+        }
+    }
+}
+
+pub fn told_guides(system: &str) -> u64 {
+    let guides = guides_for(&[RUN_SHELL, TRASH_FILES, ASK_BOT, "create_artifact"]);
+    let told = guides.iter().filter(|(_, guide)| system.contains(guide));
+    told.map(|(_, guide)| crate::compact::tokens_of(guide))
+        .sum()
+}
+
 const VOICE: [&str; 6] = [
     "返事はユーザーの言葉",
     "謝る文、反省の文",
@@ -4752,7 +4768,12 @@ pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
          Other tools\n\
          - Before the following work, read the definition of the tool with {READ_TOOLS}; its rules arrive with it. A named CLI, model or effort (「claude で」): {TERMINAL}. Work leaving a result per target, 「-p で」 or 「対話なしで」: {RUN_AGENTS}. Shell: {RUN_SHELL}. Tables, charts, diagrams, dashboards, long pages and 「ダイレクト編集」: create_artifact or update_artifact. Large independent work over several targets, and requests to other bots: {ASK_BOT}."
     );
-    app_prompt() + &prompt + &persona + &skills
+    let mut prompt = app_prompt() + &prompt;
+    add_guides(
+        &mut prompt,
+        &[RUN_SHELL, TRASH_FILES, ASK_BOT, "create_artifact"],
+    );
+    prompt + &persona + &skills
 }
 
 #[cfg(test)]
@@ -5688,11 +5709,26 @@ mod tests {
     }
 
     #[test]
+    fn the_rules_of_the_cli_bot_and_artifact_tools_are_told_before_any_tool_is_read() {
+        let system = system_prompt("- q7xk2mvp");
+        for rule in [
+            "「claude で」など CLI（",
+            "ファイルの削除は、run_shell の rm や del でなく trash_files を使い",
+            "頼まれていない作業を、ほかの bot に任せないでください",
+            "新しいアーティファクトを作らず、同じアーティファクトを update_artifact で直してください",
+            "フレームワーク自体は <malakt-slot",
+        ] {
+            assert_eq!(system.matches(rule).count(), 1, "{rule}");
+        }
+        assert!(system.ends_with("- q7xk2mvp"));
+        let mut again = system.clone();
+        add_guides(&mut again, &[RUN_SHELL, ASK_BOT, "create_artifact"]);
+        assert_eq!(again, system);
+    }
+
+    #[test]
     fn the_rules_of_a_tool_arrive_when_it_is_read_and_stay_after_the_talk_is_shortened() {
         use crate::wire::{ToolCall, Turn};
-        let system = system_prompt("");
-        assert!(!system.contains("「claude で」など CLI（"));
-        assert!(!system.contains("<malakt-slot"));
         let all = definitions();
         let names = serde_json::json!({"names": ["create_artifact"]});
         let read = crate::toolbox::read(&all, &names).unwrap();
@@ -5746,14 +5782,15 @@ mod tests {
             assert!(given.contains(&name), "{name}");
         }
 
-        let room = FIXED_TOKENS - 1_000 - crate::compact::tokens_of(&system);
+        let room = FIXED_TOKENS + told_guides(&system) - 1_000 - crate::compact::tokens_of(&system);
         let worker = toolbox::worker_in_detail(every_tool(), &[], room);
         let given: Vec<&str> = worker.iter().map(|t| t.name.as_ref()).collect();
         for name in ["set_assignee", "create_artifact", "terminal"] {
             assert!(given.contains(&name), "{name}: {given:?}");
         }
-        let guides: String = guides_for(&given).into_iter().map(|(_, g)| g).collect();
-        let size = crate::compact::fixed_tokens(&format!("{system}{guides}"), &worker);
+        let mut told = system.clone();
+        add_guides(&mut told, &given);
+        let size = crate::compact::fixed_tokens(&told, &worker);
         assert!(size <= FIXED_TOKENS, "{size}");
     }
 
@@ -5772,8 +5809,9 @@ mod tests {
         ] {
             assert!(given.contains(&name), "{name}: {given:?}");
         }
-        let guides: String = guides_for(&given).into_iter().map(|(_, g)| g).collect();
-        let size = crate::compact::fixed_tokens(&format!("{system}{guides}"), &shared);
+        let mut told = system.clone();
+        add_guides(&mut told, &given);
+        let size = crate::compact::fixed_tokens(&told, &shared);
         assert!(size <= crate::compact::FIXED_TOKENS, "{size}");
     }
 
