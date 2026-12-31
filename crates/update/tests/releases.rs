@@ -694,6 +694,50 @@ fn the_phone_is_offered_the_ipa_of_an_early_build_or_a_release() {
 }
 
 #[test]
+fn the_early_build_with_the_highest_numbers_is_offered_whatever_the_list_order() {
+    let base = "http://127.0.0.1:9/download/";
+    let early = "malakt-mahoz-early-ios-arm64.ipa";
+    let asset = |tag: &str, name: &str| serde_json::json!({ "name": name, "browser_download_url": format!("{base}{tag}/{name}") });
+    let list: Vec<_> = [
+        "v0.9.0-ios.rc-30",
+        "v0.10.0-ios.rc-2",
+        "v0.10.0-ios.rc-10",
+        "v0.10.0-ios.rc-9",
+    ]
+    .into_iter()
+    .map(|tag| {
+        serde_json::json!({
+            "tag_name": tag,
+            "target_commitish": NEXT,
+            "prerelease": true,
+            "assets": [asset(tag, early), asset(tag, &format!("{early}.sha256"))],
+        })
+    })
+    .collect();
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/releases".to_owned(),
+        serde_json::json!(list).to_string().into_bytes(),
+    );
+    routes.insert(
+        format!("/compare/v0.1.0...{NEXT}?per_page=1"),
+        br#"{"status":"ahead"}"#.to_vec(),
+    );
+    let server = serve(routes);
+    let source = Source {
+        latest: format!("{server}/latest"),
+        releases: format!("{server}/releases"),
+        compare: format!("{server}/compare/"),
+        downloads: base.to_owned(),
+        os: None,
+    };
+    let offered = offer(&source, &running("0.1.0", None, true), "ios-arm64", None)
+        .unwrap()
+        .map(|found| found.archive_url);
+    assert_eq!(offered, Some(format!("{base}v0.10.0-ios.rc-10/{early}")));
+}
+
+#[test]
 fn an_old_early_build_reaches_the_newest_release_in_one_update() {
     let source = published(Published {
         release: "0.2.0",
