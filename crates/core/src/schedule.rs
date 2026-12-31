@@ -960,6 +960,16 @@ impl Store {
         self.blob(&hash)
     }
 
+    pub fn schedule_file(&self, id: &str) -> Result<ScheduleFile> {
+        self.conn
+            .prepare_cached(&format!(
+                "SELECT {FILE_COLUMNS} FROM schedule_files WHERE id = ?1"
+            ))?
+            .query_row(params![id], file_from_row)
+            .optional()?
+            .ok_or_else(|| self.missing(id, say!("定時タスクの添付"; "in")))
+    }
+
     pub fn delete_schedule_file(&mut self, id: &str) -> Result<()> {
         let n = self
             .conn
