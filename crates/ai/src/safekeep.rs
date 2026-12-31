@@ -226,7 +226,7 @@ fn walk(
             if word != ">" {
                 rest.push(word);
             } else if let Some(target) = words.next() {
-                found.extend(places.existing(&here, &target));
+                found.extend(places.existing(&here, &target).into_iter().map(through));
             }
         }
         let Some(at) = harm::first_program(&rest) else {
@@ -283,31 +283,59 @@ fn walk(
                     let from = source.parent().unwrap_or(&here);
                     let target = places.path(if renames { from } else { &here }, into);
                     if target.is_file() {
-                        found.push(target);
+                        found.push(through(target));
                     } else if let Some(file) = source.file_name() {
                         let inside = target.join(file);
                         if inside.exists() {
-                            found.push(inside);
+                            found.push(through(inside));
                         }
                     }
                 }
                 if sources.is_empty() {
                     let target = places.path(&here, into);
                     if target.is_file() {
-                        found.push(target);
+                        found.push(through(target));
                     }
                 }
             }
             unsure |= piped && sources.is_empty();
             found.extend(sources);
         } else {
+            let writes = WRITERS.contains(&name) || name == "sed";
             for word in &plain {
-                found.extend(places.existing(&here, word));
+                let held = places.existing(&here, word).into_iter();
+                found.extend(held.map(|path| if writes { through(path) } else { path }));
             }
             unsure |= piped && found.len() == before;
         }
     }
     unsure
+}
+
+fn through(path: PathBuf) -> PathBuf {
+    let linked = std::fs::symlink_metadata(&path).is_ok_and(|held| held.is_symlink());
+    match linked {
+        true => std::fs::canonicalize(&path).unwrap_or(path),
+        false => path,
+    }
+}
+
+fn spelled_once(path: PathBuf) -> PathBuf {
+    let folder = path
+        .parent()
+        .and_then(|parent| std::fs::canonicalize(parent).ok());
+    match (folder, path.file_name()) {
+        (Some(folder), Some(name)) => folder.join(name),
+        _ => path,
+    }
+}
+
+fn exact_destination(flag: &str) -> bool {
+    flag == "--no-target-directory"
+        || (flag.len() < 6
+            && flag.starts_with('-')
+            && !flag.starts_with("--")
+            && flag.contains('T'))
 }
 
 fn spare(path: &Path) -> bool {
@@ -334,10 +362,20 @@ impl Plan {
             .ok()
             .is_some_and(|from| std::fs::canonicalize(&target).ok() == Some(from));
         let held = std::fs::symlink_metadata(&target).is_ok() && !itself;
-        if held || !self.taken.insert(target) {
+        if held || !self.taken.insert(spelled_once(target)) {
             return Err(TAKEN);
         }
         Ok(())
+    }
+
+    fn merge(&mut self, source: &Path, target: PathBuf) -> Result<(), &'static str> {
+        if source.is_dir() && target.is_dir() {
+            for entry in std::fs::read_dir(source).into_iter().flatten().flatten() {
+                self.merge(&entry.path(), target.join(entry.file_name()))?;
+            }
+            return Ok(());
+        }
+        self.put(source, target)
     }
 }
 
@@ -428,8 +466,15 @@ fn check(
         } else if MOVERS.contains(&name) || COPIERS.contains(&name) || RENAMERS.contains(&name) {
             let renames = ["ren", "rename", "rni", "rename-item"].contains(&name);
             let fed = words.iter().any(|w| harm::program(w) == "xargs");
+            let exact = ["cp", "mv", "install"].contains(&name)
+                && args.iter().any(|a| exact_destination(a));
+            let named: Vec<String> = args
+                .iter()
+                .filter(|a| !exact || !exact_destination(a))
+                .cloned()
+                .collect();
             let flagged = after(
-                &args,
+                &named,
                 &["-destination", "-newname", "-t", "--target-directory"],
             );
             let into = flagged.or_else(|| plain.last().filter(|_| plain.len() > 1).copied());
@@ -458,6 +503,7 @@ fn check(
                     let from = source.parent().unwrap_or(&here).to_path_buf();
                     let target = places.path(if renames { &from } else { &here }, into);
                     let folder = !renames
+                        && !exact
                         && (target.is_dir()
                             || plan.folders.contains(&target)
                             || into.ends_with(['/', '\\']));
@@ -465,7 +511,10 @@ fn check(
                         Some(file) => target.join(file),
                         None => target,
                     };
-                    plan.put(&source, target)?;
+                    match exact {
+                        true => plan.merge(&source, target)?,
+                        false => plan.put(&source, target)?,
+                    }
                 }
             }
         }
@@ -641,6 +690,33 @@ mod tests {
         ] {
             assert_eq!(why(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn an_exact_destination_and_a_second_spelling_do_not_hide_an_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["q7x", "w8r", "k3v"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        for name in ["q7x/y9", "w8r/y9", "z42", "j5n"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let why = |line: &str| overwrites(line, dir.path(), None);
+        for line in ["cp -rT q7x w8r", "cp z42 y9; cp j5n k3v/../y9"] {
+            assert_eq!(why(line), Some(TAKEN), "{line}");
+        }
+        assert_eq!(why("cp -rT q7x k3v"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_written_through_a_link_is_the_one_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("q7x");
+        std::fs::write(&file, "w8r").unwrap();
+        std::os::unix::fs::symlink(&file, dir.path().join("k3v")).unwrap();
+        let real = std::fs::canonicalize(&file).unwrap();
+        assert_eq!(touched("echo y9 > k3v", dir.path(), None), [real]);
     }
 
     #[test]

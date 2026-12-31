@@ -297,15 +297,46 @@ impl Remote {
             self.finish(&key, Err(text));
             return;
         }
-        let line = inside.as_deref().unwrap_or(command);
-        let kept = match crate::term::keep_first(line, &dir, &shell) {
+        let line = inside.unwrap_or_else(|| command.to_owned());
+        let told = malakt_words::held();
+        cx.spawn(async move |this, cx| {
+            let asked = (line.clone(), dir.clone(), shell.clone());
+            let kept =
+                cx.background_executor()
+                    .spawn(async move {
+                        told.run(|| crate::term::keep_first(&asked.0, &asked.1, &asked.2))
+                    })
+                    .await;
+            let _ = this.update(cx, |this, cx| {
+                this.start_shell(key, shell.spec(&line), dir, kept, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn start_shell(
+        &mut self,
+        key: Key,
+        mut spec: shell::Spec,
+        dir: std::path::PathBuf,
+        kept: Result<Option<std::path::PathBuf>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.jobs.all.get(&key) {
+            None => return,
+            Some(job) if job.stopped => {
+                self.finish(&key, Err(tell(STOPPED).into()));
+                return;
+            }
+            Some(_) => {}
+        }
+        let kept = match kept {
             Ok(kept) => kept,
             Err(why) => {
                 self.finish(&key, Err(why));
                 return;
             }
         };
-        let mut spec = shell.spec(line);
         spec.cwd = Some(dir);
         spec.env.extend(crate::mcp::shell_env());
         let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
