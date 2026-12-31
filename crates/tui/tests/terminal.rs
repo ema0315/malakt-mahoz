@@ -307,7 +307,7 @@ struct Asking<A: Iterator<Item = Value>> {
 
 fn asking_through_the_app(text: &str) -> Asking<impl Iterator<Item = Value>> {
     let desk = Desk::new();
-    let mut store = Store::open(desk.db()).unwrap();
+    let store = Store::open(desk.db()).unwrap();
     let bot = store.ai_bots().unwrap().remove(0);
     let app = app_opens(&desk.db());
     let listener = door::open(&door::of_app(&desk.db()), "q7xk2mvp", 0).unwrap();
