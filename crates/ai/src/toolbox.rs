@@ -210,7 +210,8 @@ pub fn shared(sent: &[ToolDef], all: Vec<ToolDef>, system: &str) -> Vec<ToolDef>
     let told = crate::compact::tokens_of(system)
         + crate::compact::tokens_of(&index(&rest))
         + crate::compact::fixed_tokens("", &own);
-    let room = crate::compact::FIXED_TOKENS.saturating_sub(told + SHARED_SPARE_TOKENS);
+    let room = (crate::compact::FIXED_TOKENS + crate::tools::told_guides(system))
+        .saturating_sub(told + SHARED_SPARE_TOKENS);
     let mut tools = worker_in_detail(rest, &[], room);
     tools.extend(own);
     tools
