@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -350,7 +351,7 @@ impl Command {
                     super::close(&far.pc.id);
                     return info(path, far);
                 }
-                super::RESTING.store(false, std::sync::atomic::Ordering::SeqCst);
+                super::RESTING.store(false, Ordering::SeqCst);
                 connect(far.pc.clone(), &secret)?;
                 keep_copying(path, &far);
                 info(path, far)
@@ -477,7 +478,7 @@ fn sync(path: &Path, far: &Far, secret: &str) -> Result<()> {
         super::close(&far.pc.id);
     }
     if live(far).is_none_or(|live| !live.link().open()) {
-        super::RESTING.store(false, std::sync::atomic::Ordering::SeqCst);
+        super::RESTING.store(false, Ordering::SeqCst);
         connect(far.pc.clone(), secret)?;
         keep_copying(path, far);
     }
@@ -1153,6 +1154,11 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
     };
     drop(moving);
     if said.as_ref().is_ok_and(|said| said["running"] != false) {
+        let until = said
+            .as_ref()
+            .map(|said| said["until"].clone())
+            .unwrap_or_default();
+        let mut checked = Instant::now();
         loop {
             let (revision, shown) = live.chat(id);
             if shown["running"] != true {
@@ -1160,15 +1166,23 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
             }
             let link = live.link();
             ensure!(link.state != "refused", Away);
-            if link.open() && link.opened != on {
+            let every = POLL / super::live::PACE.load(Ordering::Relaxed);
+            let reopened = link.opened != on;
+            if link.open() && (reopened || checked.elapsed() >= every) {
+                checked = Instant::now();
                 if let Ok(followed) = read(&far, json!({"do": "follow", "chat": id})) {
                     on = link.opened;
-                    if followed["running"] == false {
+                    let moved = reopened
+                        && original["thread"].is_null()
+                        && !until.is_null()
+                        && !followed["until"].is_null()
+                        && followed["until"] != until;
+                    if followed["running"] == false || moved {
                         break;
                     }
                 }
             }
-            if !live.news(revision.max(link.revision), POLL) {
+            if !live.news(revision.max(link.revision), every) {
                 break;
             }
         }

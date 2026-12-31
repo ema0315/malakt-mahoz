@@ -94,6 +94,10 @@ extension Mobile {
         }
     }
 
+    func askMinds() {
+        for (key, mind) in minds where !mind.busy { askMind(key) }
+    }
+
     private func mind(_ config: Connection) -> Mindset? {
         guard config.endpoint.hasPrefix(ON_PC) else { return nil }
         return minds[String(config.endpoint.dropFirst(ON_PC.count))] ?? Mindset()

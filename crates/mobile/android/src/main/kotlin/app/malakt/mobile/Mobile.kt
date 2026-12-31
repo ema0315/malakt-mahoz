@@ -219,6 +219,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         following = scope.launch {
             var seen = 0L
             var shown = ""
+            var linked = ""
             while (target == profile && !locked) {
                 try {
                     var news = hear(far("wait", "after" to seen))
@@ -236,6 +237,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                     }
                     val name = news.text("name")
                     if (name.isNotEmpty() && name != profiles.text(target)) nameProfile(target, name)
+                    val link = "${news.optLong("opened")}.${news.optBoolean("open")}"
+                    if (link != linked) {
+                        linked = link
+                        if (news.optBoolean("open")) askMinds()
+                    }
                     val next = "${news.optLong("changes")}.${news.optBoolean("open")}"
                     if (next != shown && !pcUnguarded && (news.optBoolean("open") || news.optLong("at") > 0)) {
                         load()

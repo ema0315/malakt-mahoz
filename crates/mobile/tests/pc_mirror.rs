@@ -1,6 +1,6 @@
 mod common;
 
-use common::far::{alone, until, Far};
+use common::far::{alone, ran_in_its_own_process, until, Far};
 use malakt_core::{snapshot, Store};
 use malakt_link::Keys;
 use malakt_mobile::request;
@@ -144,5 +144,45 @@ fn a_talk_on_the_pc_goes_on_over_a_resting_phone_and_a_lost_link_until_the_pc_en
     until("会話が終わるとリンクを休める", || {
         mirror.ask(json!({"far": "info"}))["open"] == false
     });
+    mirror.ask(json!({"far": "forget"}));
+}
+
+#[test]
+fn a_talk_ends_when_the_pc_moved_on_or_its_end_was_never_told() {
+    if ran_in_its_own_process() {
+        return;
+    }
+    malakt_mobile::pc::show_progress_faster(100);
+    let far = Far::start("r3kv9q");
+    let s = Store::open_in_memory().unwrap();
+    *far.front.copy.lock().unwrap() = s.snapshot(&mut snapshot::Sent::default()).unwrap();
+    let mirror = Mirror::of(&far);
+    mirror.ask(json!({"far": "sync", "secret": Keys::generate().unwrap().text()}));
+    far.front.talking.store(true, Ordering::SeqCst);
+    let asks = |what: &str| far.ran().iter().filter(|ask| ask["do"] == what).count();
+    let talk = || {
+        let path = mirror.path.clone();
+        std::thread::spawn(move || {
+            let ask = json!({"op": "native", "action": "ask", "original": {"id": "h2vd6rc"},
+                "values": {"message": "吾輩は猫である。"}});
+            let said: Value = serde_json::from_str(&request(&path, &ask.to_string())).unwrap();
+            assert!(said.get("error").is_none(), "{said}");
+        })
+    };
+    far.front.until.store(2, Ordering::SeqCst);
+    let moved = talk();
+    until("発言が届く", || asks("say") == 1);
+    until("返事の途中を確かめる", || asks("follow") > 0);
+    assert!(!moved.is_finished());
+    far.front.until.store(5, Ordering::SeqCst);
+    far.cuts();
+    moved.join().unwrap();
+    let unheard = talk();
+    until("次の発言が届く", || asks("say") == 2);
+    far.front.talking.store(false, Ordering::SeqCst);
+    until("知らせがなくても終わりを確かめる", || {
+        unheard.is_finished()
+    });
+    unheard.join().unwrap();
     mirror.ask(json!({"far": "forget"}));
 }

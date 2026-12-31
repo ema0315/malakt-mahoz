@@ -3724,6 +3724,57 @@ fn a_phone_follows_an_answer_it_did_not_ask_for(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_phone_cut_off_while_the_pc_answers_shows_what_the_pc_has_once_back(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let (_store, dir, bot, mut here) = start_waiting(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let chat = malakt_core::new_id();
+    let ask = json!({"op": "native", "action": "ask",
+        "original": {"id": chat, "bot": bot}, "values": {"message": "吾輩は猫である"}});
+    let watch = json!({"link": "watch", "chat": chat, "after": 0});
+    let cut = json!({"link": "rest", "now": true});
+    during(cx, || {
+        std::thread::scope(|scope| {
+            let asking = scope.spawn(|| phone.now(ask));
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_secs(2)
+                && phone.now(watch.clone()).unwrap()["text"] != "書生という"
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            phone.phone.ask(cut).unwrap();
+            let _ = asking.join().unwrap();
+        })
+    });
+    std::fs::write(dir.path().join("gate"), "").unwrap();
+    let key = format!("ai.chat.{chat}");
+    until(cx, "PC の返事が保存される", |cx| {
+        let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting(&key).unwrap());
+        saved.is_some_and(|saved| saved.contains("人間"))
+    });
+    let next = json!({"do": "say", "bot": bot, "chat": chat, "text": "どこで生れたか"});
+    assert_eq!(here.ask(cx, next).get("error"), None);
+    here.hears(cx, "次の返事が終わる", |said| {
+        said["chat"] == chat.as_str()
+            && said["running"] == false
+            && said["text"] == "名前はまだ無い"
+    });
+    phone.open(cx, true);
+    let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+    let shown = phone.ask(cx, talk).unwrap();
+    for text in ["書生という", "どこで生れたか", "名前はまだ無い"] {
+        assert!(shown.to_string().contains(text), "{text}: {shown}");
+    }
+    assert_ne!(shown["live"], true, "{shown}");
+    let mind = json!({"op": "native", "action": "mind", "bot": bot, "chat": chat});
+    let mind = phone.ask(cx, mind).unwrap();
+    assert!(mind["service"]["id"].is_string(), "{mind}");
+}
+
+#[gpui_kit::test]
 fn a_view_only_phone_follows_an_answer_to_a_file_sent_alone(cx: &mut TestAppContext) {
     if ran_in_its_own_process() {
         return;

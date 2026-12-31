@@ -94,6 +94,10 @@ fun Mobile.seated(row: JSONObject, served: Served): JSONObject? {
 
 fun Mobile.told(config: Connection): List<Pair<String, String>>? = mind(config)?.said?.rows("efforts")?.map { it.text("id") to it.text("name") }
 
+fun Mobile.askMinds() {
+    for (key in minds.filterValues { !it.busy }.keys.toList()) askMind(key)
+}
+
 fun Mobile.services() = if (mirrored) (minds[mindKey()]?.takeIf { it.known } ?: minds.values.firstOrNull { it.known })?.said?.rows("services").orEmpty() else base.rows("services")
 
 class Family(val name: String, val rows: List<JSONObject>, val unset: Boolean) {
