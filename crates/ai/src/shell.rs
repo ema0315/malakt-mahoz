@@ -319,11 +319,38 @@ fn unix_name(program: &str) -> String {
         .unwrap_or_else(|| program.to_owned())
 }
 
+const CARRIES: [&str; 8] = [
+    "move-item",
+    "mi",
+    "mv",
+    "move",
+    "copy-item",
+    "cpi",
+    "cp",
+    "copy",
+];
+
+const PS_KEEP_NAMES: &str = r#"& {
+    foreach ($verb in 'Move', 'Copy') {
+        $real = Get-Command -CommandType Cmdlet "Microsoft.PowerShell.Management\$verb-Item"
+        $proxy = [System.Management.Automation.ProxyCommand]::Create([System.Management.Automation.CommandMetadata]::new($real))
+        $guard = 'if ($Destination -match ''[\\/]$'' -and -not (Test-Path -LiteralPath $Destination -PathType Container) -and @(if ($LiteralPath) { Test-Path -LiteralPath $LiteralPath -PathType Leaf } else { Test-Path -Path $Path -PathType Leaf }) -contains $true) { $kept = $true; $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.IO.DirectoryNotFoundException]::new("The folder $Destination does not exist, so the file was left where it was. Make the folder with mkdir first."), ''MissingFolder'', ''ObjectNotFound'', $Destination)) } else { $steppablePipeline.Process($_) }'
+        $last = 'if ($MyInvocation.ExpectingInput -or -not $kept) { $steppablePipeline.End() }'
+        Set-Item "function:global:$verb-Item" ([scriptblock]::Create($proxy.Replace('$steppablePipeline.Process($_)', $guard).Replace('$steppablePipeline.End()', $last)))
+    }
+}
+"#;
+
 fn powershell_script(command: &str) -> String {
+    let carries = crate::harm::parts(command)
+        .iter()
+        .flatten()
+        .any(|word| CARRIES.contains(&crate::harm::program(word).as_str()));
+    let guard = if carries { PS_KEEP_NAMES } else { "" };
     format!(
         "$ProgressPreference = 'SilentlyContinue'\n\
          try {{ $OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) }} catch {{ }}\n\
-         {command}\n\
+         {guard}{command}\n\
          if (-not $?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}\n"
     )
 }
