@@ -2648,12 +2648,14 @@ mod tests {
     fn a_relative_due_date_says_expired_only_on_the_day_itself() {
         let mut store = crate::Store::open_in_memory().unwrap();
         let mut task = store.create_task(None, &TaskDraft::titled("q8")).unwrap();
-        for (due, ending) in [("2026-11-26", ""), ("2026-11-27 09:00", "（期限切れ）")] {
+        for (due, text) in [
+            ("2026-11-26", "昨日"),
+            ("2026-11-27 09:00", "今日 09:00（期限切れ）"),
+        ] {
             task.due = Some(due.into());
-            let text = format_due(None, due, "2026-11-27", DueFormat::Relative);
             assert_eq!(
                 due_look(&task, "2026-11-27 10:00", DueFormat::Relative),
-                (format!("{text}{ending}"), DueTone::Late),
+                (text.to_owned(), DueTone::Late),
                 "{due}"
             );
         }

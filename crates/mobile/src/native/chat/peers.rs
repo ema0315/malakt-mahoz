@@ -361,8 +361,9 @@ mod tests {
         });
         let first = call(json!({"bot_id": room.other.id, "message": "薄暗いじめじめ"}));
         room.ask(&asked, vec![first, "書生という人間".into()]);
-        heard.recv().unwrap();
-        assert!(flagged.recv().unwrap());
+        let limit = std::time::Duration::from_secs(2);
+        heard.recv_timeout(limit).unwrap();
+        assert!(flagged.recv_timeout(limit).unwrap());
     }
 
     #[test]
