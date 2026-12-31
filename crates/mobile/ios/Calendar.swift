@@ -235,6 +235,7 @@ private let settle: UInt64 = 1_500_000_000
     func put(_ pair: CalendarPair, calendar: String? = nil, spaces: [String]? = nil, into: String? = nil) {
         guard let at = pairs.firstIndex(of: pair) else { return }
         if let calendar, calendar != pair.calendar { m.prefs.removeObject(forKey: Self.armed(profile, calendar)) }
+        if spaces?.isEmpty == true { m.prefs.removeObject(forKey: Self.armed(profile, calendar ?? pair.calendar)) }
         var next = pairs
         next[at] = CalendarPair(calendar: calendar ?? pair.calendar, spaces: spaces ?? pair.spaces, into: into ?? pair.into)
         keep(next)

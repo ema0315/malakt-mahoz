@@ -760,6 +760,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         NotificationReader.heard = null
+        agenda.close()
         Cookies.bind(null)
         keep()
         halt()

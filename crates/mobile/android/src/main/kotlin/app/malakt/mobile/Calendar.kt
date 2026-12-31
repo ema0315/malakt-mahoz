@@ -98,11 +98,16 @@ private fun round(key: String): Pair<Long, String>? = key.split('.').takeIf { it
 private fun ContentResolver.column(from: Uri, name: String, where: String, vararg args: String): List<String> =
     checkNotNull(query(from, arrayOf(name), where, args, null)) { tr("同期できませんでした") }.use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } }
 
+private fun canceled(resolver: ContentResolver, key: String): Boolean {
+    val (at, series) = round(key) ?: return false
+    return resolver.column(Events.CONTENT_URI, Events._ID, "original_id=? AND originalInstanceTime=? AND eventStatus=?", series, "$at", "${Events.STATUS_CANCELED}").isNotEmpty()
+}
+
 private fun alive(resolver: ContentResolver, calendar: String, key: String) =
-    resolver.column(Events.CONTENT_URI, Events._ID, "calendar_id=? AND deleted=0 AND _id=?", calendar, round(key)?.second ?: key).isNotEmpty()
+    resolver.column(Events.CONTENT_URI, Events._ID, "calendar_id=? AND deleted=0 AND _id=?", calendar, round(key)?.second ?: key).isNotEmpty() && !canceled(resolver, key)
 
 private fun kept(resolver: ContentResolver, key: String) =
-    resolver.column(Events.CONTENT_URI, Events._ID, "deleted=0 AND _id=?", round(key)?.second ?: key).isNotEmpty()
+    resolver.column(Events.CONTENT_URI, Events._ID, "deleted=0 AND _id=?", round(key)?.second ?: key).isNotEmpty() && !canceled(resolver, key)
 
 private fun removeEvent(resolver: ContentResolver, calendar: String, id: String): Boolean {
     val part = round(id)
@@ -228,8 +233,18 @@ private fun allowed(context: Context) = arrayOf(READ_CALENDAR, WRITE_CALENDAR).a
 class Agenda(private val m: Mobile, private val context: Context) {
     private val turn = Mutex()
     private var waiting: Job? = null
-    private var watching = false
     private var told = ""
+    private var observer: ContentObserver? = null
+
+    init {
+        val saved = context.getSharedPreferences("calendar", 0)
+        saved.edit().apply { saved.all.keys.filter { it.startsWith("held.") }.forEach { remove(it) } }.apply()
+    }
+
+    fun close() {
+        observer?.let(context.contentResolver::unregisterContentObserver)
+        observer = null
+    }
 
     fun soon() {
         waiting?.cancel()
@@ -262,11 +277,10 @@ class Agenda(private val m: Mobile, private val context: Context) {
     }
 
     private fun watch() {
-        if (watching) return
-        watching = true
-        context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, object : ContentObserver(Handler(Looper.getMainLooper())) {
+        if (observer != null) return
+        observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) = soon()
-        })
+        }.also { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, it) }
     }
 }
 
@@ -332,7 +346,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     }
 
     fun put(pair: CalendarPair, next: CalendarPair) {
-        if (next.calendar != pair.calendar) links.edit().remove(armed(next.calendar)).apply()
+        if (next.calendar != pair.calendar || next.spaces.isEmpty()) links.edit().remove(armed(next.calendar)).apply()
         keep(pairs.map { if (it == pair) next else it })
     }
 
