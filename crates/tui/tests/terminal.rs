@@ -1801,6 +1801,7 @@ fn a_comment_draft_in_the_detail_stays_on_its_task_when_the_list_changes_outside
         s.contains("Esc キャンセル")
     });
     press(&terminal, &["g6p1s4"]);
+    wait(&terminal, "打った文が出る", |s| s.contains("g6p1s4"));
 
     store
         .create_task(None, &TaskDraft::titled("h3vz8n"))
