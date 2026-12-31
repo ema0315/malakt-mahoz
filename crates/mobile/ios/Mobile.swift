@@ -133,6 +133,7 @@ private let earlierKeys: [String: String] = [
         awake = true
         untouched = Mobile.neverUsed()
         let prefs = UserDefaults.standard
+        for key in prefs.dictionaryRepresentation().keys where key.hasPrefix("held.") { prefs.removeObject(forKey: key) }
         var names = prefs.dictionary(forKey: "profiles") as? [String: String] ?? [:]
         if names["data"] == nil && !prefs.bool(forKey: "passed.data") || names["data"] == "標準" { names["data"] = tr("デフォルト") }
         profiles = names
