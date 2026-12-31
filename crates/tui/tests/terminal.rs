@@ -1679,7 +1679,7 @@ fn a_filter_and_a_commented_row_stay_when_another_pane_opens_beside_them() {
         |s| s.contains("g6p1s4") && !s.contains("h3vz8n"),
     );
     press_and_wait(&terminal, &["/"], "検索の欄が出る", |s| {
-        s.contains("検索:")
+        s.contains("Enter 検索")
     });
     type_and_enter(&terminal, &["x"]);
     wait(&terminal, "検索で二つに絞られる", |s| {
