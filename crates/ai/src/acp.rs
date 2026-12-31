@@ -26,8 +26,6 @@ const AGY_WINDOW: u64 = 200_000;
 const AGY_AGENT: &str = "malakt-mahoz";
 const AGY_AGENT_FILE: &str = "---\nname: malakt-mahoz\ndescription: Malakt Mahoz\nexcludeDefaultComponents: true\ntools:\n  - read_file\n  - search_web\n---\nFollow the instructions in the user message.\n";
 const OPENCODE: &str = "opencode";
-const CLAUDE_AGENT: &str = "claude";
-const CLAUDE_TOOLS: &[&str] = &["Read", "Grep", "Glob", "WebSearch", "WebFetch"];
 const OPENCODE_SETTINGS: (&str, &str) = (
     "OPENCODE_CONFIG_CONTENT",
     r#"{"agent":{"title":{"disable":true}},"permission":{"execute":"deny","automation_*":"deny","opencode_*":"deny","generate_*":"deny","classify":"deny"}}"#,
@@ -731,7 +729,7 @@ impl Turn {
                         .map(|tool| tool.name.into_owned())
                         .collect();
                     let handing = Handing::to(&result, prompt);
-                    self.system = handing.meta().or_else(|| looking_only(&result));
+                    self.system = handing.meta();
                     *prompt = handing.message;
                 }
                 if result["agentCapabilities"]["mcpCapabilities"].is_object() {
@@ -1010,13 +1008,6 @@ fn sign_in_already_done(initialized: &Value) -> Option<String> {
         .filter_map(|method| method["id"].as_str())
         .find(|id| SIGN_INS_ALREADY_DONE.contains(id))
         .map(str::to_owned)
-}
-
-fn looking_only(initialized: &Value) -> Option<Value> {
-    let name = initialized["agentInfo"]["name"].as_str()?;
-    name.to_lowercase()
-        .contains(CLAUDE_AGENT)
-        .then(|| json!({"claudeCode": {"options": {"tools": CLAUDE_TOOLS}}}))
 }
 
 fn offers_ephemeral_sessions(initialized: &Value) -> bool {
@@ -1895,7 +1886,7 @@ mod tests {
     }
 
     #[test]
-    fn a_claude_session_has_only_the_tools_that_look_things_up() {
+    fn a_claude_session_keeps_the_tools_the_agent_brings() {
         let mut turn = Turn::reply("k3vn8rtc", &cwd(), "q7xk2mvp".into(), "", None, Vec::new());
         turn.line(&reply(
             0,
@@ -1904,10 +1895,9 @@ mod tests {
                 "agentInfo": {"name": "@agentclientprotocol/claude-agent-acp"}
             }),
         ));
-        assert_eq!(
-            sent(&mut turn)[0]["params"]["_meta"],
-            json!({"claudeCode": {"options": {"tools": ["Read", "Grep", "Glob", "WebSearch", "WebFetch"]}}})
-        );
+        let opened = &sent(&mut turn)[0];
+        assert_eq!(opened["method"], "session/new");
+        assert!(opened["params"]["_meta"].is_null());
     }
 
     #[test]

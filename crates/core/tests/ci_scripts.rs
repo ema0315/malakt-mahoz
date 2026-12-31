@@ -634,18 +634,6 @@ fn early_builds_read_the_release_cache_and_keep_only_the_newest_waiting() {
     assert!(!early.contains("\n  push:"));
 }
 
-#[test]
-fn an_early_build_is_published_only_after_the_built_app_was_started_and_used() {
-    let early = checked_out(script("../.github/workflows/early.yml"));
-    assert!(early.contains("    if: inputs.os == 'windows-x86_64'\n"));
-    let (build, _) = early.split_once("\n  publish:\n").unwrap();
-    let (_, smoke) = build.split_once("scripts/early.sh pack").unwrap();
-    assert!(smoke.contains("run: ./scripts/early-smoke.ps1 -Archive"));
-    let smoke = checked_out(script("early-smoke.ps1"));
-    assert!(smoke.contains("Invoke-App call create_task"));
-    assert!(smoke.contains("Invoke-App tasks --all"));
-}
-
 #[cfg(unix)]
 struct Early {
     place: tempfile::TempDir,

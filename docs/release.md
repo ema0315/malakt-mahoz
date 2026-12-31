@@ -85,7 +85,6 @@ main のコミットで、その OS のテストジョブ（clippy と `mise run
 | ハッシュ | ファイル名に `.sha256` を足した `sha256sum` の形式 |
 | 下限 | `minimum-os` |
 
-- 公開するのは Windows だけです。ビルドした zip を `scripts/early-smoke.ps1` で起動し、ウィンドウが開く、タスクを作って一覧に出る、20 秒後も応答する、を通ったときだけ載せます
 - ビルドには `MALAKT_COMMIT`（40 桁）と `MALAKT_BASE_VERSION`（公開中の番号）を渡します
 - IPA の番号は、`scripts/ipa.sh` がアプリの中の `version` にも書きます。iPhone はこの番号を表示して、新旧の判定に使います
 - コミットはプレリリースの `target_commitish` で読みます
