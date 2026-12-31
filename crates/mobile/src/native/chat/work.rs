@@ -3,7 +3,7 @@ use super::host;
 use crate::pc;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::fence;
-use malakt_ai::tools::{save_rule, RUN_SHELL, SAVE_FOLDER, SLACK_FETCH, TERMINAL};
+use malakt_ai::tools::{save_rule, PS_FOLDER, RUN_SHELL, SAVE_FOLDER, SLACK_FETCH, TERMINAL};
 use malakt_core::{bots::AiBot, chats::files_shown, lock, now_ms, AgentRun, Store};
 use malakt_screens::native::pcs::{self, choice};
 use malakt_words::{mark, say, tell};
@@ -527,7 +527,7 @@ impl Runner {
     pub fn guide(&self) -> String {
         let folder = format!("PC のドキュメントのフォルダーの {SAVE_FOLDER}");
         format!(
-            "{RUN_SHELL}・{TERMINAL}・{SLACK_FETCH} は、ユーザーの PC「{}」で動きます。\n{}",
+            "{RUN_SHELL}・{TERMINAL}・{SLACK_FETCH} は、ユーザーの PC「{}」で動きます。\n{PS_FOLDER}\n{}",
             self.pc.name,
             save_rule(&folder)
         )

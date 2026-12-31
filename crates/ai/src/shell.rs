@@ -225,9 +225,12 @@ impl Shell {
 
     pub fn guide(&self) -> String {
         match self {
-            Self::PowerShell { legacy: false, .. } => PS_GUIDE.into(),
+            Self::PowerShell { legacy: false, .. } => {
+                format!("{PS_GUIDE} {}", crate::tools::PS_FOLDER)
+            }
             Self::PowerShell { legacy: true, .. } => format!(
-                "{PS_GUIDE} `&&` and `||` cannot be used either: join commands with `;`, and when the next command depends on the success of the previous one use `if ($?) {{ ... }}`."
+                "{PS_GUIDE} `&&` and `||` cannot be used either: join commands with `;`, and when the next command depends on the success of the previous one use `if ($?) {{ ... }}`. {}",
+                crate::tools::PS_FOLDER
             ),
             Self::Cmd => CMD_GUIDE.into(),
             Self::Wsl { .. } => WSL_GUIDE.into(),
@@ -2298,6 +2301,18 @@ mod tests {
         }
         .guide()
         .contains("`&&`"));
+    }
+
+    #[test]
+    fn both_powershells_are_told_how_a_folder_is_made() {
+        assert!(crate::tools::PS_FOLDER.contains("-ItemType Directory"));
+        for legacy in [false, true] {
+            let shell = Shell::PowerShell {
+                program: "pwsh.exe".into(),
+                legacy,
+            };
+            assert!(shell.guide().contains(crate::tools::PS_FOLDER));
+        }
     }
 
     #[test]

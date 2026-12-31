@@ -77,6 +77,22 @@ fn an_installed_program_is_found_on_the_path() {
     assert!(!installed("q7xk2mvp-y9fz3wqd"));
 }
 
+#[test]
+fn a_nested_folder_with_spaces_and_japanese_is_made_as_a_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("q7xk2mvp").join("吾輩は 猫である");
+    let shell = Shell::standard();
+    let command = match shell {
+        Shell::PowerShell { .. } => {
+            format!("New-Item -ItemType Directory -Path '{}'", folder.display())
+        }
+        _ => format!("mkdir -p '{}'", folder.display()),
+    };
+    let (code, _, all) = run(&shell.spec(&command)).unwrap();
+    assert_eq!(code, Some(0), "{all}");
+    assert!(folder.is_dir(), "{all}");
+}
+
 fn collect(spec: &Spec) -> (Handle, mpsc::Receiver<Event>) {
     let (tx, rx) = mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
