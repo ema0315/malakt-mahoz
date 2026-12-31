@@ -6116,7 +6116,7 @@ private let turnLimit = 120
         await wait("event deleted with its task", 20) { !there("d9xk4v") }
     }
 
-    private var reminderNames: [String] { ["r4mz7q", "w8kd3n", "j2vc9t"] }
+    private var reminderNames: [String] { ["r4mz7q", "w8kd3n", "j2vc9t", "f7qx2n", "t3vk8m", "g5nw2c"] }
 
     private func reminderItems() async -> (store: EKEventStore, found: [EKReminder]) {
         let store = EKEventStore()
@@ -6155,12 +6155,16 @@ private let turnLimit = 120
         let store = EKEventStore()
         let made = EKReminder(eventStore: store)
         made.calendar = store.calendars(for: .reminder).first { $0.calendarIdentifier == place.calendarIdentifier }
-        made.title = "w8kd3n"
+        made.title = "f7qx2n"
         try store.save(made, commit: true)
-        await wait("task of a new reminder", 20) { await !idOf("w8kd3n").isEmpty }
-        let second = await idOf("w8kd3n")
+        let second = await writtenInTheList("j2vc9t")
+        await wait("reminder of another task", 20) { await reminder("j2vc9t") != nil }
         await deletedInTheList(second)
-        await wait("reminder deleted with its task", 20) { await reminder("w8kd3n") == nil }
+        await wait("reminder deleted with its task", 20) { await reminder("j2vc9t") == nil }
+        let taken = await idOf("f7qx2n")
+        check(taken.isEmpty, "no task of a new reminder")
+        let kept = await reminder("f7qx2n")
+        check(kept != nil, "new reminder stays")
     }
 
     private func chip(_ label: String) async {
@@ -6402,18 +6406,26 @@ private let turnLimit = 120
         let place = try await emptyReminders()
         let space = try await workspaceShown("h3qd7m")
         await linkedByClosingTheSettings("reminders", place, space)
+        let id = await writtenInTheList("t3vk8m")
+        await wait("reminder of a new task", 20) { await reminder("t3vk8m") != nil }
         try await away { now, _ in
             now(300)
             m.lockIfIdle()
             let store = EKEventStore()
             let made = EKReminder(eventStore: store)
             made.calendar = store.calendars(for: .reminder).first { $0.calendarIdentifier == place }
-            made.title = "w8kd3n"
+            made.title = "g5nw2c"
             try store.save(made, commit: true)
+            let there = await reminderItems()
+            guard let item = there.found.first(where: { $0.title == "t3vk8m" }) else { throw Failure("reminder to complete") }
+            item.isCompleted = true
+            try there.store.save(item, commit: true)
             await pause(2)
             m.resumed()
-            await wait("task of a reminder made while away", 20) { await !idOf("w8kd3n").isEmpty && !m.locked }
+            await wait("task completed while away", 20) { await statusOf(id) == "completed" && !m.locked }
         }
+        let taken = await idOf("g5nw2c")
+        check(taken.isEmpty, "no task of a reminder made while away")
         let left = await reminderItems()
         for one in left.found { try left.store.remove(one, commit: true) }
     }
