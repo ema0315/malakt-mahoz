@@ -284,16 +284,23 @@ pub fn offer(
     skipped: Option<&str>,
 ) -> Result<Option<Release>, Error> {
     let wanted = |release: &Release| skipped != Some(release.version.as_str());
-    let mut found = None;
-    if running.early {
-        found = early(source, running, platform)?.filter(wanted);
-    }
-    if found.is_none() {
-        if let Looked::Newer(release) = look_from(source, running, platform)? {
-            found = Some(release).filter(wanted);
-        }
-    }
-    Ok(found)
+    let early = if running.early {
+        early(source, running, platform)?.filter(wanted)
+    } else {
+        None
+    };
+    let release = match look_from(source, running, platform)? {
+        Looked::Newer(release) => Some(release).filter(wanted),
+        _ => None,
+    };
+    let (Some(early), Some(release)) = (&early, &release) else {
+        return Ok(early.or(release));
+    };
+    let tag = format!("v{}", release.version);
+    Ok(Some(match order(source, &early.version, &tag)? {
+        Order::Ahead | Order::Same => release.clone(),
+        Order::Other => early.clone(),
+    }))
 }
 
 pub fn check(
@@ -307,12 +314,45 @@ pub fn check(
     let Some(_lock) = hold(dir)? else {
         return Ok(None);
     };
-    if let Some(found) = staged(dir, running.clone()) {
-        return Ok(Some(found));
+    let held = staged(dir, running.clone());
+    let newest = offer(source, &running, platform, skipped);
+    let Some(held) = held else {
+        return newest?
+            .map(|release| stage_from(&release, &running, dir))
+            .transpose();
+    };
+    match newest {
+        Ok(Some(release)) if release.version != held.version => {
+            match stage_over(&release, &running, dir) {
+                Err(Error::Offline(_)) => Ok(Some(held)),
+                staged => staged.map(Some),
+            }
+        }
+        Ok(_) | Err(Error::Offline(_)) => Ok(Some(held)),
+        Err(error) => Err(error),
     }
-    offer(source, &running, platform, skipped)?
-        .map(|release| stage_from(&release, &running, dir))
-        .transpose()
+}
+
+fn stage_over(release: &Release, running: &Running, dir: &Path) -> Result<Staged, Error> {
+    let next = dir.with_extension("next");
+    let staged = stage_from(release, running, &next)?;
+    std::fs::remove_dir_all(dir)
+        .and_then(|()| std::fs::rename(&next, dir))
+        .map_err(|e| {
+            Error::Failed(say!(
+                "{version} を入れる準備ができませんでした。{what}: {e}",
+                version = title(&release.version),
+                what = say!("{place} に置けませんでした", place = dir.display()),
+                e
+            ))
+        })?;
+    Ok(Staged {
+        payload: dir
+            .join("payload")
+            .join(staged.payload.file_name().unwrap_or_default()),
+        dir: dir.to_owned(),
+        ..staged
+    })
 }
 
 fn expected_hash(sums: &str, name: &str) -> Option<String> {

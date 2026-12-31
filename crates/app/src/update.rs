@@ -412,7 +412,7 @@ fn look(asked: bool, cx: &mut App) {
     };
     let progress = shared(cx);
     let start = progress.update(cx, |progress, cx| {
-        if progress.ready.is_some() {
+        if progress.restarting || progress.closing {
             return false;
         }
         if asked {
@@ -453,6 +453,7 @@ fn look(asked: bool, cx: &mut App) {
                         progress.ready = Some(staged)
                     }
                     Ok(Some(staged)) => {
+                        progress.ready.take_if(|ready| ready.dir == staged.dir);
                         if let Err(error) = malakt_update::discard(&staged) {
                             progress.failed(
                                 say!(
@@ -489,6 +490,15 @@ fn look(asked: bool, cx: &mut App) {
         });
     })
     .detach();
+}
+
+fn fetch_newest(cx: &mut App) -> Task<Result<Option<Staged>, Error>> {
+    let check = cx.global::<Updater>().check.clone();
+    let wanted = Wanted {
+        skipped: setting(SKIPPED, cx),
+        early: early(cx),
+    };
+    cx.background_executor().spawn(async move { check(wanted) })
 }
 
 fn install(cx: &mut App) -> Option<Result<(), String>> {
@@ -587,9 +597,21 @@ fn restart(quietly: bool, cx: &mut App) {
         return;
     };
     progress.update(cx, |progress, _| progress.restarting = true);
-    let window = update_window::open(&version, cx);
+    let mut window = update_window::open(&version, cx);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(SHOWN).await;
+        if let Ok(Some(newest)) = cx.update(fetch_newest).await {
+            cx.update(|cx| {
+                if newest.version != version {
+                    update_window::close(window, cx);
+                    window = update_window::open(&newest.version, cx);
+                }
+                progress.update(cx, |progress, cx| {
+                    progress.ready = Some(newest);
+                    cx.notify();
+                });
+            });
+        }
         let mut kept = Vec::new();
         let mut busy = false;
         if quietly {

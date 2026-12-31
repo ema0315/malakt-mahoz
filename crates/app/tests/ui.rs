@@ -7193,7 +7193,7 @@ fn a_new_version_is_installed_when_the_app_closes(cx: &mut TestAppContext) {
     assert!(installed.lock().unwrap().is_empty());
     cx.update(malakt_mahoz::update::check_now);
     cx.run_until_parked();
-    assert_eq!(checked.lock().unwrap().len(), 1);
+    assert_eq!(checked.lock().unwrap().len(), 2);
 
     cx.update(malakt_mahoz::update::install_on_quit);
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
@@ -7579,6 +7579,36 @@ fn a_window_is_shown_before_the_update_restarts_the_app(cx: &mut TestAppContext)
     let mut restart = cx.expect_restart();
     wait_for_update_window(cx);
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
+    assert!(restart.try_recv().unwrap().is_some());
+}
+
+#[gpui_kit::test]
+fn the_update_installs_the_newest_version_found_when_it_is_pressed(cx: &mut TestAppContext) {
+    start(cx);
+    let _main = open(cx, wide());
+    let root = tempfile::tempdir().unwrap();
+    updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
+    let newer = malakt_mahoz::update::Staged {
+        version: "0.3.0".into(),
+        ..staged_update(root.path())
+    };
+    let installed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = installed.clone();
+    cx.update(|cx| {
+        cx.set_global(malakt_mahoz::update::Updater {
+            available: true,
+            check: std::sync::Arc::new(move |_| Ok(Some(newer.clone()))),
+            install: std::sync::Arc::new(move |staged| {
+                log.lock().unwrap().push(staged.version.clone());
+                Ok(())
+            }),
+        });
+    });
+    let mut restart = cx.expect_restart();
+    cx.update(malakt_mahoz::update::install_and_restart)
+        .unwrap();
+    wait_for_update_window(cx);
+    assert_eq!(*installed.lock().unwrap(), ["0.3.0"]);
     assert!(restart.try_recv().unwrap().is_some());
 }
 
