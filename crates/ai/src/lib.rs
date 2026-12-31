@@ -5,6 +5,7 @@ pub mod acp_options;
 pub mod acp_tools;
 #[cfg(feature = "desktop")]
 mod acp_trouble;
+pub mod advice;
 #[cfg(feature = "desktop")]
 pub mod agent;
 #[cfg(feature = "desktop")]

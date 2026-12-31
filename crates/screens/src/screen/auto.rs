@@ -267,6 +267,20 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     hook["note"] = json!(url);
     fields.push(hook);
     fields.push(put.area("prompt", say!("指示"), &r.prompt, say!("bot への指示")));
+    if let Some(advice) = ctx.s.advice(r)? {
+        let words = |id: &str, name: &str, text: &str, quiet: bool| json!({"id":id,"name":name,"look":"words","value":text,"quiet":quiet});
+        fields.push(words(
+            "advice-risk",
+            say!("起こりうること"),
+            &advice.risk,
+            false,
+        ));
+        fields.push(words("advice-fix", say!("指示の案"), &advice.fix, true));
+        let choices = [(say!("直す"), "take"), (say!("閉じる"), "close")]
+            .map(|(label, value)| item(label).act(put.act("advice", value)))
+            .to_vec();
+        fields.push(menu("advice", "", "wrench", say!("提案"), choices));
+    }
     Ok(json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルーティンの名前"),
         "note":say!("{name}・{rule}", name, rule = trigger),

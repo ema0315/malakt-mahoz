@@ -102,3 +102,7 @@ MCP HTTP ポート URL 自動 固定 Streamable HTTP Claude Code	MCP HTTP port U
 発言 時間 相対 絶対	messages time relative absolute
 ブラウザ ターミナル タブ 左	browser terminal tab left
 更新 再起動 バージョン	update restart version
+直す	Fix
+提案	Suggestion
+起こりうること	What could happen
+指示の案	Suggested instruction
