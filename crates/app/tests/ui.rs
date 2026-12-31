@@ -26274,7 +26274,7 @@ fn synced_workspace(
 }
 
 #[gpui_kit::test]
-fn a_task_finished_reopened_deleted_and_undone_here_reaches_the_caldav_server(
+fn a_task_finished_reopened_deleted_and_undone_here_keeps_one_copy_on_the_caldav_server(
     cx: &mut TestAppContext,
 ) {
     start(cx);
@@ -26309,19 +26309,41 @@ fn a_task_finished_reopened_deleted_and_undone_here_reaches_the_caldav_server(
         .unwrap()
         .contains("STATUS:NEEDS-ACTION"));
 
+    let hrefs = |server: &malakt_caldav::memory::Shared| {
+        server.lock().objects.keys().cloned().collect::<Vec<_>>()
+    };
+    let before = hrefs(&server);
     click(cx, window, "delete-task");
     click(cx, window, "confirm-delete-tasks");
     let_the_sync_settle(cx);
-    assert_eq!(server.lock().objects.len(), 1);
-    assert!(server_ics(&server, "吾輩は猫").is_none());
+    let_the_next_poll_run(cx);
+    assert_eq!(hrefs(&server), before);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:NEEDS-ACTION"));
+    assert_eq!(shown_titles(cx, &view), titles(&["名前はまだ"]));
+    assert_eq!(all_tasks(cx).len(), 1);
 
     press(cx, window, "secondary-z");
     let_the_sync_settle(cx);
     let_the_next_poll_run(cx);
-    assert_eq!(server.lock().objects.len(), 2);
-    assert!(server_ics(&server, "吾輩は猫").is_some());
+    assert_eq!(hrefs(&server), before);
     assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫", "名前はまだ"]));
     assert_eq!(all_tasks(cx).len(), 2);
+
+    let row = row_titled(cx, &view, "吾輩は猫");
+    click(cx, window, ("title", row));
+    click(cx, window, "to-completed");
+    let_the_sync_settle(cx);
+    assert_eq!(hrefs(&server), before);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:COMPLETED"));
+    assert!(server
+        .lock()
+        .calls
+        .iter()
+        .all(|call| !call.starts_with("delete")));
 }
 
 #[gpui_kit::test]
@@ -26377,7 +26399,7 @@ fn tasks_added_finished_and_removed_on_the_caldav_server_follow_on_the_open_scre
 }
 
 #[gpui_kit::test]
-fn tasks_added_finished_and_deleted_while_the_caldav_server_is_away_go_out_when_it_returns(
+fn tasks_added_and_finished_while_the_caldav_server_is_away_go_out_and_a_deleted_one_stays_on_it(
     cx: &mut TestAppContext,
 ) {
     start(cx);
@@ -26421,14 +26443,21 @@ fn tasks_added_finished_and_deleted_while_the_caldav_server_is_away_go_out_when_
         .contains("STATUS:NEEDS-ACTION"));
     assert!(server_ics(&server, "どこで生れた").is_none());
 
+    server.lock().calls.clear();
     server.lock().offline = false;
     let_the_next_poll_run(cx);
+    let_the_next_poll_run(cx);
     assert!(!offline(cx));
-    assert_eq!(server.lock().objects.len(), 2);
+    let calls = server.lock().calls.clone();
+    let sent = |verb: &str| calls.iter().filter(|call| call.starts_with(verb)).count();
+    assert_eq!((sent("put"), sent("delete")), (2, 0), "{calls:?}");
+    assert_eq!(server.lock().objects.len(), 3);
     assert!(server_ics(&server, "吾輩は猫")
         .unwrap()
         .contains("STATUS:COMPLETED"));
-    assert!(server_ics(&server, "名前はまだ").is_none());
+    assert!(server_ics(&server, "名前はまだ")
+        .unwrap()
+        .contains("STATUS:NEEDS-ACTION"));
     assert!(server_ics(&server, "どこで生れた").is_some());
     assert_eq!(shown_titles(cx, &view), titles(&["どこで生れた"]));
     assert_eq!(tab_counts(cx, &view), (1, 1));
