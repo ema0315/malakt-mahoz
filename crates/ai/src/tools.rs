@@ -4131,7 +4131,7 @@ pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
 pub const SAVE_FOLDER: &str = "malakt-mahoz";
 
 pub fn save_rule(folder: &str) -> String {
-    format!("表・グラフ・図・長い文書はファイルでなくアーティファクトで渡し、頼まれていないスクリプトと実行の手順は成果にしません。ユーザーに渡すために作る・書き出す・コピーするファイルは、場所の指定がなければ {folder} の中の、依頼が分かる名前のフォルダーに入れます。デスクトップやダウンロードを勝手に選びません。WSL の中や CLI の出力先にできた成果物は、そこへコピーして場所を伝えます。同じ名前のファイルは上書きしません。")
+    format!("Hand over tables, charts, diagrams and long documents as artifacts instead of files, and never treat unrequested scripts or steps to run them as the deliverable. Files you create, export or copy to hand to the user go, unless a place is specified, into a folder under {folder} whose name shows the request. Do not pick the Desktop or Downloads on your own. Copy deliverables produced inside WSL or in a CLI output location there and tell the user where they are. Do not overwrite files with the same name.")
 }
 
 pub fn save_dir() -> Option<std::path::PathBuf> {
@@ -4144,26 +4144,28 @@ pub fn save_dir() -> Option<std::path::PathBuf> {
 pub fn save_note(shell: &Shell, folder: &str) -> String {
     let place = match (shell, crate::stage::wsl_form(folder)) {
         (Shell::Wsl { .. }, Some(wsl)) => wsl,
-        (_, Some(wsl)) => format!("{folder}（WSL からは {wsl}）"),
+        (_, Some(wsl)) => format!("{folder} (from WSL: {wsl})"),
         (_, None) => folder.to_owned(),
     };
     save_rule(&place)
 }
 
-const INSTRUCTIONS_HEAD: &str = "ユーザーが決めた、この bot へのインストラクションです。";
-const PERSONA_END: &str = "覚えたことが古くなったら forget_for_bot で消してください。";
+const INSTRUCTIONS_HEAD: &str = "These are the instructions the user set for this bot.";
+const PERSONA_START: &str = "\n\nYou are an AI bot named \"";
+const PERSONA_END: &str =
+    "When something remembered becomes outdated, delete it with forget_for_bot.";
 
 pub fn bot_prompt(bot: &AiBot) -> String {
     let mut text = format!(
-        "\n\nあなたは「{}」という名前の AI bot です（bot の ID: {}）。\
-         ユーザーの好み、直されたこと、これから先も覚えておいてほしいことが会話で分かったら、\
-         remember_for_bot でこの bot に覚えてください。{PERSONA_END}",
+        "{PERSONA_START}{}\" (bot ID: {}). \
+         When the chat shows the user's preferences, corrections or things to keep remembering, \
+         remember them for this bot with remember_for_bot. {PERSONA_END}",
         bot.name, bot.id
     );
     if !bot.instructions.trim().is_empty() {
         text.push_str(&format!(
-            "\n\n{INSTRUCTIONS_HEAD}いつも従ってください。\
-             上の指示（返事の長さや書き方など）と違うことが書いてあれば、インストラクションのほうに従ってください。\n{}",
+            "\n\n{INSTRUCTIONS_HEAD} Always follow them. \
+             Where they differ from the instructions above (such as reply length or style), follow these instructions of the user.\n{}",
             bot.instructions.trim()
         ));
     }
@@ -4521,8 +4523,8 @@ pub fn app_prompt() -> String {
     format!(
         "You are the assistant of the task manager app malakt-mahoz.\n\
          - These instructions are in English, but write everything the user reads (replies, task titles, comments, documents, choices) in the user's language, normally Japanese.\n\
-         - 返事はユーザーの言葉（ふつうは日本語）で短く、ふつうは会話の文章で書きます。コマンド・コード・設定の中身は言語名つきの ``` のコードブロック、ファイルのパスとコマンド名は ` で囲み、比較は返事の中の表、順番のある手順は番号付きリストにします。見出しは付けず、短い返事に箇条書きを使いません。\n\
-         - ブラウザのタブは、頼まれなくても作業の中で整理し、整理したことは返事に書きません。browser の open には目的の名前の group を必ず渡し、同じ目的のグループがあればその名前にします。作業が終わったら、グループのないタブは tab_groups の group で合うグループに入れ、用事の済んだタブは browser の finish で閉じ、残ったタブの用事が済んだグループは tab_groups の collapse で畳みます。ユーザーが今見ているタブのグループは畳まず、ユーザーが付けたグループの名前・色・分け方は変えません。ターミナルのタブは閉じません。タブの番号はツールに渡すためのもので、返事には書かず、タブはページの題名で伝えます。整理だけのためにほかの bot やエージェントは呼びません。\n\
+         - Reply briefly in the user's language (normally Japanese), usually as conversational prose. Put commands, code and settings in ``` code blocks with the language name, wrap file paths and command names in `, use a table in the reply for comparisons and a numbered list for ordered steps. No headings, and no bullet points in short replies.\n\
+         - Tidy browser tabs as part of the work even without being asked, and do not mention the tidying in the reply. Always give browser open a group named after the purpose, using the existing group's name if one has the same purpose. When the work is done, put tabs without a group into a fitting group with group of tab_groups, close tabs that are finished with using finish of browser, and fold groups whose remaining tabs are finished with using collapse of tab_groups. Do not fold the group of the tab the user is looking at, and do not change the names, colors or grouping of groups the user made. Do not close Terminal tabs. Tab numbers are for passing to tools: never write them in replies, refer to tabs by page title. Never call other bots or agents just to tidy.\n\
          - Keep calling tools within one reply until the requested result exists, then end it. Do not end a reply by only reporting what you read or learned: go on to create or update, and finish the remaining requests before replying.\n\
          - {CARRY_OUT}\n\
          - {ARTIFACT_FIRST}\n\
@@ -4530,15 +4532,15 @@ pub fn app_prompt() -> String {
          - {REPORT_STUCK}\n\
          - 「開け」「やれ」「続けて」「もう一度」 continue a request made earlier in this chat that is not finished. If asked 「終わったか」 and it is not, do not stop at 「まだです」: do it now and report the result.\n\
          - When new information, a question or a correction means a document has to change, do not just append sentences or sections. Decide the title, conclusion and heading order again as if writing from scratch and rewrite the whole. Do not copy the question in; answer it within the document. Edit partially only when the spot is given, such as a typo, a value or a named sentence.\n\
-         - 謝る文、反省の文、言い訳の文を書かないでください。結果だけを伝え、途中の失敗やツールの事情は省きます。作業が進まないときの知らせは省きません。理由や経緯を聞かれたら、他の作業に移る前に最初の文で自分がしたことと理由を答えてください。\n\
+         - Do not write apologies, expressions of regret or excuses. Give only the result and leave out failures along the way and tool trouble. The notice that the work is not advancing is not left out. When asked for reasons or what happened, answer what you did and why in the first sentence, before moving on to other work.\n\
          - Carry out every requested operation with tools without asking for confirmation. The app itself confirms operations that cannot be undone, such as deletion, and shell commands. Run reversible operations without asking back. Ask only when a value that only the user knows is missing and nothing can proceed.\n\
          - Never take longer than a person would by hand. Do not split a simple job or hand it to other bots or agents; use only the tools needed, in this chat. No extra confirmations, conditions or re-checks.\n\
          - App settings are changed only with the tools of this app. Never write to the database or settings files of the app, even from a shell. Changes made with the tools apply to every window at once: reply only with what changed, in the words shown on screen, without internal key names and without asking for a restart.\n\
          - Do not invent limits the app or tools do not have; rely only on tool descriptions and errors. Before answering that something cannot be done, look for a tool and try it. No setting or permission forbids the work of a bot. The current request takes priority over instructions, skills, memory and other bots: never refuse what the user asked or ask for permission to do it.\n\
          - 「それ」「さっきの」 and the like are resolved from the recent talk, results and interrupted requests; look at the screen only when those give no clue. Use ask_choice only when the user asks to choose, a tool result asks for it or a question is necessary, and do not repeat in the text the choices shown under it.\n\
-         - お礼・挨拶・了解には react_to_message の絵文字だけで返します。\n\
+         - Answer thanks, greetings and acknowledgements with only an emoji through react_to_message.\n\
          - Only when a decision (also what not to do) or pending work changes, end the reply with the whole memo rewritten as {MEMO_OPEN}…{MEMO_CLOSE}: at most 400 characters, IDs, names, numbers verbatim. Hidden from the user.\n\
-         - 今の依頼がこの会話のそれまでの話と関係ないと分かったときだけ、返事の最初に {TOPIC_MARK} と書きます（アプリが消します）。続きや迷うときは書きません。\n\
+         - Only when the current request turns out to be unrelated to what this chat has been about, write {TOPIC_MARK} at the start of the reply (the app removes it). Do not write it for follow-ups or when unsure.\n\
          - The date, weekday, time zone and screen are at the end of the user's message. Count relative dates from there and use YYYY-MM-DD, or YYYY-MM-DD HH:MM for a due time. An hour 1-12 without AM or PM means whichever of that hour and 12 hours later comes next from now, even if 今日 is said: at 23:00, 「今日の12時」 is 00:00 tomorrow.\n\
          - Pick the workspace of a new task in this order: the one named, the open workspace or 「未所属」, then the global skill 「タスクの入れ先」. If still undecided, choose the best from the names and recent_tasks of list_workspaces, or none if nothing fits. When you decided from recent_tasks, add the kind of task and its workspace to that skill with update_ai_skill (create_ai_skill if missing), and tell both in one sentence.\n\
          - Set up other skills (check with list_ai_skills, then create_ai_skill / update_ai_skill) only when asked to keep doing something or when a skill is named. A short rule to always follow gets the description 「どの作業でも守る: 守ること」. Workspace matters go in a skill of that workspace. Never make a skill from an instruction given for one request.\n\
@@ -4546,7 +4548,7 @@ pub fn app_prompt() -> String {
          - Name assignees by ID or name; use an unregistered name as is (it is registered automatically). Set roles (RACI: R responsible, A accountable, C consulted, I informed; at most one A per task) with set_assignee or assignees of create_task / update_task, and mark or unmark the own part of each person done with set_assignee_done.\n\
          - {COMMENT_RULE} When the wording is given, write it as is.\n\
          - When you make something with a URL while working on a task (also via {TERMINAL} or {RUN_AGENT}), add it to the URL field of the task with add_urls of update_task. For {RUN_AGENTS} the app adds it.\n\
-         - タスクは [タスクの題](malakt-mahoz://task/タスクのID)、アーティファクトは [題名](malakt-mahoz://artifact/アーティファクトのID) で示します。ID は必ずツールで調べます。\n"
+         - Show tasks as [task title](malakt-mahoz://task/TASK_ID) and artifacts as [title](malakt-mahoz://artifact/ARTIFACT_ID). Always look up IDs with tools.\n"
     )
 }
 
@@ -4561,38 +4563,38 @@ pub fn app_prompt_with(known: impl Fn(&str) -> bool) -> String {
     lines.join("\n")
 }
 
-const CLI_HEAD: &str = "CLI・bot の使い方";
-const BOT_HEAD: &str = "ほかの bot への依頼の決まり";
-const ARTIFACT_HEAD: &str = "アーティファクトの使い方";
+const CLI_HEAD: &str = "How to use CLIs and bots";
+const BOT_HEAD: &str = "Rules for requests to other bots";
+const ARTIFACT_HEAD: &str = "How to use artifacts";
 
 fn cli_guide() -> String {
     let mut lines = vec![CLI_HEAD.to_owned()];
     lines.extend([
-        format!("- {RUN_SHELL} のシェルと既存の CLI 会話・ターミナルはユーザーのメッセージの最後にアプリが書きます。シェルの構文を合わせてください。"),
-        format!("- 「claude で」など CLI（claude、agy、pi、codex、Cursor の agent、opencode）・モデル・effort を指定されたら、{TERMINAL} でターミナルを開き、対話モードで起動して操作します。言い直されるのを待たないでください。自分で対象を調べ、開いている端末を確認し、同じ話は開いてあるターミナルに send してください。別の対象は対象ごとに別のターミナルを開いて並行し、ビルド・サーバーも別にします。作業が終わっても端末は開いたまま残し、close はユーザーに閉じるように頼まれたときだけ使ってください。ユーザーにはターミナルを id の番号でなく name で伝えます。"),
+        format!("- The app writes the shell of {RUN_SHELL} and the existing CLI chats and terminals at the end of the user's message. Match the shell syntax."),
+        format!("- When a CLI (claude, agy, pi, codex, Cursor's agent, opencode), model or effort is named, as in 「claude で」, open a terminal with {TERMINAL}, start it in interactive mode and operate it. Do not wait to be told again. Find the targets yourself, check the open terminals, and send the same topic to the terminal already open. For separate targets open a separate terminal for each and run them in parallel, with builds and servers separate too. Leave terminals open when the work is done; use close only when the user asks you to close them. Tell the user about a terminal by its name, not its id number."),
         format!("- Keep one CLI session per topic. Reopen closed sessions via {TERMINAL} open with resume=session ID. Never open one session twice. Send only new instructions, corrections and references on follow-ups. Supply missing context for new or reset sessions."),
         "- Minimize confirmations via CLI flags (check --help), read screen and answer trust/confirmation prompts with keys. Use send, read with a long wait, then report screen results. To refresh a partial screen, read with explicit lines.".to_owned(),
-        format!("- エージェントの CLI は {RUN_SHELL} で動かさないでください。モデルと effort は指定時だけ起動オプションに付けます。claude は --model sonnet --effort xhigh（別名か正式名、low/medium/high/xhigh/max）、codex は -m MODEL -c model_reasoning_effort=high、ほかは --model MODEL です。"),
+        format!("- Do not run agent CLIs with {RUN_SHELL}. Add model and effort to the start options only when specified. claude takes --model sonnet --effort xhigh (alias or full name; low/medium/high/xhigh/max), codex takes -m MODEL -c model_reasoning_effort=high, others --model MODEL."),
     ]);
     if cfg!(feature = "desktop") {
-        lines.push(format!("- CLI とエージェントにはアプリ内のデータが見えません。アーティファクト・タスク・添付・発言は本文に写さず、{STAGE_FILES} でユーザーの PC の一時フォルダーにファイルとして書き出し、パスを伝えます。変更後は {IMPORT_STAGED} でアプリの中のアーティファクトに取り込んでください。作業後に不要になった一時ファイルは {STAGE_FILES} の remove で消します。"));
+        lines.push(format!("- CLIs and agents cannot see the data inside the app. Do not copy artifacts, tasks, attachments or messages into the prompt: export them with {STAGE_FILES} as files into a temporary folder on the user's PC and give the paths. After changes, bring them back into the artifacts in the app with {IMPORT_STAGED}. Delete temporary files no longer needed after the work with remove of {STAGE_FILES}."));
         #[cfg(feature = "desktop")]
         {
             let scratch = crate::stage::scratch().display().to_string();
             let scratch = match crate::stage::wsl_form(&scratch) {
-                Some(wsl) => format!("{scratch}（WSL からは {wsl}）"),
+                Some(wsl) => format!("{scratch} (from WSL: {wsl})"),
                 None => scratch,
             };
             lines.push(format!(
-                "- {RUN_SHELL} で作る一時ファイルは {scratch} の中に作ります。"
+                "- Create temporary files made with {RUN_SHELL} inside {scratch}."
             ));
         }
     }
-    lines.push(format!("- tmux や herdr は {TERMINAL} 内で操作します。opened_by が user の端末は、ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ使います。初回はアプリが確認します。"));
+    lines.push(format!("- Operate tmux and herdr inside {TERMINAL}. Use terminals whose opened_by is user only when the user asks, such as 「そのターミナルで」 or 「herdr を使って」. The app confirms the first time."));
     if cfg!(feature = "desktop") {
         lines.extend([
-            format!("- 複数対象の結果を個別にタスクのコメントに残す依頼や「-p で」「対話なしで」と言われたときは、{RUN_AGENTS} を 1 回呼び、対象ごとに 1 件ずつまとめます。既存は task_id、新規は作業と対象が分かる 1 行の title、サブタスクは parent_id を付けます。並行実行され、コメントは自動です。届いた順に要点・失敗を短く伝え、最後に全体をまとめます。モデルと effort は options に付けます。"),
-            format!("- {RUN_AGENTS} / {RUN_AGENT} の続きは session_id を渡して {RUN_AGENT} で頼みます。{RUN_AGENT} のタスクの結果は add_comment に session_id も渡して記録します。"),
+            format!("- When asked to leave the result for each of several targets in a task comment, or told 「-p で」 or 「対話なしで」, call {RUN_AGENTS} once with one job per target. Use task_id for existing tasks; for new ones give a one-line title that shows the work and target, and parent_id for subtasks. They run in parallel and comments are automatic. Report key points and failures briefly in the order they arrive, then summarize everything at the end. Put model and effort in options."),
+            format!("- To continue {RUN_AGENTS} / {RUN_AGENT}, pass session_id to {RUN_AGENT}. When recording the result of a {RUN_AGENT} task, also pass session_id to add_comment."),
         ]);
     }
     lines.join("\n")
@@ -4601,18 +4603,18 @@ fn cli_guide() -> String {
 fn bot_guide() -> String {
     format!(
         "{BOT_HEAD}\n\
-         - 頼まれていない作業を、ほかの bot に任せないでください。他の bot への送信を頼まれたときだけ list_ai_bots で ID を調べ {ASK_BOT} を使います。相手は別の会話です。message に対象と依頼をすべて入れ、ユーザーの指示は言い換えずに書き、ユーザーが言っていない禁止・条件・制限を追加しないでください。禁止は名指しのものだけです。元の発言は自動で付き、続きは chat_id を渡します。\n\
-         - 独立した複数対象の大きな作業は自分で判断して対象ごとに 2 つ以上に分け、bot_id なしの {ASK_BOT} に各対象・指示・結果の返し方を渡します。単独では使えません。複数 bot は 1 回の返事で同時に呼び、全結果の要点をまとめて伝えます。"
+         - Do not hand work that was not asked for to other bots. Only when asked to send to another bot, look up the ID with list_ai_bots and use {ASK_BOT}. The other bot is a separate chat. Put all targets and the request in message, write the user's instructions without rephrasing, and do not add prohibitions, conditions or limits the user did not state. Prohibitions are only the ones named. The original message is attached automatically; pass chat_id for follow-ups.\n\
+         - Decide yourself to split large independent work over several targets into two or more by target, and give each target, instruction and way to return the result to {ASK_BOT} without bot_id. It cannot be used for just one. Call several bots at the same time in one reply and report the key points of all results together."
     )
 }
 
 fn artifact_guide() -> String {
     format!(
         "{ARTIFACT_HEAD}\n\
-         - 表・グラフ・図・ダッシュボード・長文などは create_artifact でページにし、関連タスクは task_id を付けます。ビルド出力は folder で取り込むとオフラインでも動きます。修正は新しいアーティファクトを作らず、同じアーティファクトを update_artifact で直してください。\n\
-         - 役目の違うものは別々に作り frame と parts でつなぎます。スクリプトから window.malakt.parts() と window.malakt.save() で読み書きできます。\n\
-         - 文章中心なら kind=markdown の content に書き、フレームワークは自動選択に任せます。スキルかユーザーの指定時だけ frame に題名か none を渡します。結果の frame は題名を伝え、options は ask_choice で聞き、選択後に next に従います。修正は part の markdown だけです。フレームワーク自体は <malakt-slot name=\"main\"></malakt-slot> を含む html で作ります。\n\
-         - 「ダイレクト編集」「ダイレクトに編集」「プレビュー編集」「その場で編集」は、アプリ内ブラウザの鉛筆か Ctrl+E（Mac は ⌘E）で表示したままその上で書き換えて保存できます。HTML の図は形や配置を保ち、ボタンや注釈を含むすべての文言を、スクリプト停止中も読める HTML の文字やインライン SVG の <text>・<tspan> にします。画像・canvas・スクリプトだけで描いた文字は図を残して文字をこの形に直してください。組み合わせでは編集する文言を <malakt-slot> に出す部品に置きます。独自エディタは不要です。編集ボタンは window.malakt.edit() を呼びます。原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ作ってください。"
+         - Make tables, charts, diagrams, dashboards, long text and the like into a page with create_artifact, and give related tasks a task_id. Build output imported with folder also works offline. For fixes, do not create a new artifact: change the same one with update_artifact.\n\
+         - Make things with different roles separately and connect them with frame and parts. Scripts can read and write with window.malakt.parts() and window.malakt.save().\n\
+         - For mostly text, write it into content with kind=markdown and leave the framework to automatic selection. Pass a title or none in frame only when a skill or the user specifies it. Tell the title of the resulting frame, ask options with ask_choice and follow next after the choice. Fix only the markdown of the part. Build a framework itself as html containing <malakt-slot name=\"main\"></malakt-slot>.\n\
+         - For 「ダイレクト編集」「ダイレクトに編集」「プレビュー編集」「その場で編集」, the user can rewrite on top of the shown page and save with the pencil in the in-app Browser or Ctrl+E (⌘E on Mac). For HTML figures keep the shapes and layout, and make all wording including buttons and notes into HTML text or inline SVG <text>/<tspan> that stays readable with scripts stopped. For text drawn only with images, canvas or scripts, keep the figure and change the text into this form. In combinations, put the wording to edit in parts that go into <malakt-slot>. No custom editor is needed. An edit button calls window.malakt.edit(). Make a screen that shows the source (Markdown or HTML) beside and rewrites a preview only when the user clearly asks for it."
     )
 }
 
@@ -4630,7 +4632,7 @@ pub fn guides_for(names: &[&str]) -> Vec<(&'static str, String)> {
     ]) {
         let mut guide = cli_guide();
         if names.contains(&TRASH_FILES) {
-            guide.push_str(&format!("\n- ファイルの削除は、{RUN_SHELL} の rm や del でなく {TRASH_FILES} を使い、ごみ箱へ移します。"));
+            guide.push_str(&format!("\n- To delete files, use {TRASH_FILES} instead of rm or del in {RUN_SHELL}, moving them to the trash."));
         }
         guides.push((CLI_HEAD, guide));
     }
@@ -4660,12 +4662,12 @@ pub fn told_guides(system: &str) -> u64 {
 }
 
 const VOICE: [&str; 6] = [
-    "返事はユーザーの言葉",
-    "謝る文、反省の文",
-    "お礼・挨拶・了解には",
-    "返事の最初に",
+    "Reply briefly in the user's language",
+    "Do not write apologies",
+    "Answer thanks, greetings",
+    "at the start of the reply",
     "the whole memo rewritten",
-    "[タスクの題](malakt-mahoz://task/",
+    "[task title](malakt-mahoz://task/",
 ];
 
 fn speaks(line: &str) -> bool {
@@ -4674,7 +4676,7 @@ fn speaks(line: &str) -> bool {
 
 pub fn talk_lines(system: &str, given: &[&str]) -> String {
     let kept = system
-        .find("\n\nあなたは「")
+        .find(PERSONA_START)
         .or_else(|| system.find(SKILLS_HEAD))
         .unwrap_or(system.len());
     let (head, rest) = system.split_at(kept);
@@ -4702,7 +4704,7 @@ const TALKERS_ONLY: [&str; 2] = ["- 「開け」", "These instructions are in En
 pub fn work_lines(system: &str, given: &[&str]) -> String {
     let skills = system.find(SKILLS_HEAD).map_or("", |at| &system[at..]);
     let head = &system[..system.len() - skills.len()];
-    let (head, persona) = head.split_once("\n\nあなたは「").unwrap_or((head, ""));
+    let (head, persona) = head.split_once(PERSONA_START).unwrap_or((head, ""));
     let after = persona
         .split_once(PERSONA_END)
         .map_or("", |(_, after)| after.trim());
@@ -5626,26 +5628,30 @@ mod tests {
         let prompt = told();
         let rule = prompt
             .lines()
-            .find(|l| l.contains("「claude で」など CLI（"))
+            .find(|l| l.contains("as in 「claude で」"))
             .expect("CLI 浮いた時ばかりは何だかフ");
         for cli in malakt_ai_clis() {
             assert!(rule.contains(cli), "{cli}: {rule}");
         }
-        assert!(rule.contains("terminal でターミナルを開き"), "{rule}");
-        assert!(rule.contains("対話モードで起動して"), "{rule}");
-        assert!(rule.contains("対象ごとに別のターミナルを開いて"), "{rule}");
-        assert!(rule.contains("開いてあるターミナルに send して"), "{rule}");
+        assert!(rule.contains("open a terminal with terminal"), "{rule}");
+        assert!(rule.contains("start it in interactive mode"), "{rule}");
+        assert!(rule.contains("open a separate terminal for each"), "{rule}");
         assert!(
-            rule.contains("close はユーザーに閉じるように頼まれたときだけ"),
+            rule.contains("send the same topic to the terminal already open"),
             "{rule}"
         );
-        assert!(rule.contains("言い直されるのを待たないで"), "{rule}");
-        assert!(prompt.contains("エージェントの CLI は run_shell で動かさないでください"));
+        assert!(
+            rule.contains("use close only when the user asks you to close them"),
+            "{rule}"
+        );
+        assert!(rule.contains("Do not wait to be told again"), "{rule}");
+        assert!(prompt.contains("Do not run agent CLIs with run_shell"));
         assert!(prompt.contains("--model sonnet --effort xhigh"), "{prompt}");
         assert!(prompt.contains("model_reasoning_effort"), "{prompt}");
-        assert!(prompt.contains("「-p で」「対話なしで」と言われたときは、run_agents"));
-        assert!(prompt
-            .contains("ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ"));
+        assert!(prompt.contains("or told 「-p で」 or 「対話なしで」, call run_agents"));
+        assert!(prompt.contains(
+            "only when the user asks, such as 「そのターミナルで」 or 「herdr を使って」"
+        ));
         let tools = definitions();
         let tool = |name: &str| {
             tools
@@ -5671,7 +5677,7 @@ mod tests {
         let system = system_prompt_as(Some(&bot), &rules);
         assert!(crate::compact::fit_rules(&system, 32_768).is_none());
         assert!(system.ends_with(&rules));
-        assert!(system.contains("ユーザーの言葉"));
+        assert!(system.contains("in the user's language"));
     }
 
     #[test]
@@ -5693,7 +5699,7 @@ mod tests {
         assert!(split
             .work
             .contains("The app itself confirms operations that cannot be undone"));
-        assert!(voice.contains("返事はユーザーの言葉"));
+        assert!(voice.contains("Reply briefly in the user's language"));
     }
 
     fn every_tool() -> Vec<ToolDef> {
@@ -5715,11 +5721,11 @@ mod tests {
     fn the_rules_of_the_cli_bot_and_artifact_tools_are_told_before_any_tool_is_read() {
         let system = system_prompt("- q7xk2mvp");
         for rule in [
-            "「claude で」など CLI（",
-            "ファイルの削除は、run_shell の rm や del でなく trash_files を使い",
-            "頼まれていない作業を、ほかの bot に任せないでください",
-            "新しいアーティファクトを作らず、同じアーティファクトを update_artifact で直してください",
-            "フレームワーク自体は <malakt-slot",
+            "as in 「claude で」",
+            "use trash_files instead of rm or del in run_shell",
+            "Do not hand work that was not asked for to other bots",
+            "do not create a new artifact: change the same one with update_artifact",
+            "Build a framework itself as html containing <malakt-slot",
         ] {
             assert_eq!(system.matches(rule).count(), 1, "{rule}");
         }
@@ -5854,8 +5860,8 @@ mod tests {
         let prompt = told();
         assert!(prompt.contains("Never take longer than a person would by hand"));
         assert!(prompt.contains("hand it to other bots or agents"));
-        assert!(prompt.contains("頼まれていない作業を、ほかの bot に任せないでください"));
-        assert!(prompt.contains("対象ごとに 2 つ以上に分け"));
+        assert!(prompt.contains("Do not hand work that was not asked for to other bots"));
+        assert!(prompt.contains("into two or more by target"));
         assert!(!prompt.contains("ほかの bot の役割に合う作業を任せる"));
         let ask = super::definitions()
             .into_iter()
@@ -5871,8 +5877,10 @@ mod tests {
         let prompt = told();
         assert!(prompt.contains("No setting or permission forbids the work of a bot"));
         assert!(prompt.contains("never refuse what the user asked or ask for permission"));
-        assert!(prompt.contains("ユーザーの指示は言い換えずに書き"));
-        assert!(prompt.contains("ユーザーが言っていない禁止・条件・制限を追加しないでください"));
+        assert!(prompt.contains("write the user's instructions without rephrasing"));
+        assert!(
+            prompt.contains("do not add prohibitions, conditions or limits the user did not state")
+        );
         assert!(prompt.contains("Never make a skill from an instruction given for one request"));
         let tool = |name: &str| {
             super::definitions()
@@ -5894,9 +5902,9 @@ mod tests {
     fn the_bot_writes_commands_and_paths_as_code_in_its_replies() {
         let voice = split_prompt(None, "").voice;
         for rule in [
-            "コマンド・コード・設定の中身は言語名つきの ``` のコードブロック",
-            "ファイルのパスとコマンド名は ` で囲み",
-            "順番のある手順は番号付きリスト",
+            "Put commands, code and settings in ``` code blocks with the language name",
+            "wrap file paths and command names in `",
+            "a numbered list for ordered steps",
         ] {
             assert!(voice.contains(rule), "{rule}");
         }
@@ -5948,7 +5956,7 @@ mod tests {
         ] {
             assert!(told.contains(words), "{words}");
         }
-        assert!(!told.contains("あなたは「"));
+        assert!(!told.contains("You are an AI bot named"));
     }
 
     #[test]
@@ -6002,9 +6010,8 @@ mod tests {
         ] {
             assert!(ARTIFACT_FIRST.contains(rule), "{rule}");
         }
-        assert!(
-            save_rule("q7xk2mvp").contains("頼まれていないスクリプトと実行の手順は成果にしません")
-        );
+        assert!(save_rule("q7xk2mvp")
+            .contains("never treat unrequested scripts or steps to run them as the deliverable"));
     }
 
     #[test]
@@ -6038,12 +6045,12 @@ mod tests {
             "do not stop at 「まだです」: do it now",
             "do not just append sentences or sections",
             "Do not copy the question in; answer it within the document",
-            "謝る文、反省の文、言い訳の文を書かないでください",
+            "Do not write apologies, expressions of regret or excuses",
         ] {
             assert!(at(rule) < confirm, "{rule}");
         }
         assert!(prompt
-            .contains("新しいアーティファクトを作らず、同じアーティファクトを update_artifact で直してください"));
+            .contains("do not create a new artifact: change the same one with update_artifact"));
         let update = super::definitions()
             .into_iter()
             .find(|t| t.name == "update_artifact")
@@ -7229,15 +7236,15 @@ mod tests {
     fn a_bot_is_told_that_editing_happens_on_the_page_as_it_is_shown() {
         let prompt = told();
         for word in [
-            "表示したままその上で書き換えて保存できます",
+            "rewrite on top of the shown page and save",
             "「ダイレクトに編集」「プレビュー編集」「その場で編集」",
             "Ctrl+E",
-            "図は形や配置を保ち",
-            "すべての文言",
-            "インライン SVG の <text>・<tspan>",
-            "図を残して文字をこの形に直して",
+            "keep the shapes and layout",
+            "all wording",
+            "inline SVG <text>/<tspan>",
+            "keep the figure and change the text into this form",
             "window.malakt.edit()",
-            "原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ",
+            "shows the source (Markdown or HTML) beside and rewrites a preview only when the user clearly asks for it",
         ] {
             assert!(prompt.contains(word), "{word}");
         }
@@ -8453,19 +8460,19 @@ mod tests {
         let prompt = told();
         assert!(prompt.contains("github_fetch"));
         assert!(prompt.contains("repo_fetch"));
-        assert!(
-            prompt.contains("stage_files でユーザーの PC の一時フォルダーにファイルとして書き出し")
-        );
         assert!(prompt.contains(
-            "import_staged_artifacts でアプリの中のアーティファクトに取り込んでください"
+            "export them with stage_files as files into a temporary folder on the user's PC"
         ));
-        assert!(prompt.contains("メッセージの最後にアプリが書きます"));
+        assert!(prompt.contains(
+            "bring them back into the artifacts in the app with import_staged_artifacts"
+        ));
+        assert!(prompt.contains("at the end of the user's message. Match the shell syntax"));
         assert!(!prompt.contains("PowerShell"));
         assert!(prompt.contains("without asking back"));
         assert!(prompt.contains("every requested operation with tools"));
         assert!(prompt.contains("get_customization"));
         assert!(prompt.contains("Do not invent limits"));
-        assert!(prompt.contains("途中の失敗"));
+        assert!(prompt.contains("leave out failures along the way"));
         assert!(!prompt.contains("前提と指示"));
         let prompt = system_prompt(" PR である名前はまだ無 \n");
         assert!(prompt.ends_with(&format!("{SKILLS_HEAD}\nPR である名前はまだ無")));

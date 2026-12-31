@@ -171,7 +171,7 @@ fn start_with(cx: &mut TestAppContext, mut store: Store, bots: (AiBot, AiBot, Ai
                         _ => json!({"planInfo": {"planName": "Pro"}}),
                     });
                 }
-                if body["system"].to_string().contains("振り分け役") {
+                if body["system"].to_string().contains("You route messages") {
                     let answer = routes.lock().unwrap().pop_front();
                     return answer
                         .map(|a| text_reply(&a))
@@ -962,7 +962,7 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
         assert!(
             world
                 .system(ix)
-                .contains(&format!("「{}」という名前", bot.name)),
+                .contains(&format!("You are an AI bot named \"{}\"", bot.name)),
             "{}",
             world.system(ix)
         );
@@ -1017,7 +1017,7 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
         assert!(
             world
                 .system(n)
-                .contains(&format!("「{}」という名前", bot.name)),
+                .contains(&format!("You are an AI bot named \"{}\"", bot.name)),
             "{case}: {}",
             world.system(n)
         );
