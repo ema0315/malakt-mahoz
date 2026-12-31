@@ -525,6 +525,10 @@ struct Phoned {
 }
 
 impl Line for Voice {
+    fn service(&self) -> String {
+        line::service(&self.seat.values)
+    }
+
     fn seer(&self) -> Option<String> {
         line::seer(&self.seat.values, &self.model)
     }

@@ -61,6 +61,10 @@ impl Service {
 }
 
 impl Line for Service {
+    fn service(&self) -> String {
+        self.provider.label().to_owned()
+    }
+
     fn endpoint(&self) -> Result<Endpoint, String> {
         Ok(self.endpoint.clone())
     }

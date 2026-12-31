@@ -64,6 +64,10 @@ pub trait Line {
         Err(String::new())
     }
 
+    fn service(&self) -> String {
+        String::new()
+    }
+
     fn named(&self, model: &str) -> String {
         crate::provider::display_name(model)
     }
@@ -332,8 +336,8 @@ fn request(
                 tell(Step::Notice(notice));
             }
         }
-        let named = || line.named(fitting.model);
-        for notice in crate::wire::unread_files(turns, fitting.media, endpoint.wire, &named) {
+        let to = || crate::wire::recipient(&line.service(), &line.named(fitting.model));
+        for notice in crate::wire::unread_files(turns, fitting.media, endpoint.wire, &to) {
             tell(Step::Notice(notice));
         }
         match send(&fitting, turns, endpoint, line, tell, written) {

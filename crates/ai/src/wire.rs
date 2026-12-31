@@ -377,7 +377,7 @@ pub fn unread_files(
     turns: &[Turn],
     media: Media,
     wire: Wire,
-    model: &dyn Fn() -> String,
+    to: &dyn Fn() -> String,
 ) -> Vec<String> {
     let parts = match turns {
         [.., Turn::Files(parts), Turn::User(_)] => parts,
@@ -397,10 +397,12 @@ pub fn unread_files(
         let audio = part.mime.starts_with("audio/");
         (video || audio || part.mime == "application/pdf") && unread(part)
     });
-    asked.map(|part| unread_notice(part, model)).collect()
+    asked
+        .map(|part| unread_notice(part, media, wire, to))
+        .collect()
 }
 
-fn unread_notice(part: &FilePart, model: &dyn Fn() -> String) -> String {
+fn unread_notice(part: &FilePart, media: Media, wire: Wire, to: &dyn Fn() -> String) -> String {
     let name = &part.name;
     #[cfg(feature = "desktop")]
     if part.mime.starts_with("video/")
@@ -412,15 +414,102 @@ fn unread_notice(part: &FilePart, model: &dyn Fn() -> String) -> String {
             command = crate::av::INSTALL
         );
     }
-    let model = model();
-    if model.is_empty() {
-        return say!("「{name}」の中身は、このモデルに渡せませんでした。", name);
-    }
+    let why = why_unread(part, media, wire).told(part.mime.starts_with("video/"));
     say!(
-        "「{name}」の中身は、{model} に渡せませんでした。",
+        "「{name}」の中身は、{to} に渡せませんでした: {why}",
         name,
-        model
+        to = to(),
+        why
     )
+}
+
+pub fn recipient(service: &str, model: &str) -> String {
+    match (service.is_empty(), model.is_empty()) {
+        (false, false) => say!("{service} の {model}", service, model),
+        (false, true) => service.to_owned(),
+        (true, false) => model.to_owned(),
+        (true, true) => say!("このモデル").to_owned(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unread {
+    File,
+    Pdf,
+    NoWords,
+    NoPages,
+    Model,
+    Service,
+    Format,
+    Size,
+    Frames,
+}
+
+impl Unread {
+    fn told(self, video: bool) -> String {
+        match self {
+            Unread::File => say!("ファイルを読み込めません").to_owned(),
+            Unread::Pdf => say!("PDF を開けません").to_owned(),
+            Unread::NoWords => {
+                say!("このモデルは PDF に対応せず、取り出せる文字もありません").to_owned()
+            }
+            Unread::NoPages => {
+                say!("このモデルは PDF に対応せず、文字もページの画像も取り出せません").to_owned()
+            }
+            Unread::Model if video => say!("このモデルは動画に対応していません").to_owned(),
+            Unread::Model => say!("このモデルは音声に対応していません").to_owned(),
+            Unread::Service if video => say!("このサービスには動画を送れません").to_owned(),
+            Unread::Service => say!("このサービスには音声を送れません").to_owned(),
+            Unread::Format => say!("このサービスに送れる音声は WAV と MP3 だけです").to_owned(),
+            Unread::Size => say!(
+                "大きさが {n} MB を超えています",
+                n = files::MAX_INLINE_BYTES / (1024 * 1024)
+            ),
+            Unread::Frames => say!("動画のコマを取り出せません").to_owned(),
+        }
+    }
+}
+
+fn why_unread(part: &FilePart, media: Media, wire: Wire) -> Unread {
+    if part.mime == "application/pdf" {
+        return match &part.data {
+            None => Unread::File,
+            Some(data) if !crate::pdf::opens(data) => Unread::Pdf,
+            Some(_) if media == Media::None => Unread::NoWords,
+            Some(_) => Unread::NoPages,
+        };
+    }
+    let video = part.mime.starts_with("video/");
+    if video && media != Media::None && cfg!(feature = "desktop") {
+        return Unread::Frames;
+    }
+    let taken = match media {
+        Media::Takes {
+            video: seen,
+            audio: heard,
+            ..
+        } => {
+            if video {
+                seen
+            } else {
+                heard
+            }
+        }
+        _ => false,
+    };
+    if !taken {
+        return Unread::Model;
+    }
+    if !matches!(wire, Wire::Gemini | Wire::Chat) {
+        return Unread::Service;
+    }
+    if !video && wire == Wire::Chat && !matches!(part.mime.as_str(), "audio/wav" | "audio/mpeg") {
+        return Unread::Format;
+    }
+    if part.size > files::MAX_INLINE_BYTES as u64 {
+        return Unread::Size;
+    }
+    Unread::File
 }
 
 fn inline_of(turns: &[Turn], media: Media) -> Vec<Vec<bool>> {
@@ -1390,6 +1479,39 @@ mod tests {
             media: Media::All,
             plan: false,
         }
+    }
+
+    #[test]
+    fn why_a_file_is_not_passed_follows_the_model_the_service_and_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = crate::files::Shelf::new(dir.path());
+        let pdf = shelf
+            .put("h4nd.pdf", b"%PDF-1.4\nq7xk2mvp".to_vec())
+            .unwrap();
+        assert_eq!(why_unread(&pdf, Media::Images, Wire::Chat), Unread::Pdf);
+        let mut sound = shelf.put("z3pw.ogg", vec![0; 8]).unwrap();
+        sound.mime = "audio/ogg".into();
+        sound.path = dir.path().join("q7xk2mvp");
+        let takes = Media::Takes {
+            pdf: false,
+            video: false,
+            audio: true,
+        };
+        assert_eq!(why_unread(&sound, Media::Images, Wire::Chat), Unread::Model);
+        assert_eq!(why_unread(&sound, takes, Wire::Messages), Unread::Service);
+        assert_eq!(why_unread(&sound, takes, Wire::Chat), Unread::Format);
+        sound.size = crate::files::MAX_INLINE_BYTES as u64;
+        assert_eq!(why_unread(&sound, takes, Wire::Gemini), Unread::File);
+        sound.size += 1;
+        assert_eq!(why_unread(&sound, takes, Wire::Gemini), Unread::Size);
+    }
+
+    #[test]
+    fn a_recipient_names_the_service_and_the_model_it_has() {
+        let both = recipient("q7xk2mvp", "z3pw");
+        assert!(both.contains("q7xk2mvp") && both.contains("z3pw"), "{both}");
+        assert_eq!(recipient("q7xk2mvp", ""), "q7xk2mvp");
+        assert_eq!(recipient("", "z3pw"), "z3pw");
     }
 
     #[test]
