@@ -7,7 +7,10 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.database.ContentObserver
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
@@ -40,7 +43,11 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -197,6 +204,55 @@ internal fun writeEvent(resolver: ContentResolver, calendar: String, entry: JSON
     return id.ifEmpty { done.first().uri?.lastPathSegment ?: error(tr("予定を保存できませんでした")) }
 }
 
+private const val SETTLE = 1_500L
+
+private fun allowed(context: Context) = arrayOf(READ_CALENDAR, WRITE_CALENDAR).all { context.checkSelfPermission(it) == PERMISSION_GRANTED }
+
+class Agenda(private val m: Mobile, private val context: Context) {
+    private val turn = Mutex()
+    private var waiting: Job? = null
+    private var watching = false
+    private var told = ""
+
+    fun soon() {
+        waiting?.cancel()
+        waiting = m.scope.launch {
+            delay(SETTLE)
+            m.scope.launch { pass() }
+        }
+    }
+
+    suspend fun take(block: suspend () -> Unit) = turn.withLock { block() }
+
+    private suspend fun pass() {
+        if (m.locked || !allowed(context)) return
+        try {
+            var changed = 0
+            take {
+                val plan = CalendarPlan(m, context)
+                if (!plan.synced) return@take
+                watch()
+                changed = plan.follow()
+            }
+            told = ""
+            if (changed > 0 && !m.locked) m.load()
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            if (told == failure.message.orEmpty()) return
+            told = failure.message.orEmpty()
+            m.fail(failure, tr("同期できませんでした"))
+        }
+    }
+
+    private fun watch() {
+        if (watching) return
+        watching = true
+        context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) = soon()
+        })
+    }
+}
+
 private class CalendarPlan(private val m: Mobile, context: Context) {
     private val resolver = context.contentResolver
     private val links = context.getSharedPreferences("calendar", 0)
@@ -216,6 +272,11 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     val free get() = calendars.filter { place -> pairs.none { it.calendar == place.id } }
     val ready get() = pairs.any { calendar(it) != null && it.spaces.isNotEmpty() }
     fun calendar(pair: CalendarPair) = calendars.firstOrNull { it.id == pair.calendar }
+
+    private fun mark(calendar: String) = "synced.$profile.$calendar"
+    private fun held(calendar: String) = "held.$profile.$calendar"
+    private val due get() = pairs.filter { it.spaces.isNotEmpty() && !links.contains(held(it.calendar)) && (links.contains(mark(it.calendar)) || ties(it.calendar).isNotEmpty()) }
+    val synced get() = due.isNotEmpty()
     fun checked(pair: CalendarPair, place: JSONObject) = pair.spaces.any { it == EVERYWHERE || it == place.text("id") || it in place.strings("within") }
 
     fun spaces(pair: CalendarPair): String {
@@ -247,7 +308,10 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     fun add() = run {
         look()
         check(calendars.isNotEmpty()) { tr("カレンダーがありません") }
-        (free.firstOrNull { it.writable } ?: free.firstOrNull())?.let { keep(pairs + CalendarPair(it.id, listOf(EVERYWHERE), UNFILED)) }
+        (free.firstOrNull { it.writable } ?: free.firstOrNull())?.let {
+            links.edit().putBoolean(held(it.id), true).apply()
+            keep(pairs + CalendarPair(it.id, listOf(EVERYWHERE), UNFILED))
+        }
     }
 
     fun put(pair: CalendarPair, next: CalendarPair) = keep(pairs.map { if (it == pair) next else it })
@@ -266,12 +330,27 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     fun sync() = run {
         look()
         try {
-            for (pair in pairs) {
-                val calendar = calendar(pair) ?: continue
-                if (pair.spaces.isEmpty()) continue
-                sync(pair, calendar)
+            m.agenda.take {
+                for (pair in pairs) {
+                    val calendar = calendar(pair) ?: continue
+                    if (pair.spaces.isEmpty()) continue
+                    sync(pair, calendar)
+                    links.edit().remove(held(pair.calendar)).apply()
+                }
             }
         } finally { m.run { m.load() } }
+    }
+
+    suspend fun follow(): Int {
+        calendars = offMain { calendars(resolver) }
+        var changed = 0
+        for (pair in due) {
+            val calendar = calendar(pair) ?: continue
+            if (m.locked || m.profile != profile) break
+            val made = sync(pair, calendar)
+            changed += made.getInt("added") + made.getInt("updated")
+        }
+        return changed
     }
 
     private suspend fun sync(pair: CalendarPair, calendar: Shelf): JSONObject = offMain {
@@ -289,7 +368,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
             profile,
         )
         val prefix = "$profile.${pair.calendar}."
-        links.edit().apply { for ((key, link) in made.map("links")) putString(prefix + key, link) }.apply()
+        links.edit().putBoolean(mark(pair.calendar), true).apply { for ((key, link) in made.map("links")) putString(prefix + key, link) }.apply()
         for (write in made.rows("writes")) {
             val id = write.text("id")
             if (id.isNotEmpty() && !alive(resolver, pair.calendar, id)) continue
@@ -318,9 +397,8 @@ fun CalendarSetting(m: Mobile) {
     val context = LocalContext.current
     val plan = remember(m.profile) { CalendarPlan(m, context) }
     val needs = arrayOf(READ_CALENDAR, WRITE_CALENDAR)
-    fun allowed() = needs.all { context.checkSelfPermission(it) == PERMISSION_GRANTED }
     val ask = rememberLauncherForActivityResult(RequestMultiplePermissions()) { given -> if (given.values.all { it }) plan.add() else plan.refuse() }
-    LaunchedEffect(plan) { if (plan.pairs.isNotEmpty() && allowed()) plan.start() }
+    LaunchedEffect(plan) { if (plan.pairs.isNotEmpty() && allowed(context)) plan.start() }
     Stack(Modifier.fillMaxWidth().testTag("calendar"), s(3)) {
         for (pair in plan.pairs) key(pair.calendar) { Tie(m, plan, pair) }
         Wrap {
@@ -329,7 +407,7 @@ fun CalendarSetting(m: Mobile) {
             Btn(
                 if (none) tr("連携", "button") else tr("追加"), if (none) "calendar-sync" else "plus", fill = if (none) Fill.Framed else Fill.Ghost, size = Big.S, tag = "calendar-start",
                 enabled = !plan.busy && (plan.calendars.isEmpty() || plan.free.isNotEmpty()),
-            ) { if (allowed()) plan.add() else ask.launch(needs) }
+            ) { if (allowed(context)) plan.add() else ask.launch(needs) }
         }
         if (plan.fault.isNotEmpty()) Txt(plan.fault, Modifier.testTag("fault"), Size.XS, C.danger)
     }
