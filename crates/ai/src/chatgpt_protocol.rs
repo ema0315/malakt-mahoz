@@ -123,6 +123,21 @@ impl Account {
 
 pub const CANCELED: &str = mark!("サインインをキャンセルしました");
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInStop {
+    OtherSignIn,
+    Denied,
+}
+
+impl SignInStop {
+    pub fn headline(self) -> &'static str {
+        match self {
+            Self::OtherSignIn => say!("サインインの戻りが、このサインインのものではありません。もう一度サインインしてください。"),
+            Self::Denied => say!("ChatGPT でのサインインが許可されませんでした。"),
+        }
+    }
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -532,11 +547,11 @@ impl SignIn {
 
     fn read_callback(&self, query: &HashMap<String, String>) -> Result<Callback, String> {
         if query.get("state") != Some(&self.state) {
-            return Err(say!("サインインの戻りが、このサインインのものではありません。もう一度サインインしてください。").into());
+            return Err(SignInStop::OtherSignIn.headline().into());
         }
         if let Some(error) = query.get("error") {
             return Err(if error == "access_denied" {
-                say!("ChatGPT でのサインインが許可されませんでした。").into()
+                SignInStop::Denied.headline().into()
             } else {
                 say!(
                     "ChatGPT でサインインできませんでした（{error}）。{detail}",

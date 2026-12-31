@@ -912,7 +912,9 @@ mod tests {
         let (_, steps) = run(&mut talk(), &ask("q7xk2mvp"), &mock);
         let told = shown(steps);
         assert_eq!(told[0], said_step(TEXT, false));
-        assert!(matches!(&told[1], Step::Notice(text) if text.contains("断りました")));
+        assert!(
+            matches!(&told[1], Step::Notice(text) if crate::reply::Trouble::Refusal.shows(text))
+        );
     }
 
     #[test]

@@ -45,6 +45,35 @@ pub enum Verdict {
     Refuse(&'static str),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bar {
+    SystemFiles,
+    ReadsOnly,
+    AppOwned,
+    Paid,
+    Borrowed,
+    Widens,
+    Bulk,
+    Denied,
+    Unasked,
+}
+
+impl Bar {
+    pub fn headline(self) -> &'static str {
+        match self {
+            Self::SystemFiles => say!("OS のファイルと、ドライブやホーム全体は、削除も上書きもできません"),
+            Self::ReadsOnly => say!("毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください"),
+            Self::AppOwned => say!("アプリが自動で始めた実行からは、画面と設定は変えられません"),
+            Self::Paid => say!("画像と音声の生成は料金がかかるので、ユーザーが始めた会話でだけ使えます"),
+            Self::Borrowed => say!("ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください"),
+            Self::Widens => say!("確認できる人がいない実行では、自動で行う範囲を広げられません"),
+            Self::Bulk => say!("確認できる人がいない実行では、想定より大幅に多いファイルは削除できません"),
+            Self::Denied => say!("設定で断っている操作です"),
+            Self::Unasked => say!("設定で確認する操作は、確認できる人がいない実行ではできません"),
+        }
+    }
+}
+
 pub fn asks(name: &str, args: &Value) -> bool {
     match name {
         GH => true,
@@ -173,35 +202,23 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
     let unasked = nobody || run.hooked;
     let harm = harm(name, args);
     if harm == Harm::System {
-        return Verdict::Refuse(say!(
-            "OS のファイルと、ドライブやホーム全体は、削除も上書きもできません"
-        ));
+        return Verdict::Refuse(Bar::SystemFiles.headline());
     }
     if run.read_only && !reads(name) && call.plugin_reads != Some(true) {
-        return Verdict::Refuse(say!(
-            "毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください"
-        ));
+        return Verdict::Refuse(Bar::ReadsOnly.headline());
     }
     if run.automatic && !run.instructed && api::tool(Group::App, name).is_some() {
-        return Verdict::Refuse(say!(
-            "アプリが自動で始めた実行からは、画面と設定は変えられません"
-        ));
+        return Verdict::Refuse(Bar::AppOwned.headline());
     }
     if matches!(name, GENERATE_IMAGE | GENERATE_SPEECH) && nobody {
-        return Verdict::Refuse(say!(
-            "画像と音声の生成は料金がかかるので、ユーザーが始めた会話でだけ使えます"
-        ));
+        return Verdict::Refuse(Bar::Paid.headline());
     }
     if call.borrows && (unasked || call.relayed) {
-        return Verdict::Refuse(say!(
-            "ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください"
-        ));
+        return Verdict::Refuse(Bar::Borrowed.headline());
     }
     if widens(name, args) {
         return if unasked {
-            Verdict::Refuse(say!(
-                "確認できる人がいない実行では、自動で行う範囲を広げられません"
-            ))
+            Verdict::Refuse(Bar::Widens.headline())
         } else {
             Verdict::Ask
         };
@@ -216,9 +233,7 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
     let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
     if name == TRASH_FILES && lasting {
         return match (bulk(args), unasked) {
-            (true, true) => Verdict::Refuse(say!(
-                "確認できる人がいない実行では、想定より大幅に多いファイルは削除できません"
-            )),
+            (true, true) => Verdict::Refuse(Bar::Bulk.headline()),
             (true, false) => Verdict::Ask,
             (false, _) => Verdict::Run,
         };
@@ -229,7 +244,7 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
     match ruled {
         Some(Ruled {
             level: Level::Deny, ..
-        }) => return Verdict::Refuse(say!("設定で断っている操作です")),
+        }) => return Verdict::Refuse(Bar::Denied.headline()),
         Some(Ruled {
             level: Level::Auto, ..
         }) if !unasked && !call.borrows => return Verdict::Run,
@@ -238,9 +253,7 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
             by_command,
         }) => {
             if unasked {
-                return Verdict::Refuse(say!(
-                    "設定で確認する操作は、確認できる人がいない実行ではできません"
-                ));
+                return Verdict::Refuse(Bar::Unasked.headline());
             }
             return if call.always && !by_command && !call.borrows {
                 Verdict::Run
@@ -752,7 +765,7 @@ mod tests {
         assert_eq!(judge(auto, one), Verdict::Ask);
         assert!(must_ask(&one));
         one.relayed = true;
-        assert!(refused(judge(auto, one)).contains("ユーザーが開いたターミナル"));
+        assert_eq!(refused(judge(auto, one)), Bar::Borrowed.headline());
         let read = json!({"action": "read", "id": 7});
         let mut one = call(TERMINAL, &read);
         one.borrows = true;
@@ -786,7 +799,10 @@ mod tests {
         };
         assert_eq!(judge(auto, call("delete_task", &args)), Verdict::Run);
         assert_eq!(judge(auto, call(RUN_SHELL, &args)), Verdict::Run);
-        assert!(refused(judge(auto, call("set_appearance", &args))).contains("画面と設定"));
+        assert_eq!(
+            refused(judge(auto, call("set_appearance", &args))),
+            Bar::AppOwned.headline()
+        );
         assert_eq!(judge(auto, call("update_task", &args)), Verdict::Run);
         let routine = Run {
             instructed: true,
@@ -826,7 +842,7 @@ mod tests {
             },
         ] {
             for name in [GENERATE_IMAGE, GENERATE_SPEECH] {
-                assert!(refused(judge(run, call(name, &args))).contains("料金"));
+                assert_eq!(refused(judge(run, call(name, &args))), Bar::Paid.headline());
             }
         }
     }
@@ -930,7 +946,7 @@ mod tests {
             judge(auto, call(RUN_SHELL, &gone_all)),
             Verdict::Refuse(_)
         ));
-        assert!(refused(judge(routine, ask)).contains("確認する操作"));
+        assert_eq!(refused(judge(routine, ask)), Bar::Unasked.headline());
         let mut allowed = ask;
         allowed.always = true;
         assert_eq!(judge(plain, allowed), Verdict::Run);
@@ -940,7 +956,7 @@ mod tests {
         assert!(must_ask(&command) && !must_ask(&allowed));
         let deny = ruled(Level::Deny, false, RUN_SHELL);
         for run in [plain, auto, parallel, routine] {
-            assert!(refused(judge(run, deny)).contains("断っている"));
+            assert_eq!(refused(judge(run, deny)), Bar::Denied.headline());
         }
         let artifact = ruled(Level::Ask, false, "delete_artifact");
         assert_eq!(judge(plain, artifact), Verdict::Ask);
@@ -976,7 +992,7 @@ mod tests {
                     ..run
                 },
             ] {
-                assert!(refused(judge(run, one)).contains("広げられません"));
+                assert_eq!(refused(judge(run, one)), Bar::Widens.headline());
             }
         }
         assert!(must_ask(&one));
@@ -997,9 +1013,12 @@ mod tests {
             ..Run::default()
         };
         assert_eq!(judge(daily, call("list_tasks", &args)), Verdict::Run);
-        assert!(refused(judge(daily, call("create_task", &args))).contains("声かけ"));
+        assert_eq!(
+            refused(judge(daily, call("create_task", &args))),
+            Bar::ReadsOnly.headline()
+        );
         let mut plugin = call("q7xk2mvp", &args);
-        assert!(refused(judge(daily, plugin)).contains("声かけ"));
+        assert_eq!(refused(judge(daily, plugin)), Bar::ReadsOnly.headline());
         plugin.plugin_reads = Some(true);
         assert_eq!(judge(daily, plugin), Verdict::Run);
     }
