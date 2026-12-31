@@ -448,9 +448,6 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     room.writing.clear();
     room.title = None;
     room.close_own_ask();
-    if redirected || done != Err(Halt::Stopped) {
-        room.queue.release_at_answer_end();
-    }
     room.slots.clear();
     room.placed.clear();
     for item in room

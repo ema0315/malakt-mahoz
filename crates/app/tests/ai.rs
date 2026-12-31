@@ -18,6 +18,7 @@ use malakt_ai::forge;
 use malakt_ai::keys::{KeyStore, MemoryKeys, Source};
 use malakt_ai::shell::{Shell, Spec};
 use malakt_ai::{Effort, Provider, Turn};
+use malakt_core::autonomy::{Autonomy, Level};
 use malakt_core::{Scope, Status, Store, TaskDraft, TaskFilter};
 use malakt_mahoz::ai::{
     self, GithubAccount, Item, KeyState, LineKind, RunKind, Session, ShellPlace, ToolState, Watch,
@@ -172,7 +173,14 @@ fn start(cx: &mut TestAppContext) -> World {
     start_with(cx, Store::open_in_memory().unwrap())
 }
 
-fn start_with(cx: &mut TestAppContext, store: Store) -> World {
+fn asks_before_deleting_tasks(store: &mut Store) {
+    let mut rules = Autonomy::load(store).unwrap();
+    rules.set_tool("delete_task", Some(Level::Ask));
+    rules.save(store).unwrap();
+}
+
+fn start_with(cx: &mut TestAppContext, mut store: Store) -> World {
+    asks_before_deleting_tasks(&mut store);
     cx.executor().allow_parking();
     let world = World {
         keys: Arc::new(MemoryKeys::default()),
@@ -2758,13 +2766,11 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
     world.tool("t4", "delete_task", json!({"id": id}));
     world.reply(text_reply("を見た、実行しました。"));
     say(cx, window, &pane, "生というのは時");
-    wait(cx, "れてぷ", |s| s.pending.is_some());
+    wait(cx, "れてぷ", |s| !s.busy);
     assert!(read(cx, |s| s
         .shell
         .iter()
         .any(|l| l.text == "second-auto")));
-    click(cx, window, "ai-allow");
-    wait(cx, "れてぷ", |s| !s.busy);
     assert!(read(cx, |s| s.pending.is_none()));
     assert!(all_tasks(cx).is_empty());
 

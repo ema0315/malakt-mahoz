@@ -13,6 +13,7 @@ use gpui_kit::{px, size, AnyWindowHandle, AppContext, Bounds, Entity, TestAppCon
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_ai::shell::Spec;
 use malakt_ai::Provider;
+use malakt_core::autonomy::{Autonomy, Level};
 use malakt_core::bots::{AiBot, BotPatch};
 use malakt_core::{Store, TaskDraft};
 use malakt_mahoz::ai::{self, Item, Session};
@@ -121,7 +122,14 @@ fn usage_does_not_start_programs(cx: &mut gpui_kit::App) {
     usage::set_shell_run(Arc::new(|_, _| Err("名前はまだ無い。".into())), cx);
 }
 
-fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)) -> World {
+fn asks_before_deleting_tasks(store: &mut Store) {
+    let mut rules = Autonomy::load(store).unwrap();
+    rules.set_tool("delete_task", Some(Level::Ask));
+    rules.save(store).unwrap();
+}
+
+fn start_with(cx: &mut TestAppContext, mut store: Store, bots: (AiBot, AiBot, AiBot)) -> World {
+    asks_before_deleting_tasks(&mut store);
     cx.executor().allow_parking();
     let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
     let replies: Arc<Mutex<VecDeque<Value>>> = Arc::default();
