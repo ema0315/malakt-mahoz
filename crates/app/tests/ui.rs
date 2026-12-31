@@ -26719,3 +26719,278 @@ fn attachments_added_one_after_another_stay_after_reopening_and_go_one_at_a_time
     assert!(files.iter().all(|f| f.is_file()));
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
 }
+
+#[gpui_kit::test]
+fn the_last_of_many_long_named_workspaces_and_tasks_is_reached_renamed_and_finished(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let long = "吾輩は猫である名前はまだ無い".repeat(4);
+    let (window, view) = open(cx, win(1280., 600.));
+    let ids = write_in(cx, &view, |s| {
+        let mut ids = Vec::new();
+        for n in 0..30 {
+            ids.push(s.create_workspace(None, &format!("{long}{n}"))?.id);
+        }
+        for n in 0..30 {
+            s.add_task_in(Some(&ids[29]), &format!("{long}{n}"))?;
+        }
+        Ok(ids)
+    })
+    .unwrap();
+    ui(cx, window, |window, cx| {
+        window.scroll(
+            "nav-home",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-5000.))),
+            cx,
+        )
+    });
+    ui(cx, window, |window, _| {
+        let row = window.find(("ws", 29usize));
+        assert!(row.visible());
+        let row = row.bounds();
+        let edge = window.find("sidebar-resize").bounds();
+        assert!(row.right() <= edge.right(), "{row:?} {edge:?}");
+        assert!(row.bottom() <= window.viewport_size().height, "{row:?}");
+    });
+
+    click(cx, window, ("ws", 29usize));
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.nav, Nav::Workspace(ids[29].clone()));
+        assert_eq!(v.visible.len(), 30);
+    });
+    ui(cx, window, |window, cx| {
+        window.scroll(
+            ("title", 0usize),
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-5000.))),
+            cx,
+        )
+    });
+    ui(cx, window, |window, _| {
+        let row = window.find(("row", 29usize));
+        assert!(row.visible());
+        let row = row.bounds();
+        let title = window.find(("title", 29usize)).bounds();
+        let screen = window.viewport_size();
+        assert!(row.bottom() <= screen.height, "{row:?}");
+        assert!(row.right() <= screen.width, "{row:?}");
+        assert!(title.right() <= row.right(), "{title:?} {row:?}");
+    });
+    click(cx, window, ("title", 29usize));
+    click(cx, window, "to-completed");
+    click(cx, window, "close-panel");
+    assert_eq!(tab_counts(cx, &view), (29, 1));
+
+    right_click_on(cx, window, ("ws", 29usize));
+    pick(cx, window, "名前を変更");
+    input_and_press(cx, window, "q7xk2mvp", "enter");
+    assert_eq!(
+        store(cx, |s| s.workspaces().unwrap())
+            .into_iter()
+            .find(|w| w.id == ids[29])
+            .unwrap()
+            .name,
+        "q7xk2mvp"
+    );
+    assert_eq!(tab_counts(cx, &view), (29, 1));
+
+    let (_, again) = open(cx, win(1280., 600.));
+    cx.update(|cx| {
+        let v = again.read(cx);
+        assert_eq!(v.workspaces.len(), 30);
+        assert!(v
+            .workspaces
+            .iter()
+            .any(|w| w.id == ids[29] && w.name == "q7xk2mvp"));
+    });
+}
+
+#[gpui_kit::test]
+fn the_last_of_more_due_notices_than_fit_is_scrolled_to_and_opens_its_task(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.set_due_alert_hour(0).unwrap();
+            let me = db.store.create_person("q7xk2mvp", true).unwrap();
+            for n in 0..30 {
+                let draft = malakt_core::TaskDraft {
+                    title: format!("{}{n}", "吾輩は猫である名前はまだ無い".repeat(4)),
+                    due: Some(malakt_core::view::today()),
+                    assignee_ids: vec![me.id.clone()],
+                    ..Default::default()
+                };
+                db.store.create_task(None, &draft).unwrap();
+            }
+        })
+    });
+    let (window, view) = open(cx, wide());
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 30));
+
+    click(cx, window, "open-notices");
+    ui(cx, window, |window, cx| {
+        window.scroll(
+            ("notice", 0usize),
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-5000.))),
+            cx,
+        )
+    });
+    ui(cx, window, |window, _| {
+        let row = window.find(("notice", 29usize));
+        assert!(row.visible());
+        let row = row.bounds();
+        let list = window.find("notices-list").bounds();
+        assert!(row.right() <= list.right(), "{row:?} {list:?}");
+        assert!(row.bottom() <= window.viewport_size().height, "{row:?}");
+    });
+    let task = cx
+        .update(|cx| view.read(cx).notices[29].task_id.clone())
+        .unwrap();
+    click(cx, window, ("notice", 29usize));
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::None);
+        assert_eq!(v.panel.as_ref(), Some(&task));
+    });
+
+    click(cx, window, "close-panel");
+    click(cx, window, "open-notices");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.notices.len(), 30);
+        assert_eq!(v.unread_notices, 0);
+    });
+}
+
+#[gpui_kit::test]
+fn a_title_changed_both_here_and_on_the_caldav_server_takes_the_server_one_and_says_so(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (server, _secrets) = caldav(cx, None);
+    let (window, view) = open(cx, win(1280., 2400.));
+    cx.run_until_parked();
+    synced_workspace(cx, window, &view);
+    click_input_press(cx, window, "quick-add", "吾輩は猫", "enter");
+    let_the_sync_settle(cx);
+    let id = all_tasks(cx)[0].id.clone();
+    let (href, ics) = server
+        .lock()
+        .objects
+        .iter()
+        .map(|(href, (_, ics))| (href.clone(), ics.clone()))
+        .next()
+        .unwrap();
+    server.lock().edit(
+        &href,
+        &ics.replace("SUMMARY:吾輩は猫", "SUMMARY:名前はまだ"),
+    );
+
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "detail-title");
+    ui(cx, window, |window, cx| {
+        strike(window, "secondary-a", cx);
+        type_text(window, "どこで生れた", cx);
+        strike(window, "enter", cx);
+    });
+    let_the_sync_settle(cx);
+
+    assert_eq!(shown_titles(cx, &view), titles(&["名前はまだ"]));
+    cx.update(|cx| {
+        let detail = view.read(cx).detail.as_ref().unwrap();
+        assert_eq!(detail.task.title, "名前はまだ");
+    });
+    assert!(server_ics(&server, "名前はまだ").is_some());
+    assert!(server_ics(&server, "どこで生れた").is_none());
+    assert!(store(cx, |s| s.changes(&id).unwrap())
+        .iter()
+        .any(|c| c.old_value == "どこで生れた" && c.new_value == "名前はまだ"));
+    assert_eq!(store(cx, |s| s.notices(10).unwrap()).len(), 1);
+    assert!(found(cx, window, "fault-card"));
+    click(cx, window, "fault-close");
+    assert!(!found(cx, window, "fault-card"));
+}
+
+#[gpui_kit::test]
+fn a_plugin_url_is_cancelled_and_an_added_folder_is_opened(cx: &mut TestAppContext) {
+    use malakt_mahoz::plugin_net::Net;
+    use malakt_mahoz::plugins;
+    use malakt_mahoz::state::CustomizeSection;
+    start(cx);
+    let root = tempfile::tempdir().unwrap();
+    let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
+    change_store(cx, |s| {
+        s.set_setting(plugins::SETTING_DEFAULT, Some("off"))?;
+        s.set_setting(plugins::SETTING_DIRS, Some(&folders))
+    });
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    cx.update(|cx| {
+        cx.set_global(Net(std::sync::Arc::new(move |_, _, _| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(malakt_plugins::Reply {
+                status: 404,
+                location: None,
+                body: Vec::new(),
+            })
+        })))
+    });
+    let (window, view) = open(cx, win(1280., 1600.));
+    open_section(cx, window, &view, CustomizeSection::Plugins);
+
+    for _ in 0..2 {
+        click(cx, window, "plugin-from-url");
+        ui(cx, window, |window, cx| {
+            tap(window, "plugin-url", cx);
+            type_text(window, "https://q7xk2mvp.example/w5c8hz.toml", cx);
+        });
+        click(cx, window, "plugin-url-cancel");
+        cx.run_until_parked();
+        assert!(!found(cx, window, "plugin-url"));
+    }
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    click(cx, window, ("plugin-folder-open", 1usize));
+    assert_eq!(cx.opened_paths(), [root.path().to_path_buf()]);
+}
+
+#[gpui_kit::test]
+fn an_app_icon_image_is_chosen_with_its_button(cx: &mut TestAppContext) {
+    use malakt_mahoz::app_look::AppLook;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    open_settings_at(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::App,
+    );
+    click(cx, window, "app-icon-open");
+    let dir = tempfile::tempdir().unwrap();
+    let text = dir.path().join("w5c8hz4n.txt");
+    std::fs::write(&text, "吾輩は猫である。").unwrap();
+    let picture = dir.path().join("q7xk2mvp.png");
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([10, 200, 30, 255]))
+        .save(&picture)
+        .unwrap();
+    let choose = |cx: &mut TestAppContext, path: Option<std::path::PathBuf>| {
+        click(cx, window, "app-icon-add-image");
+        cx.simulate_path_prompt_response(move |_| path.map(|path| vec![path]));
+        cx.run_until_parked();
+    };
+
+    choose(cx, None);
+    assert_eq!(app_look(cx), AppLook::default());
+
+    choose(cx, Some(text));
+    assert_eq!(app_look(cx), AppLook::default());
+    cx.update(|cx| assert!(view.read(cx).error.is_some()));
+
+    choose(cx, Some(picture));
+    let chosen = app_look(cx).icon.expect("追加した画像");
+    assert!(malakt_core::icon::is_custom(&chosen));
+    assert!(found(cx, window, ("app-icon-image", 0usize)));
+}

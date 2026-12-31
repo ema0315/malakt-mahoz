@@ -692,3 +692,41 @@ fn the_phone_is_offered_the_ipa_of_an_early_build_or_a_release() {
         Some(format!("{base}v0.2.0-ios.rc-1/{early}"))
     );
 }
+
+#[test]
+fn an_old_early_build_reaches_the_newest_release_in_one_update() {
+    let source = published(Published {
+        release: "0.2.0",
+        early: NEXT,
+        compared: &[
+            (HERE, NEXT, "ahead"),
+            (HERE, "v0.2.0", "ahead"),
+            (NEXT, "v0.2.0", "ahead"),
+            ("v0.2.0", NEXT, "behind"),
+        ],
+    });
+    let root = tempfile::tempdir().unwrap();
+    let exe = root.path().join("malakt-mahoz");
+    std::fs::write(&exe, b"old binary").unwrap();
+    let dir = root.path().join("update");
+    let got = check(
+        &source,
+        running("0.1.0", Some(HERE), true),
+        "linux-x86_64",
+        None,
+        &dir,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(got.version, "0.2.0");
+    malakt_update::install(&got, &exe).unwrap();
+    assert_eq!(std::fs::read(&exe).unwrap(), b"new binary");
+    let again = check(
+        &source,
+        running("0.2.0", None, true),
+        "linux-x86_64",
+        None,
+        &dir,
+    );
+    assert_eq!(again, Ok(None));
+}
