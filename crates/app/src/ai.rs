@@ -789,6 +789,10 @@ pub fn stopped_reason() -> &'static str {
     say!("中止しました")
 }
 
+pub fn file_missing(name: &str) -> String {
+    say!("「{name}」のファイルが見つかりません", name)
+}
+
 pub fn no_folder(dir: &str) -> String {
     say!("フォルダーが見つかりません: {dir}", dir)
 }
@@ -10306,7 +10310,7 @@ impl Session {
         }) {
             return;
         }
-        self.error = Some(say!("「{name}」のファイルが見つかりません", name).into());
+        self.error = Some(file_missing(&name).into());
         cx.notify();
     }
 
