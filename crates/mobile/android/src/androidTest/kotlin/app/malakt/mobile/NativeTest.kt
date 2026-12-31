@@ -5063,6 +5063,96 @@ open class NativeTest : Screens() {
         assertEquals(1, events(app.contentResolver, calendar).size)
     }
 
+    private fun workspaceShown(name: String): String {
+        val space = change("new_workspace").text("id")
+        change("rename_workspace", "id" to space, "text" to name)
+        on { window.go(Place("list", space)) }
+        await("fab")
+        return space
+    }
+
+    private fun idOf(title: String) = calendarTasks().firstOrNull { it.text("title") == title }?.text("id").orEmpty()
+
+    private fun statusOf(id: String) = ask(screen("task", "id" to id)).obj("status").text("id")
+
+    private fun writtenInTheList(title: String): String {
+        tap("fab")
+        type("title-input", title)
+        tap("detail-close")
+        until { idOf(title).isNotEmpty() && m.window.task.isEmpty() }
+        val id = idOf(title)
+        await("task:$id")
+        return id
+    }
+
+    private fun deletedInTheList(id: String) {
+        tap("task:$id")
+        tap("このタスクを削除")
+        tap("confirm")
+        until { m.window.task.isEmpty() }
+    }
+
+    @Test fun aTaskIsWrittenFinishedReopenedAndDeletedFromTheList() {
+        workspaceShown("h3qd7m")
+        val names = listOf("b6wt2k", "n5rj8c")
+        val ids = names.map(::writtenInTheList)
+        for ((name, id) in names.zip(ids)) {
+            tap("task:$id")
+            for ((button, status) in listOf("完了にする" to "completed", "再開する" to "needs_action", "中止にする" to "cancelled", "再開する" to "needs_action")) {
+                tap(button)
+                until { statusOf(id) == status }
+            }
+            tap("このタスクを削除")
+            tap("キャンセル")
+            assertEquals(id, idOf(name))
+            tap("このタスクを削除")
+            tap("confirm")
+            until { idOf(name).isEmpty() && m.window.task.isEmpty() && !shown("task:$id") }
+            if (name == names.first()) {
+                assertEquals(ids.last(), idOf(names.last()))
+                assertTrue(shown("task:${ids.last()}"))
+            }
+        }
+    }
+
+    @Test fun theCalendarAndTheTasksFollowEachOtherWithoutTheSyncButton() = withCalendar { calendar ->
+        val resolver = app.contentResolver
+        val space = workspaceShown("h3qd7m")
+        open("Sync", "calendar")
+        tap("calendar-start")
+        until { shown("calendar-sync") }
+        val first = ui.onAllNodes(SemanticsMatcher("calendar of a pair") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("calendar-list:") == true }).fetchSemanticsNodes().single().config[SemanticsProperties.TestTag]
+        if (first != "calendar-list:$calendar") {
+            tap(first)
+            tap("pick:$calendar")
+        }
+        tap("calendar-space:$calendar")
+        tap("pick:all")
+        tap("pick:$space")
+        tap("dialog-close")
+        tap("calendar-into:$calendar")
+        tap("pick:$space")
+        tap("dialog-close")
+        until { app.getSharedPreferences("calendar", 0).contains("armed.$mine.$calendar") }
+        val day = LocalDate.now().plusDays(2)
+        fun made(title: String) = writeEvent(resolver, calendar, json("title" to title, "description" to "", "start" to "$day 14:00", "due" to "$day 15:00"), "")
+        fun titles() = events(resolver, calendar).map { it.text("title") }
+        val event = made("b6wt2k")
+        until { idOf("b6wt2k").isNotEmpty() }
+        val task = idOf("b6wt2k")
+        tap("task:$task")
+        tap("detail-title")
+        type("title-input", "n5rj8c")
+        tap("detail-close")
+        until { titles() == listOf("n5rj8c") }
+        resolver.delete(Uri.withAppendedPath(Events.CONTENT_URI, event), null, null)
+        until { idOf("n5rj8c").isEmpty() }
+        made("d9xk4v")
+        until { idOf("d9xk4v").isNotEmpty() }
+        deletedInTheList(idOf("d9xk4v"))
+        until { titles().isEmpty() }
+    }
+
     private fun promoted(): Boolean {
         on { offerAi() }
         return shown("ai-promo-open")
