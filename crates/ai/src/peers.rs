@@ -16,10 +16,10 @@ pub fn asked_note(from: &str, user: Option<&str>) -> String {
 }
 
 pub const OWN_CHAT: &str =
-    "chat_id が、今の自分の会話です。相手の bot との会話の chat_id を渡してください";
+    "chat_id is your own current chat. Pass the chat_id of the chat with the other bot";
 
 pub fn no_bot(id: &str) -> String {
-    format!("bot（ID: {id}）が見つかりません。list_ai_bots で id を調べてください")
+    format!("No bot found (ID: {id}). Look up the id with list_ai_bots")
 }
 
 pub fn not_their_chat(chat: &str, theirs: &str, bot: &str) -> String {

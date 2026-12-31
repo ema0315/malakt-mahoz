@@ -15708,7 +15708,7 @@ fn answers_progress_and_takes_a_change_of_direction_here(cx: &mut TestAppContext
         "{spot:?}: じがあったばかり"
     );
     let last = world.sent.lock().unwrap().last().unwrap().to_string();
-    assert!(last.contains("途中で新しい指示が来た"), "{spot:?}");
+    assert!(last.contains(malakt_ai::route::REDIRECT_NOTE), "{spot:?}");
     assert!(last.contains("名前はまだ無"), "{spot:?}");
     cx.update(ai::kill_all);
     cx.run_until_parked();

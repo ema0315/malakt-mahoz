@@ -9,7 +9,7 @@ use crate::wire::{ToolCall, Turn};
 
 pub const HEAD: &str = "\n\n（アプリからの知らせ: 書き換えられたアーティファクト）\n";
 
-const GUIDE: &str = "bot が前に読んだあと、または書いたあとで、ユーザーかほかの場所が次のアーティファクトを書き換えました。前の中身ではなく、この今の中身を元に作業してください。content のないものは、get_artifact で今の中身を読んでから作業してください。staged が true のものは、前に stage_files で書き出しています。CLI に今の中身を渡すときは、stage_files で書き出し直してください。";
+const GUIDE: &str = "After the bot read or wrote them, the user or something else rewrote the following artifacts. Work from their current content, not the earlier one. For ones without content, read the current content with get_artifact before working. Ones with staged true were exported earlier with stage_files. To give a CLI the current content, export them again with stage_files.";
 
 enum Seen {
     Body(String),
