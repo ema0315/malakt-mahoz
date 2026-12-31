@@ -445,6 +445,48 @@ mod tests {
     }
 
     #[test]
+    fn a_handed_over_bot_keeps_the_expected_work_of_the_talk_that_started_it() {
+        let mut room = room();
+        room.values.insert("unattended".into(), "true".into());
+        let draft = malakt_core::TaskDraft::titled("w4n9zt");
+        let task = room.s.create_task(None, &draft).unwrap().id;
+        let (tell, _heard) = mpsc::channel();
+        let talks = talks(tell, |asked| {
+            let said = last(asked);
+            match said.split_once("delete:") {
+                Some((_, id)) => {
+                    let id: String = id.chars().take(26).collect();
+                    json!({"tool":"delete_task","args":{"id":id}}).to_string()
+                }
+                None => "ニャーニャー".into(),
+            }
+        });
+        let ask = json!({"bot_id": room.other.id, "message": format!("delete:{task}")});
+        let original = open(&room.s, &room.own.id, None, None, None).unwrap();
+        let id = original["id"].as_str().unwrap().to_owned();
+        let trigger = malakt_core::advice::Trigger::Catch;
+        room.s.start_expecting(&id, trigger, "").unwrap();
+        let watched = id.clone();
+        let user = std::thread::spawn(move || {
+            let mut after = 0;
+            loop {
+                let seen = work::watch(&watched, after);
+                after = seen["revision"].as_u64().unwrap();
+                if let Some(ask) = seen["asks"]["id"].as_u64() {
+                    work::decide(&watched, ask, work::Answer::Allow).unwrap();
+                    return;
+                }
+            }
+        });
+        let replies = vec![call(ask), "書生という人間".into()];
+        room.ask_in(original, &talks, replies);
+        let expected = room.s.expected_in(&id).unwrap();
+        assert!(expected.iter().any(|work| work == "tool:delete_task"));
+        user.join().unwrap();
+        assert!(room.s.task(&task).is_err());
+    }
+
+    #[test]
     fn a_bot_that_asks_back_into_the_talk_waiting_for_it_is_refused() {
         let first = Wait::begin("a4k7wz", "b9d3sn").unwrap();
         let second = Wait::begin("b9d3sn", "c44vwx").unwrap();

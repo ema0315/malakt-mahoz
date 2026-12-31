@@ -277,6 +277,13 @@ fn scalar(first: &str, more: &[&str]) -> String {
     }
 }
 
+pub fn written_skill_name(name: &str, body: &str) -> Option<String> {
+    let given = Some(name.trim()).filter(|name| !name.is_empty());
+    given
+        .map(str::to_owned)
+        .or_else(|| read_skill_md(body).name)
+}
+
 pub(crate) fn read_skill_md(text: &str) -> Written {
     let whole = clean_body(text);
     let plain = |body: String| Written {

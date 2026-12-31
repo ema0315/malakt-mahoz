@@ -1,4 +1,5 @@
-use malakt_core::advice::{Advice, Judged};
+use malakt_core::advice::{Advice, Judged, ROUTING_SKILL};
+use malakt_core::skills::written_skill_name;
 use malakt_words::say;
 use serde_json::Value;
 
@@ -152,11 +153,21 @@ pub fn operations(name: &str, args: &Value, plugin_reads: Option<bool>) -> Vec<S
     }
 }
 
-fn comes_with(one: &str, known: impl Fn(&str) -> bool) -> bool {
+fn comes_with(one: &str, args: &Value, known: impl Fn(&str) -> bool) -> bool {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    let named = || written_skill_name(text("name"), text("body"));
     match one {
         "tool:remember_for_bot" => true,
-        "tool:set_assignee" | "tool:create_ai_skill" | "tool:update_ai_skill" => {
+        "tool:set_assignee" => known("tool:create_task"),
+        "tool:create_ai_skill" => {
             known("tool:create_task")
+                && text("workspace_id").is_empty()
+                && named().as_deref() == Some(ROUTING_SKILL)
+        }
+        "tool:update_ai_skill" => {
+            known("tool:create_task")
+                && known(&format!("skill:{}", text("id")))
+                && named().is_none_or(|name| name == ROUTING_SKILL)
         }
         "tool:set_assignee_done" => known("tool:update_task"),
         _ => false,
@@ -174,7 +185,7 @@ pub fn surprise(
     }
     let mut new = operations(name, args, plugin_reads);
     let known = |one: &str| expected.iter().any(|work| work.eq_ignore_ascii_case(one));
-    new.retain(|one| !known(one) && !comes_with(one, known));
+    new.retain(|one| !known(one) && !comes_with(one, args, known));
     new.dedup();
     new
 }
@@ -234,8 +245,26 @@ mod tests {
         for tool in ["move_task", "reorder_tasks", "forget_for_bot", "undo"] {
             assert!(!surprise(&expected, tool, &none, None).is_empty(), "{tool}");
         }
-        for tool in ["remember_for_bot", "set_assignee", "update_ai_skill"] {
+        for tool in ["remember_for_bot", "set_assignee"] {
             assert!(surprise(&expected, tool, &none, None).is_empty(), "{tool}");
+        }
+        let routed = ["tool:create_task".to_owned(), "skill:q7xk2mvp".to_owned()];
+        let skill = |tool: &str, args: Value| surprise(&routed, tool, &args, None).is_empty();
+        let own = serde_json::json!({ "id": "q7xk2mvp", "body": "名前はまだ無い。" });
+        assert!(skill("update_ai_skill", own));
+        let new = serde_json::json!({ "name": ROUTING_SKILL });
+        assert!(skill("create_ai_skill", new));
+        for args in [
+            serde_json::json!({ "id": "t4hz9w" }),
+            serde_json::json!({ "id": "q7xk2mvp", "name": "t4hz9w" }),
+        ] {
+            assert!(!skill("update_ai_skill", args));
+        }
+        for args in [
+            serde_json::json!({ "name": "t4hz9w" }),
+            serde_json::json!({ "name": ROUTING_SKILL, "workspace_id": "t4hz9w" }),
+        ] {
+            assert!(!skill("create_ai_skill", args));
         }
         for line in [
             "sort -o q7xk2mvp t4hz9w",
