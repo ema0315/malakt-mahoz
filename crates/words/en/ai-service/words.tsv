@@ -397,3 +397,4 @@ pages は「3」か「11-20」の形で指定してください	Give pages as "3
 「{name}」は {total} ページです	“{name}” has {total} pages
 画像は {model} が読みました。	{model} read the image.
 {model} が画像を読めませんでした。	{model} could not read the image.
+解説がありません。コマンドの内容が分からないときは拒否してください。	No explanation was given. Deny it if you don't know what the command does.

@@ -649,7 +649,8 @@ pub fn mismatch(name: &str, args: &Value) -> Option<String> {
     let fields = schema["properties"].as_object()?;
     let mut wrong: Vec<String> = Vec::new();
     for key in schema["required"].as_array().into_iter().flatten() {
-        if let Some(key) = key.as_str().filter(|key| args.get(key).is_none()) {
+        let asked = key.as_str().filter(|key| *key != crate::permit::EXPLAIN);
+        if let Some(key) = asked.filter(|key| args.get(key).is_none()) {
             wrong.push(format!("{key} がありません"));
         }
     }

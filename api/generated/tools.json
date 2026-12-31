@@ -3398,10 +3398,15 @@
         "properties": {
           "command": {
             "type": "string"
+          },
+          "explain": {
+            "type": "string",
+            "description": "Shown to the user before the command: 1-2 plain sentences on what it does and changes, for a non-programmer"
           }
         },
         "required": [
-          "command"
+          "command",
+          "explain"
         ],
         "additionalProperties": false
       },
@@ -4384,6 +4389,10 @@
           },
           "command": {
             "type": "string"
+          },
+          "explain": {
+            "type": "string",
+            "description": "Required with command or text. Shown before it: 1-2 plain sentences on what it does and changes, for a non-programmer"
           },
           "text": {
             "type": "string",

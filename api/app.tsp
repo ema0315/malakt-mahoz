@@ -278,6 +278,9 @@ op terminal(
   dir?: string,
   command?: string,
 
+  @doc("Required with command or text. Shown before it: 1-2 plain sentences on what it does and changes, for a non-programmer")
+  explain?: string,
+
   @doc("同じ CLI の会話では共有済みの経緯を繰り返さず、新しい指示や変更点だけを送る。")
   text?: string,
   enter?: boolean,

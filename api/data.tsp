@@ -1006,7 +1006,12 @@ op slack_fetch(url: string): void;
 @doc("ユーザーの PC でコマンドを 1 つ実行し、終了コードと出力を返す。PowerShell、bash、WSL のうち動くシェルは、ユーザーのメッセージの最後にアプリが書く。そのシェルの書き方で書く。claude -p、codex exec のようなコーディングエージェントの CLI への依頼には使えない。エージェントの CLI は terminal で対話モードのまま操作し、対話なしで頼むときは run_agents か run_agent で頼む。実行の前にユーザーに確認が出る。")
 @confirm
 @inAppOnly
-op run_shell(command: string): void;
+op run_shell(
+  command: string,
+
+  @doc("Shown to the user before the command: 1-2 plain sentences on what it does and changes, for a non-programmer")
+  explain: string,
+): void;
 
 @doc("ユーザーの PC のファイルやフォルダーをごみ箱へ移す。ファイルを消すときは、コマンドでなくこれを使う。paths は絶対パス。先頭の ~ はホーム。expected には消える見込みのファイル数を渡す。フォルダーは中のファイルを数える。実際の数が 10 個以上で見込みの 2 倍を超えるときだけ、ユーザーに確認が出る。アプリの一時フォルダーの中は、ごみ箱へ移さずに消して数えない。WSL の中のファイルのように、ごみ箱へ移せないものはエラーを返す。")
 @inAppOnly
