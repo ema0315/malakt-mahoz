@@ -819,22 +819,41 @@ mod tests {
         );
     }
 
+    fn on_screen(at: &str) -> Value {
+        let until = Instant::now() + Duration::from_secs(2);
+        let mut works = works();
+        loop {
+            match works.get(at) {
+                Some(work) if !work.asks.is_null() => return work.asks.clone(),
+                _ => assert!(Instant::now() < until, "確認が出ない"),
+            }
+            works = paused(works, STEP);
+        }
+    }
+
     #[test]
     fn a_second_question_waits_while_the_first_is_on_the_screen() {
         let at = "v8kq3mzt";
         let turn = super::super::Turn::begin(at);
-        let ask = |tool: &str| permitted(&turn, at, ("m3kq9z", ""), tool, "t4hz9w", true);
-        let asked = std::thread::scope(|scope| {
-            scope.spawn(|| ask("k3vn8rtc"));
-            while watch(at, 0)["asks"].is_null() {
-                std::thread::sleep(STEP);
-            }
-            scope.spawn(|| ask("b8nq3vhd"));
-            std::thread::sleep(STEP * 3);
-            let asked = watch(at, 0)["asks"]["tool"].clone();
-            super::super::Turn::begin(at);
-            asked
-        });
-        assert_eq!(asked, "k3vn8rtc");
+        let ask = |tool: &'static str| {
+            let (tell, told) = std::sync::mpsc::channel();
+            let turn = turn.clone();
+            std::thread::spawn(move || {
+                tell.send(permitted(&turn, at, ("m3kq9z", ""), tool, "t4hz9w", true))
+            });
+            told
+        };
+        let first = ask("k3vn8rtc");
+        let shown = on_screen(at);
+        assert_eq!(shown["tool"], "k3vn8rtc");
+        let second = ask("b8nq3vhd");
+        assert!(second.recv_timeout(STEP * 3).is_err());
+        assert_eq!(on_screen(at)["tool"], "k3vn8rtc");
+        decide(at, shown["id"].as_u64().unwrap(), Answer::Allow).unwrap();
+        assert_eq!(first.recv_timeout(Duration::from_secs(2)), Ok(true));
+        let next = on_screen(at);
+        assert_eq!(next["tool"], "b8nq3vhd");
+        decide(at, next["id"].as_u64().unwrap(), Answer::Deny).unwrap();
+        assert_eq!(second.recv_timeout(Duration::from_secs(2)), Ok(false));
     }
 }

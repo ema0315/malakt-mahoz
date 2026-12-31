@@ -261,8 +261,15 @@ mod tests {
             runs: Vec::new(),
             fetched: Vec::new(),
         };
-        let command = link.login_command();
-        assert!(command.is_some());
-        assert_eq!(by.login(&link), command);
+        let command = by.login(&link).unwrap();
+        assert_eq!(command.program, "git");
+        assert_eq!(command.args, ["-c", "core.askPass=", "credential", "fill"]);
+        assert_eq!(
+            command.stdin.as_deref(),
+            Some("protocol=https\nhost=bitbucket.org\n\n")
+        );
+        assert!(command
+            .env
+            .contains(&("GIT_TERMINAL_PROMPT".into(), "0".into())));
     }
 }
