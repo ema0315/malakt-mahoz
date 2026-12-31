@@ -9,6 +9,7 @@ use crate::gh;
 use crate::native::runs;
 use anyhow::{anyhow, bail, ensure, Context};
 use malakt_ai::{
+    advice,
     check::{self, Desk, Missed},
     link::github::parse_link,
     pr,
@@ -28,7 +29,7 @@ use malakt_core::{
 };
 use malakt_screens::native::{jobs, release};
 use malakt_update::{Error, Running, Source};
-use malakt_words::{say, tell};
+use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -169,13 +170,15 @@ fn check(
     Ok(output)
 }
 
+const NEEDS_ENDPOINT: &str = mark!("設定の AI で接続先を登録してください");
+
 pub(super) fn validate(v: &Values) -> Result<()> {
     ensure!(
         ["token", "endpoint", "model"]
             .iter()
             .all(|k| v.contains_key(*k))
             && !v["model"].trim().is_empty(),
-        say!("設定の AI で接続先を登録してください")
+        tell(NEEDS_ENDPOINT)
     );
     Ok(())
 }
@@ -231,6 +234,28 @@ pub(super) fn as_bot(v: &mut Values, bot: &str) -> Result<()> {
         v.extend(own);
     }
     Ok(())
+}
+
+fn advise(s: &mut Store, v: &Values, agent: &ureq::Agent) -> bool {
+    if validate(v).is_err() {
+        return false;
+    }
+    let Ok(Some(routine)) = lock::write_while_unlocked(s, |s| s.claim_advice()) else {
+        return false;
+    };
+    let answered = (|| {
+        let place = Place::of(s, v)?;
+        let question =
+            advice::question(&routine.name, &routine.prompt, malakt_words::shown().code());
+        let mut body = json!({"model":v["model"],"messages":[
+            {"role":"system","content":advice::PROMPT},
+            {"role":"user","content":question}
+        ]});
+        effort(s, v, &mut body)?;
+        complete(place.as_ref(), agent, v, &body)
+    })();
+    let found = answered.ok().and_then(|text| advice::read(&text));
+    lock::write_while_unlocked(s, |s| s.advised(&routine, found)).unwrap_or(false)
 }
 
 fn uses_agent(v: &Values) -> Result<bool> {
@@ -527,6 +552,9 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             daily(s, &view::now(), v, &reach)
         }
         "routine" => {
+            if advise(s, &v, &agent) {
+                return Ok(json!({"changed":true}));
+            }
             crate::plugins::hand_task_events(s)?;
             watch_branches(s, &v)?;
             let now = view::now();
@@ -724,7 +752,7 @@ mod tests {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .into();
         let off = check_now(&s, &v).unwrap_err().to_string();
-        assert!(off.contains("オフです"));
+        assert_eq!(off, malakt_words::tell(watched::OFF));
         s.set_setting("ai.watch.enabled", Some("1")).unwrap();
         assert_eq!(check_now(&s, &v).unwrap(), json!({"started": true}));
         crate::pc::desk::until("定期チェックが動く", || {
@@ -1100,7 +1128,8 @@ mod tests {
         )
         .unwrap();
         let asked = job(&mut s, "routine", Values::new()).unwrap_err();
-        assert!(asked.to_string().contains("接続先を登録"), "{asked}");
+        let needs = malakt_words::tell(NEEDS_ENDPOINT);
+        assert!(asked.to_string().contains(needs), "{asked}");
         let bots = json!({&routine.bot_id: {"endpoint":"g4t8zp","model":"","token":""}});
         let own = Values::from([
             ("endpoint".into(), "e2r9mh".into()),
@@ -1109,7 +1138,8 @@ mod tests {
             ("bots".into(), bots.to_string()),
         ]);
         let asked = job(&mut s, "routine", own).unwrap_err();
-        assert!(asked.to_string().contains("接続先を登録"), "{asked}");
+        let needs = malakt_words::tell(NEEDS_ENDPOINT);
+        assert!(asked.to_string().contains(needs), "{asked}");
     }
 
     #[test]

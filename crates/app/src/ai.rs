@@ -749,6 +749,33 @@ pub const UNSENT_EMPTY: &str = mark!("未入力");
 pub const UNSENT_LOCKED: &str = mark!("ロック中");
 pub const UNSENT_AT_PHONE: &str = mark!("スマホでアプリを開くと送れます");
 pub const UNSENT_LOADING: &str = mark!("ファイルの読み込み中");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoKey {
+    Notice,
+    Instruction,
+}
+
+impl NoKey {
+    pub fn text(self, provider: Provider) -> String {
+        let service = provider.label();
+        match self {
+            Self::Notice => say!(
+                "{service} の API キーが設定されていないので、通知を渡せませんでした",
+                service
+            ),
+            Self::Instruction => say!(
+                "{service} の API キーが設定されていないので、AI への指示を実行できませんでした",
+                service
+            ),
+        }
+    }
+}
+
+pub fn no_folder(dir: &str) -> String {
+    say!("フォルダーが見つかりません: {dir}", dir)
+}
+
 pub const UNSENT_NO_KEY: &str = mark!("API キーなし");
 pub const UNSENT_SIGNED_OUT: &str = mark!("ChatGPT にサインインしていません");
 pub const UNSENT_BOT_GONE: &str = mark!("bot が削除されました");
@@ -2554,6 +2581,7 @@ impl Session {
                 this.comment_calls(cx);
                 this.repeat_jobs(cx);
                 this.catch_jobs(cx);
+                this.advise_routines(cx);
             }),
             cx.observe_self(|this, cx| this.persist(cx)),
             cx.observe_self(|this, cx| {
@@ -6928,6 +6956,76 @@ impl Session {
         .map_err(gone)?
     }
 
+    fn advise_routines(&mut self, cx: &mut Context<Self>) {
+        if self.worker || self.is_mirror() || !self.db.read(cx).unlocked {
+            return;
+        }
+        let claimed = self.db.update(cx, |db, _| db.store.claim_advice());
+        let Ok(Some(routine)) = claimed else {
+            return;
+        };
+        let config = self.config.clone();
+        cx.spawn(async move |this, cx| {
+            let this = Live::front(this);
+            let _ = Self::advice_run(&this, &config, routine, cx).await;
+        })
+        .detach();
+    }
+
+    async fn advice_run(
+        this: &Live,
+        config: &AiConfig,
+        routine: malakt_core::routine::Routine,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let (provider, model) = this
+            .read_with(cx, |s, _| (s.provider, s.model().to_owned()))
+            .map_err(gone)?;
+        let found = {
+            let config = config.clone();
+            cx.background_executor()
+                .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
+                .await?
+        };
+        let Some((key, _)) = found else {
+            return Ok(());
+        };
+        let language = malakt_words::shown().code();
+        let turns = [Turn::User(malakt_ai::advice::question(
+            &routine.name,
+            &routine.prompt,
+            language,
+        ))];
+        let request = wire::Request {
+            model: &model,
+            effort: Effort::Default,
+            system: malakt_ai::advice::PROMPT,
+            turns: &turns,
+            tools: &[],
+            fallbacks: false,
+            prefix_ttl: None,
+            media: Media::All,
+            plan: false,
+        };
+        let conversation = malakt_core::new_id();
+        let (_, reply) =
+            Self::request(this, config, provider, &key, &conversation, request, cx).await?;
+        let advice = malakt_ai::advice::read(&reply.text);
+        this.update(cx, |s, cx| {
+            s.db.update(cx, |db, cx| {
+                if db
+                    .store
+                    .advised(&routine, advice)
+                    .map_err(|e| e.to_string())?
+                {
+                    cx.notify();
+                }
+                Ok(())
+            })
+        })
+        .map_err(gone)?
+    }
+
     pub fn set_auto_run(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetAutoRun { on }) {
             return;
@@ -6979,10 +7077,7 @@ impl Session {
         let missing = match &key {
             KeyState::Present { .. } => None,
             KeyState::Failed(e) => Some(say!("API キーを読めませんでした: {e}", e)),
-            _ => Some(say!(
-                "{service} の API キーが設定されていないので、通知を渡せませんでした",
-                service = provider.label()
-            )),
+            _ => Some(NoKey::Notice.text(provider)),
         };
         if let Some(error) = missing {
             self.catch_failed(&job, error);
@@ -7081,10 +7176,7 @@ impl Session {
         let missing = match &key {
             KeyState::Present { .. } => None,
             KeyState::Failed(e) => Some(say!("API キーを読めませんでした: {e}", e)),
-            _ => Some(say!(
-                "{service} の API キーが設定されていないので、AI への指示を実行できませんでした",
-                service = provider.label()
-            )),
+            _ => Some(NoKey::Instruction.text(provider)),
         };
         if let Some(error) = missing {
             self.repeat_failed(&job, error, cx);
@@ -10942,7 +11034,7 @@ impl Session {
             Some(dir) if shell.is_wsl() => (cwd, Some(malakt_term::drop::wsl_path(dir))),
             Some(dir) => match resolve_dir(&cwd, dir) {
                 Ok(path) if path.is_dir() => (path, None),
-                _ => return Err(say!("フォルダーが見つかりません: {dir}", dir)),
+                _ => return Err(no_folder(dir)),
             },
             None => (cwd, before_inner),
         };

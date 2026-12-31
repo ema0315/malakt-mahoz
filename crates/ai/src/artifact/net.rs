@@ -236,14 +236,29 @@ pub fn identity(data: &[u8], password: &str) -> Result<Identity, String> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertTrouble {
+    Password,
+    Unreadable,
+}
+
+impl CertTrouble {
+    pub fn headline(self) -> String {
+        match self {
+            Self::Password => say!("パスワードが違います").into(),
+            Self::Unreadable => say!("p12 のファイルを読めませんでした").into(),
+        }
+    }
+}
+
 fn p12_error(error: p12_keystore::error::Error) -> String {
     use p12_keystore::error::Error;
     match error {
-        Error::MacError(_) | Error::UnpadError => say!("パスワードが違います").into(),
+        Error::MacError(_) | Error::UnpadError => CertTrouble::Password.headline(),
         Error::UnsupportedEncryptionScheme | Error::UnsupportedMacAlgorithm => {
             say!("この p12 の暗号の形式は読めません").into()
         }
-        _ => say!("p12 のファイルを読めませんでした").into(),
+        _ => CertTrouble::Unreadable.headline(),
     }
 }
 
@@ -420,11 +435,11 @@ mod tests {
             super::identity(&fixture("legacy.p12"), "r4ty9vbn")
                 .err()
                 .as_deref(),
-            Some("パスワードが違います")
+            Some(&*super::CertTrouble::Password.headline())
         );
         assert_eq!(
             super::identity(b"q7xk2mvp", PASSWORD).err().as_deref(),
-            Some("p12 のファイルを読めませんでした")
+            Some(&*super::CertTrouble::Unreadable.headline())
         );
     }
 

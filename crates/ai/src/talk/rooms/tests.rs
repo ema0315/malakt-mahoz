@@ -737,7 +737,7 @@ fn stopping_ends_a_silent_answer_and_the_next_message_tells_what_was_not_read() 
     let state = ended(&rooms);
     assert_eq!(wait_of(&state, id), None);
     let last = mock.sent().pop().unwrap();
-    assert!(last.contains("途中で止めました"));
+    assert!(last.contains(queue::STOPPED_NOTE));
     assert!(last.contains(&queue::unread_note(SECOND)));
 }
 
@@ -755,7 +755,7 @@ fn a_stop_and_a_rewrite_are_told_after_the_screen_saves_the_chat() {
     say(&rooms, THIRD);
     ended(&rooms);
     let last = mock.sent().pop().unwrap();
-    assert!(last.contains("途中で止めました"));
+    assert!(last.contains(queue::STOPPED_NOTE));
     assert!(last.contains(&format!("「{FIRST}」を「{SECOND}」に書き直しました")));
     assert_eq!(saved(&store, CHAT)["ai"], "k4wq8zn2");
 }
@@ -881,7 +881,7 @@ fn steering_now_stops_and_answers_the_new_message_before_the_waiting_ones() {
     assert_eq!(kinds, ["user", "bot", "user", "bot", "user", "bot"]);
     let sent = mock.sent();
     assert!(sent[1].contains(crate::route::REDIRECT_NOTE));
-    assert!(!sent[1].contains("途中で止めました"));
+    assert!(!sent[1].contains(queue::STOPPED_NOTE));
     assert!(sent[1].contains(THIRD) && !sent[1].contains(SECOND));
     assert!(sent[2].contains(SECOND));
 }
@@ -993,7 +993,7 @@ fn a_parallel_request_of_a_thread_tells_its_result_to_the_thread() {
     let thread = "t4hz9w";
     rooms.say(thread, BOT, message(SECOND), Some(of)).unwrap();
     until_in(&rooms, thread, |state| !state.writing.is_empty());
-    assert!(mock.sent()[1].contains("スレッドの元の発言"));
+    assert!(mock.sent()[1].contains(crate::tools::THREAD_ROOT_HEAD));
     mock.with(|world| world.route = Some(Ok("NEW")));
     rooms.say(thread, BOT, message(THIRD), None).unwrap();
     mock.answers(THIRD, reply("薄暗いじめじめした所", &[]));
@@ -1289,7 +1289,7 @@ fn a_rewritten_message_is_answered_again() {
     let state = ended(&rooms);
     let rows = [("user", SECOND), ("bot", REPLY), ("bot", REPLY)];
     assert_eq!(texts(&state), rows);
-    assert!(mock.sent()[1].contains("書き直したものです"));
+    assert!(mock.sent()[1].contains(crate::tools::REWRITTEN_HEAD));
     assert_eq!(saved(&store, CHAT)["items"][0]["ed"], true);
 }
 
@@ -1796,7 +1796,7 @@ fn a_failed_answer_is_asked_again_without_another_message_of_the_user() {
         .sent()
         .pop()
         .unwrap()
-        .contains("もう一度答えてください"));
+        .contains(crate::tools::AGAIN_NOTE.trim()));
     assert!(rooms.again(CHAT).is_err());
 }
 

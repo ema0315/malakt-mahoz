@@ -215,22 +215,28 @@ pub fn read_bytes(bytes: &[u8], name: &str, options: &FileOptions) -> Result<Bat
     let text = decode(bytes).map_err(|e| Error::Invalid(format!("「{name}」{e}")))?;
     let table = csv::parse(&text);
     let Some(header) = table.first() else {
-        return Err(Error::Invalid(format!("「{name}」は空です")));
+        return Err(empty_file(name));
     };
     let source = match options.source {
         Some(s) => s,
-        None => fields::detect(header).ok_or_else(|| {
-            Error::Invalid(format!(
-                "「{name}」を読めませんでした。Notion・Redmine・Backlog・ClickUp の CSV か、\
-                 Notion の zip、Malakt Mahoz のエクスポートを選んでください"
-            ))
-        })?,
+        None => fields::detect(header).ok_or_else(|| unknown_format(name))?,
     };
     let mut batch = fields::read_table(source, &table, base.as_deref(), name)?;
     if source.needs_base_url() {
         batch.host = base.as_deref().and_then(host_of);
     }
     Ok(batch)
+}
+
+fn empty_file(name: &str) -> Error {
+    Error::Invalid(format!("「{name}」は空です"))
+}
+
+fn unknown_format(name: &str) -> Error {
+    Error::Invalid(format!(
+        "「{name}」を読めませんでした。Notion・Redmine・Backlog・ClickUp の CSV か、\
+         Notion の zip、Malakt Mahoz のエクスポートを選んでください"
+    ))
 }
 
 pub fn clean_base_url(input: &str) -> Result<String> {

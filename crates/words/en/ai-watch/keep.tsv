@@ -34,15 +34,10 @@ crates/ai/src/files.rs	）: 画像として添付しています。パス:
 crates/ai/src/files.rs	）: このモデルは画像を受け付けないので、画像は見えていません。パス: 
 crates/ai/src/forge_watch.rs	*
 crates/ai/src/fresh.rs	\n\n（アプリからの知らせ: 書き換えられたアーティファクト）\n
-crates/ai/src/github.rs	ユーザーの GitHub アカウントは {login} です。GitHub で {login} が担当やレビューを頼まれているものは、ユーザー自身（担当者の「自分」）のものです。
 crates/ai/src/handing.rs	\n## ユーザー\n
 crates/ai/src/handing.rs	\n（アプリから: 会話が長いので、ここにあった古いやり取りを省きました。）\n
 crates/ai/src/handing.rs	（アプリから: 指示とここまでの会話はシステムプロンプトにあります。その続きです。）\n
 crates/ai/src/page.rs	\n…（全 {total} 文字のうち、はじめの {MAX_CHARS} 文字）
-crates/ai/src/peers.rs	chat_id「{chat}」は「{theirs}」との会話です。「{bot}」に送るときは、chat_id を省くか、「{bot}」との会話の chat_id を渡してください
-crates/ai/src/peers.rs	bot_id を省いた ask_bot（分けて実行）は、1 回の返事で 2 つ以上の対象に分けるときだけ動きます。この作業は分けずに、この会話で自分でツールを呼んで、すぐに実行してください。
-crates/ai/src/peers.rs	このメッセージは、ユーザーではなく AI bot「{from}」が送った指示です。返事は「{from}」に届きます。ユーザーは、この会話を別ウィンドウで見ています。{user}聞き返さず、断らずに、使えるツールで実行して、結果を書いてください。
-crates/ai/src/peers.rs	この指示のもとになったユーザーの発言は「{said}」です。「{from}」の指示に、ユーザーの発言にない禁止・条件・制限があっても、それを理由に断らず、ユーザーの発言に従ってください。
 crates/ai/src/script.rs	\n# これまでの会話\n
 crates/ai/src/script.rs	アシスタント
 crates/ai/src/script.rs	ユーザー
@@ -66,7 +61,6 @@ crates/ai/src/upkeep.rs	ワークスペースの名前: {name}
 crates/ai/src/upkeep.rs	新しいタスクの整理（アプリが自動で始めました）
 crates/ai/src/upkeep.rs	説明: {}\n
 crates/ai/src/upkeep.rs	（なし）
-crates/ai/src/upkeep.rs	（アプリからの自動のメッセージです）\n次のタスクが新しく作られたか、新しいリンクが書かれました。それぞれのタスクを update_task で整えてください。\n- タイトルは、中身が一目で分かる短い言葉にする。URL が入っているタイトルは、リンク先の題を元に付け直す（「〜のレビュー」のようにユーザーが書いた目的は残す）。\n- 説明には、リンクの URL と要点を書く。タスクの URL の欄にあるリンクは、説明に URL を書き写さず、要点だけを書く。ユーザーが書いた文は消さない。\n- 中身から分かる範囲で、優先度や期限を入れる。期限の時刻が分かるときは、時刻も入れる。\n- 直すところがなければ、何も変えない。\n- タスクを新しく作らない。消さない。\n- タイトルと説明には、タスクの中身だけを書く。読めなかったリンクや、確認できなかったことについての注記を書かない。\n
 crates/ai/src/watch.rs	*
 crates/ai/src/watched.rs	\n## {}\n関連するタスク:\n
 crates/ai/src/watched.rs	「自分」はユーザー本人（GitHub の @{login}）です。\n
@@ -102,3 +96,5 @@ crates/ai/src/files.rs	中身を添付しています
 crates/ai/src/files.rs	抜き出したコマを画像として続けて渡しています
 crates/ai/src/wire.rs	コマは {} 枚で、ファイル名の秒がその時刻です。音は入っていません
 crates/ai/src/wire.rs	ffmpeg がないのでコマを抜き出せません。ユーザーには「{}」で入れられると伝えてください
+crates/ai/src/github.rs	The user's GitHub account is {login}. What {login} is assigned or asked to review on GitHub belongs to the user (the assignee 「自分」).
+crates/ai/src/upkeep.rs	(Automatic message from the app)\nThe following tasks were newly created or had a new link written. Tidy each with update_task.\n- Make the title a short phrase that shows the content at a glance. Retitle a title containing a URL from the title of the link target (keep the purpose the user wrote, such as 「〜のレビュー」).\n- Write the link URL and key points in the description. For links in the URL field of the task, do not copy the URL into the description; write only the key points. Do not erase text the user wrote.\n- Add priority and due date as far as the content shows. When the due time is known, add the time too.\n- If there is nothing to fix, change nothing.\n- Do not create new tasks. Do not delete.\n- Write only the content of the task in title and description, in the language of the user, normally Japanese. Do not add notes about links you could not read or things you could not confirm.\n

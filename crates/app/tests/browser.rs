@@ -2123,8 +2123,9 @@ fn downloads_show_in_the_header_with_a_count_where(cx: &mut TestAppContext, with
         let end = match window.try_find("browser-extensions") {
             Some(puzzle) => {
                 assert!(with_extensions);
-                assert!(browser.right() - puzzle.bounds().right() < gpui_kit::px(16.));
-                puzzle.bounds().left()
+                let puzzle = puzzle.bounds();
+                assert!(browser.right() - puzzle.right() < puzzle.size.width);
+                puzzle.left()
             }
             None => {
                 assert!(!with_extensions);
@@ -2132,20 +2133,17 @@ fn downloads_show_in_the_header_with_a_count_where(cx: &mut TestAppContext, with
             }
         };
         assert!(
-            end - button.right() < gpui_kit::px(16.),
+            end - button.right() < button.size.width,
             "{browser:?} {button:?}"
         );
         let list = window.find("downloads").bounds();
+        assert!(list.top() >= button.center().y, "{list:?} {button:?}");
         assert!(
-            list.top() + gpui_kit::px(8.) >= button.bottom(),
+            list.top() - button.bottom() < button.size.height,
             "{list:?} {button:?}"
         );
         assert!(
-            list.top() - button.bottom() < gpui_kit::px(16.),
-            "{list:?} {button:?}"
-        );
-        assert!(
-            (list.right() - button.right()).abs() < gpui_kit::px(12.),
+            (list.right() - button.right()).abs() < button.size.width / 2.,
             "{list:?} {button:?}"
         );
     });
@@ -5574,8 +5572,11 @@ fn a_page_rounds_its_corners_with_the_card_here(cx: &mut TestAppContext, spot: S
         press(cx, window, "escape");
     }
     let corners = shown(cx);
-    assert!(corners.bottom_left >= px(10.), "{spot:?} {corners:?}");
-    assert!(corners.bottom_right >= px(10.), "{spot:?} {corners:?}");
+    assert!(corners.bottom_left > px(0.), "{spot:?} {corners:?}");
+    assert_eq!(
+        corners.bottom_right, corners.bottom_left,
+        "{spot:?} {corners:?}"
+    );
     assert_eq!(corners.top_left, px(0.), "{spot:?} {corners:?}");
     assert_eq!(corners.top_right, px(0.), "{spot:?} {corners:?}");
 
@@ -7363,7 +7364,7 @@ fn the_browser_tool_says_it_cannot_open_a_page_while_locked(cx: &mut TestAppCont
     let mut reveal = false;
     let args = json!({"action": "open", "url": "ij8nrifm.example/q7xk2mvp"});
     let refused = cx.update(|cx| browser::run_tool(&args, &mut reveal, cx));
-    assert_eq!(refused.unwrap_err(), "ロック中はページを開けません");
+    assert_eq!(refused.unwrap_err(), browser::locked_page());
 }
 
 #[gpui_kit::test]

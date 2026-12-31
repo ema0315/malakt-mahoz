@@ -236,6 +236,35 @@ pub(super) struct NotionPage {
     pub body: String,
 }
 
+pub(super) fn no_title_column(name: &str, source: Source) -> Error {
+    Error::Invalid(say!(
+        "「{name}」にタイトルの列（{column}）がありません",
+        name,
+        column = columns(source).title.first().copied().unwrap_or_default()
+    ))
+}
+
+pub(super) fn no_title(line: usize) -> String {
+    say!("{line} 行目: タイトルが空です", line)
+}
+
+pub(super) fn unread_value(what: &str, value: &str) -> String {
+    say!("{what}「{value}」", what, value)
+}
+
+pub(super) fn unread_percent(value: &str) -> String {
+    say!("進捗「{value}」", value)
+}
+
+pub(super) fn unread_row(line: usize, title: &str, values: &[String]) -> String {
+    say!(
+        "{line} 行目「{title}」: {values} を読めません",
+        line,
+        title,
+        values = values.join(tell("・"))
+    )
+}
+
 pub fn read_table(
     source: Source,
     table: &[Vec<String>],
@@ -261,11 +290,7 @@ pub(super) fn read_table_with(
         _ => None,
     });
     let Some(title_col) = title_col else {
-        return Err(Error::Invalid(say!(
-            "「{name}」にタイトルの列（{column}）がありません",
-            name,
-            column = cols.title.first().copied().unwrap_or_default()
-        )));
+        return Err(no_title_column(name, source));
     };
     let key_col = find(header, cols.key);
     if key_col.is_none() && !cols.key.is_empty() {
@@ -304,14 +329,14 @@ pub(super) fn read_table_with(
             continue;
         }
         if title.is_empty() {
-            problems.push(say!("{line} 行目: タイトルが空です", line));
+            problems.push(no_title(line));
             continue;
         }
         let mut bad = Vec::new();
         let mut date = |what: &str, c: Option<usize>| match date_of(cell(c)) {
             Ok(d) => d,
             Err(_) => {
-                bad.push(say!("{what}「{value}」", what, value = cell(c)));
+                bad.push(unread_value(what, cell(c)));
                 None
             }
         };
@@ -327,17 +352,12 @@ pub(super) fn read_table_with(
         let percent_value = match percent_of(cell(percent)) {
             Ok(p) => p,
             Err(_) => {
-                bad.push(say!("進捗「{value}」", value = cell(percent)));
+                bad.push(unread_percent(cell(percent)));
                 0
             }
         };
         if !bad.is_empty() {
-            problems.push(say!(
-                "{line} 行目「{title}」: {values} を読めません",
-                line,
-                title,
-                values = bad.join(tell("・"))
-            ));
+            problems.push(unread_row(line, &title, &bad));
             continue;
         }
         let mut status_value = status_of(cell(status));

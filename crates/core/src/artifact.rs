@@ -842,12 +842,7 @@ impl Store {
             };
             match patches.iter().find(|(id, _)| *id == now.id) {
                 Some((_, held)) if held.body == patch.body => {}
-                Some(_) => {
-                    return Err(Error::Invalid(say!(
-                        "「{title}」が、このページの 2 か所で別々に書き換えられています。片方だけを書き換えてください",
-                        title = now.title
-                    )))
-                }
+                Some(_) => return Err(Error::Invalid(written_apart(&now.title))),
                 None => patches.push((now.id, patch)),
             }
         }
@@ -1706,6 +1701,13 @@ pub fn bundle(artifact: &Artifact, files: &Files) -> Result<Vec<u8>> {
     Ok(zip.finish()?.into_inner())
 }
 
+fn written_apart(title: &str) -> String {
+    say!(
+        "「{title}」が、このページの 2 か所で別々に書き換えられています。片方だけを書き換えてください",
+        title
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2424,10 +2426,7 @@ mod tests {
         let Err(Error::Invalid(refused)) = store.save_direct(&made.id, &apart) else {
             panic!("何でも薄暗い");
         };
-        assert!(
-            refused.contains("2 か所で別々に書き換えられています"),
-            "{refused}"
-        );
+        assert_eq!(refused, written_apart(&text.title));
         assert_eq!(store.artifact(&text.id).unwrap(), text);
 
         let one = [edit(Some("<p>どこで生れたか</p>")), edit(None)];

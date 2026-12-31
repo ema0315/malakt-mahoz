@@ -8,6 +8,29 @@ use crate::link::forge::{encode, Kind, Link, Service};
 use crate::shell::Spec;
 use crate::watch::{format_time, parse_time, Activity, Snapshot};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Garbled<'a> {
+    NotJson(&'a str, &'a str),
+    Empty(&'a str),
+}
+
+impl Garbled<'_> {
+    pub fn headline(self) -> String {
+        match self {
+            Self::NotJson(service, e) => say!(
+                "{service} の返事を JSON として読めませんでした: {e}",
+                service,
+                e
+            ),
+            Self::Empty(service) => say!("{service} の返事に中身がありませんでした", service),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error).starts_with(&self.headline())
+    }
+}
+
 impl Link {
     pub fn watchable(&self) -> bool {
         match (self.service, &self.kind) {
@@ -95,21 +118,14 @@ impl Link {
     pub fn watch_snapshot(&self, outputs: &[String]) -> Result<Snapshot, String> {
         let mut values = Vec::new();
         for output in outputs {
-            let value: Value = serde_json::from_str(output.trim()).map_err(|e| {
-                say!(
-                    "{service} の返事を JSON として読めませんでした: {e}",
-                    service = self.service.name(),
-                    e
-                )
-            })?;
+            let value: Value = serde_json::from_str(output.trim())
+                .map_err(|e| Garbled::NotJson(self.service.name(), &e.to_string()).headline())?;
             values.push(value);
         }
-        let main = values.first().filter(|v| v.is_object()).ok_or_else(|| {
-            say!(
-                "{service} の返事に中身がありませんでした",
-                service = self.service.name()
-            )
-        })?;
+        let main = values
+            .first()
+            .filter(|v| v.is_object())
+            .ok_or_else(|| Garbled::Empty(self.service.name()).headline())?;
         let extra = values.get(1).unwrap_or(&Value::Null);
         let pull = matches!(self.kind, Kind::Pull(_));
         let (title, state, mut events) = match self.service {
@@ -811,12 +827,9 @@ mod tests {
     fn unreadable_replies_are_errors() {
         let link = link("https://gitlab.com/g/p/-/issues/1");
         let err = link.watch_snapshot(&["<html>".into()]).unwrap_err();
-        assert!(
-            err.starts_with("GitLab の返事を JSON として読めませんでした"),
-            "{err}"
-        );
+        assert!(Garbled::NotJson("GitLab", "").shows(&err), "{err}");
         let err = link.watch_snapshot(&["[]".into()]).unwrap_err();
-        assert_eq!(err, "GitLab の返事に中身がありませんでした");
+        assert!(Garbled::Empty("GitLab").shows(&err), "{err}");
         assert!(link.watch_snapshot(&[]).is_err());
     }
 

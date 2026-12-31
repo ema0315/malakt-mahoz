@@ -155,14 +155,7 @@ pub fn identify(probe: Probe, base: &str, key: &str) -> Result<Server, String> {
         .filter(|v| status == 200 && v["data"].is_array())
         .ok_or_else(|| {
             let detail: String = text.chars().take(300).collect();
-            crate::fault(
-                &say!(
-                    "{base}/v1/models がモデルの一覧を返しませんでした（{status}）。",
-                    base,
-                    status
-                ),
-                detail,
-            )
+            crate::fault(&Unfound::NoList(&base, status).headline(), detail)
         })?;
     let owner = value["data"][0]["owned_by"].as_str().unwrap_or_default();
     server(match owner {
@@ -222,11 +215,39 @@ pub fn search(
     let server = match chosen {
         Some(Ok(server)) => server,
         Some(Err(_)) => Err(say!("{url} に問い合わせできませんでした", url)),
-        None => found.first().cloned().ok_or_else(|| {
-            say!("手元に AI のサーバーが見つかりません。Ollama や LM Studio などを起動するか、サーバーの URL を入れてください").to_owned()
-        }),
+        None => found
+            .first()
+            .cloned()
+            .ok_or_else(|| Unfound::NoServer.headline()),
     };
     (found, server)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unfound<'a> {
+    NoServer,
+    NoList(&'a str, u16),
+    KeyRefused,
+    Broken,
+}
+
+impl Unfound<'_> {
+    pub fn headline(self) -> String {
+        match self {
+            Self::NoServer => say!("手元に AI のサーバーが見つかりません。Ollama や LM Studio などを起動するか、サーバーの URL を入れてください").into(),
+            Self::NoList(base, status) => say!(
+                "{base}/v1/models がモデルの一覧を返しませんでした（{status}）。",
+                base,
+                status
+            ),
+            Self::KeyRefused => say!("AI のサーバーが API キーを受け付けませんでした。「設定」で API キーを確認してください。").into(),
+            Self::Broken => say!("ローカル AI のサーバーからモデルの一覧を読めませんでした。サーバーを起動し直してください。").into(),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error) == self.headline()
+    }
 }
 
 pub fn listing(
@@ -283,11 +304,11 @@ fn get_json(probe: Probe, url: &str, key: &str) -> Result<Value, String> {
             .and_then(error_message)
             .unwrap_or_else(|| text.chars().take(300).collect());
         let headline = if matches!(status, 401 | 403) {
-            say!("AI のサーバーが API キーを受け付けませんでした。「設定」で API キーを確認してください。")
+            Unfound::KeyRefused.headline()
         } else {
-            say!("ローカル AI のサーバーからモデルの一覧を読めませんでした。サーバーを起動し直してください。")
+            Unfound::Broken.headline()
         };
-        return Err(crate::fault(headline, format!("{url} {status} {detail}")));
+        return Err(crate::fault(&headline, format!("{url} {status} {detail}")));
     }
     value.ok_or_else(|| crate::fault(say!("AI のサーバーの返事を読めませんでした。"), url))
 }
@@ -651,9 +672,8 @@ mod tests {
         assert!(!used.is_here());
         assert_eq!(models[0].id, "h4wq8n1z");
         let (_, none) = find(&probe, &post, &[], "", "");
-        assert!(none
-            .unwrap_err()
-            .starts_with("手元に AI のサーバーが見つかりません"));
+        let error = none.unwrap_err();
+        assert!(Unfound::NoServer.shows(&error), "{error}");
     }
 
     #[test]
@@ -723,9 +743,9 @@ mod tests {
         );
         let page = |_: &str, _: &[(&str, String)]| -> Answer { Ok((404, "y9fz3wqd".into())) };
         let why = identify(&page, "https://h4wq8n1z.example", "").unwrap_err();
-        assert_eq!(
-            crate::brief(&why),
-            "https://h4wq8n1z.example/v1/models がモデルの一覧を返しませんでした（404）。"
+        assert!(
+            Unfound::NoList("https://h4wq8n1z.example", 404).shows(&why),
+            "{why}"
         );
     }
 
@@ -841,8 +861,10 @@ mod tests {
             "",
         )
         .unwrap_err();
+        assert!(error.contains(&Unfound::KeyRefused.headline()), "{error}");
         assert!(
-            error.contains("401") && error.contains("API キー") && error.contains("invalid key")
+            error.contains("401") && error.contains("invalid key"),
+            "{error}"
         );
     }
 

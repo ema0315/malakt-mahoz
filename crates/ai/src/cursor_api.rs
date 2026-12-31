@@ -359,26 +359,67 @@ fn refuses_model(body: &str) -> bool {
     matches!(code_of(body).as_str(), "invalid_model" | "validation_error")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Denial {
+    Key,
+    PlanRequired,
+    Disabled,
+    UsageLimit,
+    Busy,
+    Model,
+    RateLimit,
+    TooLong,
+    RepoLess,
+    Rejected,
+    Server,
+    Other(u16),
+}
+
+impl Denial {
+    fn of(status: u16, body: &str) -> Self {
+        match code_of(body).as_str() {
+            _ if status == 401 => Self::Key,
+            "plan_required" => Self::PlanRequired,
+            "feature_unavailable" => Self::Disabled,
+            "usage_limit_exceeded" => Self::UsageLimit,
+            "agent_busy" => Self::Busy,
+            "invalid_model" => Self::Model,
+            _ if status == 429 => Self::RateLimit,
+            _ if status == 413 => Self::TooLong,
+            _ if status == 400 && body.to_ascii_lowercase().contains("repo") => Self::RepoLess,
+            _ if status == 400 => Self::Rejected,
+            _ if status >= 500 => Self::Server,
+            _ => Self::Other(status),
+        }
+    }
+
+    pub fn headline(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Key => say!("Grok Build の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。").into(),
+            Self::PlanRequired => say!("Grok Build の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。").into(),
+            Self::Disabled => {
+                say!("Grok Build のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。").into()
+            }
+            Self::UsageLimit => say!("Grok Build の利用の上限に達しました。cursor.com/dashboard で上限を確認してください。").into(),
+            Self::Busy => say!("Grok Build で前の返事がまだ中止されていません。少し待ってから送ってください。").into(),
+            Self::Model => say!("Grok Build でこのモデルを使えません。別のモデルを選んでください。").into(),
+            Self::RateLimit => say!("Grok Build の利用の上限に達しました。時間をおいて送ってください。").into(),
+            Self::TooLong => malakt_words::tell(crate::compact::TOO_LONG).into(),
+            Self::RepoLess => {
+                say!("リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。").into()
+            }
+            Self::Rejected => say!("Grok Build が送信を受け付けませんでした。クラウドエージェントの同時実行の上限なら、約 10 分で空きます。").into(),
+            Self::Server => say!("Grok Build のサーバーが応答できませんでした。少し待ってから送ってください。").into(),
+            Self::Other(status) => say!("Grok Build が送信を受け付けませんでした。エラー番号は {status} です。別のモデルかサービスで送ってください。", status = status).into(),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error).starts_with(&*self.headline())
+    }
+}
+
 pub fn refusal(status: u16, body: &str) -> String {
-    let code = code_of(body);
-    let headline: std::borrow::Cow<str> = match code.as_str() {
-        _ if status == 401 => say!("Grok Build の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。").into(),
-        "plan_required" => say!("Grok Build の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。").into(),
-        "feature_unavailable" => {
-            say!("Grok Build のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。").into()
-        }
-        "usage_limit_exceeded" => say!("Grok Build の利用の上限に達しました。cursor.com/dashboard で上限を確認してください。").into(),
-        "agent_busy" => say!("Grok Build で前の返事がまだ中止されていません。少し待ってから送ってください。").into(),
-        "invalid_model" => say!("Grok Build でこのモデルを使えません。別のモデルを選んでください。").into(),
-        _ if status == 429 => say!("Grok Build の利用の上限に達しました。時間をおいて送ってください。").into(),
-        _ if status == 413 => malakt_words::tell(crate::compact::TOO_LONG).into(),
-        _ if status == 400 && body.to_ascii_lowercase().contains("repo") => {
-            say!("リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。").into()
-        }
-        _ if status == 400 => say!("Grok Build が送信を受け付けませんでした。クラウドエージェントの同時実行の上限なら、約 10 分で空きます。").into(),
-        _ if status >= 500 => say!("Grok Build のサーバーが応答できませんでした。少し待ってから送ってください。").into(),
-        _ => say!("Grok Build が送信を受け付けませんでした。エラー番号は {status} です。別のモデルかサービスで送ってください。", status = status).into(),
-    };
     let value: Value = serde_json::from_str(body).unwrap_or_default();
     let detail = value["error"]["message"]
         .as_str()
@@ -390,7 +431,10 @@ pub fn refusal(status: u16, body: &str) -> String {
     } else {
         ""
     };
-    crate::fault(&headline, format!("{status} {detail}{large}"))
+    crate::fault(
+        &Denial::of(status, body).headline(),
+        format!("{status} {detail}{large}"),
+    )
 }
 
 fn follow(
@@ -780,8 +824,12 @@ mod tests {
         let body = json!({"error": {"code": "plan_required", "message": "q7xk2mvp"}});
         let web = Fake::new(&[(403, body)], &[]);
         let (done, _) = send(&web, None);
-        let why = say!("Grok Build の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。");
-        assert_eq!(done, Err(Failed::Refused(format!("{why}\n403 q7xk2mvp"))));
+        let why = match done {
+            Err(Failed::Refused(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        assert!(Denial::PlanRequired.shows(&why), "{why}");
+        assert!(why.ends_with("403 q7xk2mvp"), "{why}");
     }
 
     #[test]

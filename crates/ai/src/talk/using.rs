@@ -25,9 +25,9 @@ const STOPPED: &str = "ユーザーが中止しました";
 const INTERRUPTED: &str = "途中で新しい指示が来たので止めました";
 const ALREADY_WORKING: &str = "You are already the worker: do the job with the tools.";
 const STOPPED_SHOWN: &str = mark!("中止しました");
-const CHOICES_LATER: &str = "頼まれた仕事が残っていれば、選択肢を待たずに、先にツールで済ませてください。選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。";
+pub const CHOICES_LATER: &str = "If any of the requested work remains, do it with tools first without waiting for a choice. The choices appear as buttons under the text of the reply you write after reading the tool results. Write the text of the reply that answers the last message of the user (the answer for a question, the result for a task) and end the reply. There is no need to call ask_choice again. Do not list the choices again in the text.";
 const CHOICES_SHOWN: &str = "Wait for the user to choose. Use no other tools and end the reply.";
-const CHOICES_NEED_REPLY: &str = "（ユーザーの発言ではなく、アプリからの知らせです。ask_choice の選択肢は、返事の本文のすぐ下にだけ出ます。ユーザーの最後の発言に答える返事の本文を書いて、返事を終えてください。選択肢はその下に出ます。ツールは呼ばず、選択肢を文で並べ直さないでください。）";
+pub const CHOICES_NEED_REPLY: &str = "(Not a message from the user but a notice from the app. The choices of ask_choice appear only right under the text of a reply. Write the text of the reply that answers the last message of the user and end the reply. The choices appear under it. Do not call tools and do not list the choices again in the text.)";
 
 pub trait Tools: Sync {
     fn bot(&self) -> String;

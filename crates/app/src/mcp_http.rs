@@ -1,5 +1,7 @@
 include!("../../core/src/mcp_transport.rs");
 
+pub use crate::mcp_keys::bad_port;
+
 pub const KEY: &str = "mcp_http";
 
 pub struct Running {

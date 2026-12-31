@@ -1616,7 +1616,10 @@ mod tests {
             let sent = respond(&mut s, asked, values.clone(), |_, _| {
                 panic!("削除された bot の会話に返事をした")
             });
-            assert_eq!(sent.unwrap_err().to_string(), "bot が削除されました");
+            assert_eq!(
+                sent.unwrap_err().to_string(),
+                tell(malakt_screens::native::talk::BOT_GONE)
+            );
         }
         assert_eq!(history(&s, &id, &main).unwrap().len(), 2);
 
@@ -1667,7 +1670,7 @@ mod tests {
             stop(&id).unwrap();
             Ok("h8mk45".into())
         });
-        assert_eq!(halted.unwrap_err().to_string(), "止めました");
+        assert_eq!(halted.unwrap_err().to_string(), tell(STOPPED));
         assert!(list(&s).unwrap().is_empty());
         let chat = respond(&mut s, chat, values, |_, _| Ok("名前はまだ無い。".into())).unwrap();
         assert_eq!(words(&chat), ["吾輩は猫である。", "名前はまだ無い。"]);
@@ -1848,7 +1851,11 @@ mod tests {
         let thread = respond(&mut s, ask, values, |_, body| {
             let told = body["messages"][0]["content"].as_str().unwrap();
             assert!(
-                told.ends_with(&guided("スレッドの元の発言:\nあなた: 名前はまだ無い。")),
+                told.ends_with(&guided(&format!(
+                    "{}\n{}名前はまだ無い。",
+                    tools::THREAD_ROOT_HEAD,
+                    tools::SAID_BY_YOU
+                ))),
                 "{told}"
             );
             assert!(told.contains("ユーザー: h8mk45"), "{told}");
@@ -1917,7 +1924,7 @@ mod tests {
             let messages = body["messages"].as_array().unwrap();
             let last = messages.last().unwrap()["content"].as_str().unwrap();
             assert!(last.starts_with("どこで生れたか"), "{last}");
-            assert!(last.contains(&format!("前の発言: 「{old}」")), "{last}");
+            assert!(last.contains(&tools::previous_message(&old)), "{last}");
             Ok("とんと見当がつかぬ".into())
         })
         .unwrap();
@@ -1933,7 +1940,7 @@ mod tests {
         assert_eq!(turns.len(), 4);
         let read = turns[2]["t"].as_str().unwrap();
         assert!(read.starts_with("どこで生れたか"), "{read}");
-        assert!(read.contains(&format!("前の発言: 「{old}」")), "{read}");
+        assert!(read.contains(&tools::previous_message(&old)), "{read}");
     }
 
     #[test]

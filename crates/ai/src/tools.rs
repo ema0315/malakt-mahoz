@@ -2994,7 +2994,10 @@ fn execute_built_in(
                 ..patch
             };
             match store.update_routine(&made.id, &rest, &now) {
-                Ok(r) => routine_json(store, &r)?,
+                Ok(r) => {
+                    store.want_advice(&r).map_err(core)?;
+                    routine_json(store, &r)?
+                }
                 Err(e) => {
                     store.delete_routine(&made.id).map_err(core)?;
                     return Err(core(e));
@@ -3007,6 +3010,7 @@ fn execute_built_in(
             let now = malakt_core::view::now();
             let patch = routine_patch(args, &old.rule.from)?;
             let r = store.update_routine(id, &patch, &now).map_err(core)?;
+            store.want_advice(&r).map_err(core)?;
             routine_json(store, &r)?
         }
         "run_routine" => {
@@ -4057,8 +4061,10 @@ pub fn shows_in_shell(summary: &str) -> bool {
     })
 }
 
+pub const CONTEXT_NOTE_HEAD: &str = "The context size of this chat at the previous send was ";
+
 pub fn context_note(size: &str) -> String {
-    format!("この会話のコンテキストの大きさは、前の送信の時点で {size} です。")
+    format!("{CONTEXT_NOTE_HEAD}{size}.")
 }
 
 pub const SCREEN_LIST_HEAD: &str = "一覧に出ているタスク";
@@ -4067,12 +4073,15 @@ pub const NOTE_HEAD: &str = "\n\n（アプリからの補足）\n";
 
 const MAX_THREAD_NOTE_CHARS: usize = 6000;
 
+pub const THREAD_ROOT_HEAD: &str = "Original message of the thread:";
+pub const SAID_BY_USER: &str = "User: ";
+pub const SAID_BY_YOU: &str = "You: ";
 pub const THREAD_NOTE: &str = "この会話は、元の会話の発言から分かれたスレッドです。";
 
 pub fn thread_note(before: &[(bool, String)], root: Option<(bool, String)>) -> String {
     let said = |(user, text): &(bool, String)| match user {
-        true => format!("ユーザー: {text}"),
-        false => format!("あなた: {text}"),
+        true => format!("{SAID_BY_USER}{text}"),
+        false => format!("{SAID_BY_YOU}{text}"),
     };
     let root = root.as_ref().map(said).unwrap_or_default();
     let before: Vec<String> = before.iter().map(said).collect();
@@ -4080,26 +4089,35 @@ pub fn thread_note(before: &[(bool, String)], root: Option<(bool, String)>) -> S
     let skip = before.chars().count().saturating_sub(MAX_THREAD_NOTE_CHARS);
     let before: String = before.chars().skip(skip).collect();
     format!(
-        "{THREAD_NOTE}ユーザーはスレッドの元の発言について話します。スレッドのやりとりは元の会話には入りません。\n元の会話のここまでの流れ:\n{before}\nスレッドの元の発言:\n{root}"
+        "{THREAD_NOTE}The user talks about the original message of the thread. What is said in the thread does not enter the original chat.\nThe original chat so far:\n{before}\n{THREAD_ROOT_HEAD}\n{root}"
     )
 }
 
 const MAX_REWRITTEN_CHARS: usize = 400;
+
+pub const REWRITTEN_HEAD: &str = "(The above is a rewrite of a message the user sent before.";
+
+pub fn previous_message(was: &str) -> String {
+    format!("Previous message: 「{was}」")
+}
 
 pub fn rewritten_note(old: &str) -> String {
     let mut was: String = old.chars().take(MAX_REWRITTEN_CHARS).collect();
     if old.chars().count() > MAX_REWRITTEN_CHARS {
         was.push('…');
     }
-    format!("\n\n（上は、ユーザーが前に送った発言を書き直したものです。書き直した発言を読み直して、答え直してください。前の発言をもとにした操作が、書き直した発言と合わないときは直してください。前の発言: 「{was}」）")
+    format!(
+        "\n\n{REWRITTEN_HEAD} Read the rewritten message again and answer again. Where an operation based on the previous message does not match the rewritten one, fix it. {})",
+        previous_message(&was)
+    )
 }
 
-pub const AGAIN_NOTE: &str = "\n\n（上の依頼への返事は、失敗か中止で終わりました。もう一度答えてください。済んだ操作は繰り返さず、続きから進めてください。）";
+pub const AGAIN_NOTE: &str = "\n\n(The reply to the request above ended in failure or was stopped. Answer it again. Do not repeat operations already done: continue from where it was.)";
 
 pub fn chat_task_note(store: &Store, id: &str) -> Option<String> {
     let title = store.task(id).ok()?.title.clone();
     Some(format!(
-        "\nこの会話は、タスク「{title}」（id: {id}）についての会話です。これが今の題です。"
+        "\nThis chat is about the task 「{title}」 (id: {id}). This is its current title."
     ))
 }
 
@@ -4115,17 +4133,18 @@ pub fn turn_note(now: &str, place: &str, extra: &str) -> String {
 }
 
 #[cfg(feature = "desktop")]
-pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
+pub fn shell_place(label: &str, in_tab: bool) -> String {
     let place = if in_tab {
-        "（ユーザーが今開いているターミナルのタブと同じシェル）"
+        " (the same shell as the terminal tab the user has open)"
     } else {
-        " "
+        ""
     };
-    format!(
-        "{RUN_SHELL} のコマンドは {}{place}で動きます。{}",
-        shell.label(),
-        shell.guide()
-    )
+    format!("{RUN_SHELL} commands run in {label}{place}.")
+}
+
+#[cfg(feature = "desktop")]
+pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
+    format!("{} {}", shell_place(&shell.label(), in_tab), shell.guide())
 }
 
 pub const SAVE_FOLDER: &str = "malakt-mahoz";
@@ -7248,7 +7267,7 @@ mod tests {
     fn the_context_note_tells_the_size_and_a_framework_choice_keeps_a_title_of_the_full_length() {
         assert_eq!(
             context_note("mlxdebfc"),
-            "この会話のコンテキストの大きさは、前の送信の時点で mlxdebfc です。"
+            format!("{CONTEXT_NOTE_HEAD}mlxdebfc.")
         );
         let full: String = "吾輩は猫である。"
             .chars()
@@ -8439,17 +8458,15 @@ mod tests {
             legacy: false,
         };
         let note = shell_note(&pwsh, false);
-        assert!(note.starts_with("run_shell のコマンドは PowerShell 7 で動きます。"));
-        assert!(note.contains("bash や cmd の書き方は使えません"));
+        assert!(note.starts_with(&shell_place("PowerShell 7", false)));
+        assert!(note.contains(crate::shell::PS_GUIDE));
         let note = shell_note(
             &Shell::Wsl {
                 distro: "Ubuntu".into(),
             },
             true,
         );
-        assert!(note.contains(
-            "WSL の Ubuntu（ユーザーが今開いているターミナルのタブと同じシェル）で動きます"
-        ));
+        assert!(note.contains(&shell_place("WSL の Ubuntu", true)));
     }
 
     #[test]

@@ -25,7 +25,7 @@ use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
 use malakt_mahoz::passkey::Passkey;
 use malakt_mahoz::profiles::{self, Profiles};
 use malakt_mahoz::remote::feed::Signal;
-use malakt_mahoz::remote::{self, Door, Inbox, Peers, Reach, Remote, Rings};
+use malakt_mahoz::remote::{self, Door, Inbox, Peers, Reach, Refusal, Remote, Rings};
 use malakt_mahoz::state::CustomizeSection;
 use malakt_mahoz::sync_window;
 use malakt_mahoz::term::{self, Terms};
@@ -520,7 +520,7 @@ fn the_terminals_and_pages_of_the_pc_are_one_strip_on_the_phone(cx: &mut TestApp
         "page",
         json!({"tab": tabs[1]["tab"], "url": "file:///q7xk2mvp"}),
     );
-    assert_eq!(refused.unwrap_err(), "この URL は開けません");
+    assert!(Refusal::NotAPage.shows(&refused.unwrap_err()));
     let made = strip(cx, "page", json!({"url": ""})).unwrap();
     phone.wait(cx, "名前はまだ無い", |seen| {
         seen["strip"]["tabs"][2]["tab"] == made["tab"] && seen["strip"]["active"] == made["tab"]
@@ -704,7 +704,10 @@ fn the_door_opens_again_with_the_same_key_and_port_after_a_restart(
     for what in ["view", "type", "end"] {
         let ask = json!({"do": what, "terminal": made["terminal"], "text": "x"});
         let refused = phone.does(again, ask);
-        assert_eq!(refused, Err("このターミナルは閉じられました".to_owned()));
+        assert!(
+            refused.as_ref().is_err_and(|e| Refusal::Closed.shows(e)),
+            "{refused:?}"
+        );
     }
     assert_eq!(terms(again, |t| t.tabs.len()), 1);
     let id = phones(again)[0].id.clone();
@@ -1115,10 +1118,7 @@ fn a_command_asked_again_is_not_started_by_a_pc_that_does_not_know_it(cx: &mut T
     let mut ask = tool("c7", "run_shell", json!({"command": "echo n8"}));
     ask["again"] = json!(true);
     let refused = during(cx, || bot.guest.ask(ask, WAIT));
-    assert_eq!(
-        refused.unwrap_err().to_string(),
-        "PC との接続が切れて、結果を確認できません"
-    );
+    assert!(Refusal::Lost.shows(&refused.unwrap_err().to_string()));
 }
 
 #[gpui_kit::test]
@@ -1135,7 +1135,11 @@ fn a_stopped_terminal_command_is_not_entered(cx: &mut TestAppContext) {
     let answer = bot.guest.send(tool("c3", "terminal", args)).unwrap();
     let _ = bot.guest.send(json!({"do": "stop", "call": "c3"}));
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(said(cx, "止まる", &answer), Err("止めました".to_owned()));
+    let stopped = said(cx, "止まる", &answer);
+    assert!(
+        stopped.as_ref().is_err_and(|e| Refusal::Stopped.shows(e)),
+        "{stopped:?}"
+    );
     let read = json!({"action": "read", "id": made["id"], "wait": 1});
     let read = bot.uses(cx, "terminal", read).unwrap();
     assert!(!read.as_str().unwrap().contains("b-3"));
@@ -1225,7 +1229,7 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
     with(cx, |remote, cx| remote.can_edit(&id, false, cx));
     let ask = agent("c3", provider, json!({"prompt": "吾輩は猫である"}));
     let refused = during(cx, || bot.guest.ask(ask, WAIT));
-    assert_eq!(refused.unwrap_err().to_string(), "このスマホは閲覧のみです");
+    assert!(Refusal::ViewOnly.shows(&refused.unwrap_err().to_string()));
 }
 
 #[gpui_kit::test]
@@ -1419,10 +1423,13 @@ fn a_bot_on_the_phone_opens_its_own_terminal_but_not_the_users(cx: &mut TestAppC
     assert_eq!(ids[0] & 0xffff_ffff, mine.unwrap());
     assert_eq!(made["id"], ids[1]);
     let refused = bot.uses(cx, "terminal", json!({"action": "read", "id": ids[0]}));
-    assert!(refused.unwrap_err().contains("ユーザーが開いた"));
+    assert!(Refusal::UsersTerminal.shows(&refused.unwrap_err()));
     for id in [mine.unwrap(), ids[1] ^ (1 << 40)] {
         let refused = bot.uses(cx, "terminal", json!({"action": "close", "id": id}));
-        assert_eq!(refused, Err("このターミナルは閉じられました".to_owned()));
+        assert!(
+            refused.as_ref().is_err_and(|e| Refusal::Closed.shows(e)),
+            "{refused:?}"
+        );
     }
     let closed = bot.uses(cx, "terminal", json!({"action": "close", "id": ids[1]}));
     let closed: Value = serde_json::from_str(closed.unwrap().as_str().unwrap()).unwrap();
@@ -1431,7 +1438,12 @@ fn a_bot_on_the_phone_opens_its_own_terminal_but_not_the_users(cx: &mut TestAppC
         json!({"closed": ids[1], "name": "v8kq3m（m2c7yd#1）"})
     );
     let refused = bot.uses(cx, "create_task", json!({"title": "w4"}));
-    assert_eq!(refused, Err("このツールは PC にありません".to_owned()));
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|e| Refusal::NoSuchTool.shows(e)),
+        "{refused:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -1931,9 +1943,10 @@ fn a_view_only_phone_reads_but_the_pc_refuses_its_changes(cx: &mut TestAppContex
     assert!(phone.sees(cx, "吾輩は猫である"));
     assert!(phone.ask(cx, add("名前はまだ無い")).is_err());
     let call = json!({"do": "call", "ask": add("名前はまだ無い")});
-    assert_eq!(
-        phone.phone.does(cx, json!({"do": "open"})),
-        Err("このスマホは閲覧のみです".to_owned())
+    let refused = phone.phone.does(cx, json!({"do": "open"}));
+    assert!(
+        refused.as_ref().is_err_and(|e| Refusal::ViewOnly.shows(e)),
+        "{refused:?}"
     );
     let at = Code {
         host: key_of(&phone.phone.pc).unwrap(),
@@ -3497,7 +3510,7 @@ fn a_terminal_on_the_same_pc_works_without_the_door_and_follows_the_lock(cx: &mu
     here.hears(cx, "ロックの知らせ", |said| {
         said["event"] == "locked"
     });
-    assert_eq!(here.lists(cx)["error"], "PC がロックされています");
+    assert!(Refusal::Locked.shows(here.lists(cx)["error"].as_str().unwrap()));
     cx.update(db::unlock);
     here.hears(cx, "解除の知らせ", |said| said["event"] == "unlocked");
     assert!(here.ask(cx, json!({"do": "hello"}))["ok"].is_object());
@@ -3912,7 +3925,10 @@ fn a_message_rewritten_on_the_phone_is_answered_again_by_the_bot_of_the_pc(
     assert!(cx.update(|cx| db::locked(cx)));
     let heard = said.lock().unwrap().last().unwrap().clone();
     assert!(heard.contains("どこで生れたか"), "{heard}");
-    assert!(heard.contains("前の発言: 「吾輩は猫である」"), "{heard}");
+    assert!(
+        heard.contains(&malakt_ai::tools::previous_message("吾輩は猫である")),
+        "{heard}"
+    );
     let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
     let rows = phone.ask(cx, talk).unwrap()["rows"].clone();
     let rows = rows.as_array().unwrap();
@@ -3952,8 +3968,14 @@ fn a_thread_started_on_the_phone_is_kept_and_continued_by_the_pc(cx: &mut TestAp
         .ask(cx, ask(&id, of.clone(), "どこで生れたか"))
         .unwrap();
     let heard = said.lock().unwrap().last().unwrap().clone();
-    assert!(heard.contains("スレッドの元の発言:"), "{heard}");
-    assert!(heard.contains("ユーザー: 吾輩は猫である"), "{heard}");
+    assert!(
+        heard.contains(malakt_ai::tools::THREAD_ROOT_HEAD),
+        "{heard}"
+    );
+    assert!(
+        heard.contains(&format!("{}吾輩は猫である", malakt_ai::tools::SAID_BY_USER)),
+        "{heard}"
+    );
     phone.ask(cx, ask(&id, of, "名前はまだ無い")).unwrap();
     let kept = phone.ask(cx, open).unwrap();
     assert_eq!(kept["id"], id);
@@ -4167,7 +4189,7 @@ fn a_locked_pc_keeps_the_result_of_a_command_from_a_terminal_until_it_is_unlocke
     cx.run_until_parked();
     lock(cx);
     let told = here.hears(cx, "断られる", |said| said["id"] == 100);
-    assert_eq!(told["error"], "PC がロックされています");
+    assert!(Refusal::Locked.shows(told["error"].as_str().unwrap()));
     std::fs::write(&go, "").unwrap();
     let_pass(cx, Duration::from_millis(800));
     assert!(here
@@ -4197,7 +4219,7 @@ fn closing_the_app_ends_the_commands_of_a_terminal(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(malakt_mahoz::remote::stop);
     let told = here.hears(cx, "止まる", |said| said["id"] == 100);
-    assert_eq!(told["error"], "PC で止められました");
+    assert!(Refusal::Ended.shows(told["error"].as_str().unwrap()));
 }
 
 #[gpui_kit::test]

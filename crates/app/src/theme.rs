@@ -365,15 +365,13 @@ pub fn set_own_presets(presets: &[Preset], cx: &mut App) -> Result<(), String> {
         .map_err(|error| why(error, say!("テーマを保存できませんでした。")))
 }
 
+pub fn unusable(name: &str, error: &str) -> String {
+    say!("テーマ「{name}」を使えませんでした。{error}", name, error)
+}
+
 pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Result<(), String> {
     let mode = preset.mode.unwrap_or_else(|| choice(cx));
-    render(&preset.scene, false, 0).map_err(|error| {
-        say!(
-            "テーマ「{name}」を使えませんでした。{error}",
-            name = preset.name,
-            error
-        )
-    })?;
+    render(&preset.scene, false, 0).map_err(|error| unusable(&preset.name, &error))?;
     let hex = |color: Option<Color>| color.map(Color::hex);
     let flag = |row: Switch, on: bool| (row.key, row.saved(on).map(str::to_owned));
     let look = &preset.look;

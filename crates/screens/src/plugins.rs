@@ -626,6 +626,23 @@ fn folder(s: &Store) -> Option<PathBuf> {
     Some(s.path()?.with_extension("plugins"))
 }
 
+fn column_fault(name: &str, title: &str, error: &str) -> String {
+    say!(
+        "プラグイン「{name}」の列「{title}」を作れませんでした: {error}",
+        name,
+        title,
+        error
+    )
+}
+
+fn field_fault(name: &str, error: &str) -> String {
+    say!(
+        "プラグイン「{name}」の欄を作れませんでした: {error}",
+        name,
+        error
+    )
+}
+
 pub fn columns(s: &mut Store, rows: &mut [Value]) -> Result<Vec<String>> {
     let mut faults = vec![];
     if rows.is_empty() {
@@ -639,12 +656,7 @@ pub fn columns(s: &mut Store, rows: &mut [Value]) -> Result<Vec<String>> {
                 Ok(cells) => cells,
                 Err(error) => {
                     let title = &field.title;
-                    faults.push(say!(
-                        "プラグイン「{name}」の列「{title}」を作れませんでした: {error}",
-                        name,
-                        title,
-                        error
-                    ));
+                    faults.push(column_fault(name, title, &error.to_string()));
                     continue;
                 }
             };
@@ -715,11 +727,7 @@ pub fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
                     Ok(markdown) if markdown.is_empty() => continue,
                     Ok(markdown) => json!({"id":part.id,"name":part.title,"markdown":markdown}),
                     Err(error) => {
-                        let fault = say!(
-                            "プラグイン「{name}」の欄を作れませんでした: {error}",
-                            name = m.name,
-                            error
-                        );
+                        let fault = field_fault(&m.name, &error.to_string());
                         json!({"id":part.id,"name":part.title,"markdown":"","fault":fault})
                     }
                 };
@@ -1083,7 +1091,7 @@ mod folder_tests {
         let mut rows = [json!({"id":task.id,"columns":[]})];
         let faults = columns(&mut s, &mut rows).unwrap();
         assert_eq!(faults.len(), 1);
-        assert!(faults[0].starts_with("プラグイン「t4hz9w」の列「サブタスク」を作れませんでした"));
+        assert!(faults[0].starts_with(&column_fault("t4hz9w", "サブタスク", "")));
         assert_eq!(rows[0]["columns"][0]["name"], "サブタスク");
         let sections = details(&mut s, "task", &task.id).unwrap();
         let shown = |own: bool| {
@@ -1091,7 +1099,7 @@ mod folder_tests {
             all.find(|part| (part["id"] == hash) == own).unwrap()["fields"][0].clone()
         };
         let fault = shown(true)["fault"].as_str().unwrap().to_owned();
-        assert!(fault.starts_with("プラグイン「t4hz9w」の欄を作れませんでした"));
+        assert!(fault.starts_with(&field_fault("t4hz9w", "")));
         assert!(shown(false)["markdown"].as_str().unwrap().contains("0 / 1"));
     }
 

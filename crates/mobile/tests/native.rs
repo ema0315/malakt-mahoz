@@ -829,7 +829,9 @@ fn moving_to_unfiled_requires_explicitly_removing_all_secondary_workspaces() {
     assert!(serde_json::from_str::<Value>(&result).unwrap()["error"]
         .as_str()
         .unwrap()
-        .contains("副所属"));
+        .contains(malakt_words::tell(
+            malakt_screens::native::LINKS_WITHOUT_HOME
+        )));
     let held = send(&mut m, json!({"action":"edit","kind":"task","id":id}));
     assert_eq!(held["values"], original);
     save(
@@ -2287,7 +2289,7 @@ fn a_page_sends_only_where_it_is_allowed_and_keeps_its_certificates() {
     assert!(no["script"]
         .as_str()
         .unwrap()
-        .contains("許可されていません"));
+        .contains(&malakt_screens::native::page_net::not_allowed(&origin)));
 
     decide(&mut m, true, Value::Null);
     let ready = net(&mut m, "ask", json!({"text":text}));

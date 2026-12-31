@@ -7,6 +7,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_core::advice::Advice;
 use malakt_core::bots::AiBot;
 use malakt_core::repeat;
 use malakt_core::routine::{Routine, RoutinePatch};
@@ -286,8 +287,11 @@ impl AiSettings {
     fn patch_routine(&mut self, id: &str, patch: RoutinePatch, cx: &mut Context<Self>) -> bool {
         let id = id.to_owned();
         let now = malakt_core::view::now();
-        self.write_routines(cx, |s| s.update_routine(&id, &patch, &now))
-            .is_some()
+        self.write_routines(cx, |s| {
+            let changed = s.update_routine(&id, &patch, &now)?;
+            s.want_advice(&changed)
+        })
+        .is_some()
     }
 
     fn delete_routine(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -898,6 +902,12 @@ impl AiSettings {
                     .bg(theme.background),
             )
             .test_support();
+        let advice = crate::db::shared(cx)
+            .read(cx)
+            .store
+            .advice(r)
+            .ok()
+            .flatten();
         col()
             .id("routine-fields")
             .gap_2()
@@ -920,5 +930,47 @@ impl AiSettings {
             })
             .child(field("Webhook", webhook, cx))
             .child(field(say!("指示"), prompt, cx))
+            .when_some(advice, |d, advice| {
+                d.child(self.advice_fields(&r.id, advice, cx))
+            })
+    }
+
+    fn advice_fields(&self, id: &str, advice: Advice, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let text = |text: String| div().flex_1().min_w_0().text_sm().child(text);
+        let take = button("routine-advice-take")
+            .outline()
+            .small()
+            .label(say!("直す"))
+            .on_click(cx.listener({
+                let id = id.to_owned();
+                move |this, _, _, cx| {
+                    if this.save_open_routine(cx) {
+                        let now = malakt_core::view::now();
+                        this.write_routines(cx, |s| s.take_advice(&id, &now));
+                    }
+                }
+            }));
+        let close = button("routine-advice-close")
+            .ghost()
+            .small()
+            .label(say!("閉じる"))
+            .on_click(cx.listener({
+                let id = id.to_owned();
+                move |this, _, _, cx| {
+                    this.write_routines(cx, |s| s.close_advice(&id));
+                }
+            }));
+        col()
+            .id("routine-advice")
+            .gap_2()
+            .child(field(say!("起こりうること"), text(advice.risk), cx))
+            .child(field(
+                say!("指示の案"),
+                text(advice.fix).text_color(muted),
+                cx,
+            ))
+            .child(row().gap_2().justify_end().child(take).child(close))
+            .test_support()
     }
 }

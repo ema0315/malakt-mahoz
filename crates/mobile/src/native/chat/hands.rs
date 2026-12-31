@@ -2,6 +2,7 @@ use super::{
     app_tools, attached, jobs, lock, media, now_ms, peers, reactions, services, usage,
     with_carried, work, Going, Values, STOPPED,
 };
+use crate::pc::DONE_ALREADY;
 use crate::{data_tools, gh, manifest, plugins};
 use anyhow::Result;
 use malakt_ai::api::{self, ToolDef};
@@ -15,7 +16,7 @@ use malakt_ai::upkeep::Shown;
 use malakt_ai::usage::Tokens;
 use malakt_ai::wire::{ToolCall, Turn};
 use malakt_core::{bots::AiBot, Actor, Error, Store, Task};
-use malakt_words::{mark, say};
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -408,8 +409,6 @@ impl<'a, 's> Hands<'a, 's> {
         Ok(made)
     }
 }
-
-const DONE_ALREADY: &str = mark!("このルーティンは、すでに実行されています");
 
 impl Tools for Hands<'_, '_> {
     fn bot(&self) -> String {
