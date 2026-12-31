@@ -3056,7 +3056,7 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         .to_owned();
     let first_rule = skills_in(cx, None)[0].id.clone();
     assert!(
-        before_guides(&system).ends_with(&format!(
+        system.ends_with(&format!(
             "as is, without reading.\n- 優先度（ID: {first_rule}）: PR のタスクは優先度を高にする"
         )),
         "{system}"
@@ -3222,10 +3222,6 @@ fn skill_folder(cx: &mut TestAppContext, tool: &str, name: &str, body: &str) -> 
     home
 }
 
-fn before_guides(system: &str) -> &str {
-    system.split_once("\n\nCLI・bot の使い方\n").unwrap().0
-}
-
 fn put_skill_file(home: &std::path::Path, tool: &str, name: &str, body: &str) {
     let dir = home.join(tool).join("skills").join(name);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3268,7 +3264,7 @@ fn a_skill_in_a_folder_reaches_the_bot_and_a_new_edit_does_so_in_the_next_messag
     say(cx, window, &pane, "どこで生れたか");
     wait(cx, "1 つ目の返事", |s| !s.busy && s.items.len() >= 2);
     assert!(
-        before_guides(&system(0)).ends_with("- q7xk2m（ID: folder:q7xk2m）: 名前はまだ無い。"),
+        system(0).ends_with("- q7xk2m（ID: folder:q7xk2m）: 名前はまだ無い。"),
         "{}",
         system(0)
     );
@@ -3493,7 +3489,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
         .to_owned();
     let global = skills_in(cx, None)[0].id.clone();
     assert!(
-        before_guides(&system).ends_with(&format!("- た時（ID: {global}）: た時ばかりは")),
+        system.ends_with(&format!("- た時（ID: {global}）: た時ばかりは")),
         "{system}"
     );
     let first = world.sent()[0].2["messages"][0]["content"][0]["text"]
