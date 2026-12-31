@@ -503,12 +503,13 @@ fun CalendarSetting(m: Mobile) {
     val plan = remember(m.profile) { CalendarPlan(m, context) }
     val needs = arrayOf(READ_CALENDAR, WRITE_CALENDAR)
     val ask = rememberLauncherForActivityResult(RequestMultiplePermissions()) { given -> if (given.values.all { it }) plan.add() else plan.refuse() }
+    val again = rememberLauncherForActivityResult(RequestMultiplePermissions()) { given -> if (given.values.all { it }) plan.sync() else plan.refuse() }
     LaunchedEffect(plan) { if (plan.pairs.isNotEmpty() && allowed(context)) plan.start() }
     DisposableEffect(plan) { onDispose { plan.unhold() } }
     Stack(Modifier.fillMaxWidth().testTag("calendar"), s(3)) {
         for (pair in plan.pairs) key(pair.calendar) { Tie(m, plan, pair) }
         Wrap {
-            if (plan.pairs.isNotEmpty()) Btn(tr("同期する"), "refresh-cw", size = Big.S, tag = "calendar-sync", enabled = plan.ready, busy = plan.busy) { plan.sync() }
+            if (plan.pairs.isNotEmpty()) Btn(tr("同期する"), "refresh-cw", size = Big.S, tag = "calendar-sync", enabled = plan.ready, busy = plan.busy) { if (allowed(context)) plan.sync() else again.launch(needs) }
             else Btn(tr("連携", "button"), "calendar-sync", fill = Fill.Framed, size = Big.S, tag = "calendar-start", enabled = !plan.busy) {
                 if (allowed(context)) plan.add() else ask.launch(needs)
             }
