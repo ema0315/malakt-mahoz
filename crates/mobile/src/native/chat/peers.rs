@@ -409,6 +409,8 @@ mod tests {
         let mut room = room();
         let draft = malakt_core::TaskDraft::titled("w4n9zt");
         let task = room.s.create_task(None, &draft).unwrap().id;
+        let rule = json!({"operation": "delete_task", "level": "ask"});
+        malakt_core::autonomy::Autonomy::change_saved(&mut room.s, &rule).unwrap();
         let (tell, _heard) = mpsc::channel();
         let talks = talks(tell, |asked| {
             let said = last(asked);
