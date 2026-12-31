@@ -12,9 +12,10 @@ pub fn local_host(host: &str) -> bool {
     host.eq_ignore_ascii_case(USUAL_HOST) || host == "127.0.0.1"
 }
 
-pub fn ip_origin(origin: &str, asked_host: &str) -> bool {
-    origin.strip_prefix("http://") == Some(asked_host)
-        && asked_host.parse::<std::net::SocketAddr>().is_ok()
+pub fn same_origin(origin: &str, asked_host: &str) -> bool {
+    origin
+        .strip_prefix("http://")
+        .is_some_and(|named| named.eq_ignore_ascii_case(asked_host))
 }
 
 pub fn reach_url(host: &str, port: u16, path: &str) -> String {
@@ -104,20 +105,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_an_origin_naming_the_asked_ip_address_counts_as_the_same_address() {
+    fn only_an_origin_naming_the_asked_host_counts_as_the_same_origin() {
         for (origin, host, same) in [
             ("http://192.0.2.7:4321", "192.0.2.7:4321", true),
             ("http://[2001:db8::7]:4321", "[2001:db8::7]:4321", true),
-            ("http://192.0.2.8:4321", "192.0.2.7:4321", false),
-            ("http://192.0.2.7:4322", "192.0.2.7:4321", false),
-            ("https://192.0.2.7:4321", "192.0.2.7:4321", false),
             (
                 "http://q7xk2mvp.example:4321",
                 "q7xk2mvp.example:4321",
-                false,
+                true,
             ),
+            ("http://Q7XK2MVP:4321", "q7xk2mvp:4321", true),
+            ("http://192.0.2.8:4321", "192.0.2.7:4321", false),
+            ("http://192.0.2.7:4322", "192.0.2.7:4321", false),
+            ("https://192.0.2.7:4321", "192.0.2.7:4321", false),
+            ("http://w8dz.example:4321", "q7xk2mvp.example:4321", false),
         ] {
-            assert_eq!(ip_origin(origin, host), same, "{origin} {host}");
+            assert_eq!(same_origin(origin, host), same, "{origin} {host}");
         }
     }
 

@@ -359,7 +359,7 @@ impl Shared {
         match request.header("origin") {
             None => None,
             Some(origin) if listed(origin, "http://") => None,
-            Some(origin) if anywhere && malakt_core::mcp_config::ip_origin(origin, host) => None,
+            Some(origin) if anywhere && malakt_core::mcp_config::same_origin(origin, host) => None,
             Some(_) => Some(Response::text(
                 403,
                 "Forbidden",
