@@ -704,7 +704,8 @@ fn nothing_is_sent_without_a_key(cx: &mut TestAppContext) {
     press(cx, window, "enter");
     let items = read(cx, |s| s.items.clone());
     assert_eq!(items[0], Item::User("吾輩はここで始".into()));
-    assert!(matches!(&items[1], Item::Error(e) if e.contains("API キーが設定されていません")));
+    let unsent = ai::NoKey::Send.text(read(cx, |s| s.provider));
+    assert!(matches!(&items[1], Item::Error(e) if e.contains(&unsent)));
     assert!(!read(cx, |s| s.busy));
     assert!(world.sent().is_empty());
     assert!(world.fetched.lock().unwrap().is_empty());
@@ -2710,7 +2711,7 @@ fn a_missing_gh_is_reported(cx: &mut TestAppContext) {
     assert!(run
         .error
         .as_deref()
-        .is_some_and(|e| e.contains("gh コマンドが見つかりませんでした")));
+        .is_some_and(|e| e.contains(malakt_ai::check::NO_GH)));
     assert!(world.sent().is_empty());
 }
 
@@ -8821,7 +8822,7 @@ fn a_stopped_repeat_keeps_its_instruction_for_a_retry(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let run = read(cx, |s| s.runs.last().cloned().unwrap());
     assert_eq!(run.kind, RunKind::Repeat);
-    assert_eq!(run.error.as_deref(), Some("中止しました"));
+    assert_eq!(run.error.as_deref(), Some(ai::stopped_reason()));
     let jobs = cx.update(|cx| db::shared(cx).read(cx).store.repeat_ai_jobs().unwrap());
     assert_eq!(jobs.len(), 1, "とで聞くとそれは");
     assert!(jobs[0].failed, "どこで生れたかとんと");
@@ -9658,7 +9659,7 @@ fn local_models_without_tools_chat_without_them(cx: &mut TestAppContext) {
     assert!(
         error
             .as_deref()
-            .is_some_and(|e| e.contains("ツールを使えないモデル")),
+            .is_some_and(|e| e.contains(&ai::no_tools(""))),
         "{error:?}"
     );
     assert_eq!(world.sent().len(), sent);
@@ -13310,7 +13311,9 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
     let chat_b = cx.update(|cx| gb.read(cx).chat_id().to_owned());
     session(cx).update(cx, |s, cx| s.open_chat(&chat_b, cx));
     assert!(read(cx, |s| s.items.is_empty()));
-    assert!(read(cx, |s| s.error.clone()).is_some_and(|e| e.contains("ペインで開いています")));
+    let opened = ai::open_in_a_pane("");
+    let opened = opened.trim_start_matches('「');
+    assert!(read(cx, |s| s.error.clone()).is_some_and(|e| e.contains(opened)));
 
     let saved = cx.update(|cx| view.read(cx).session_state(cx));
     let of = |id: u32| {

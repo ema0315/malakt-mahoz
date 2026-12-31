@@ -19,6 +19,35 @@ use crate::render::{app_icon, NARROW};
 use crate::scroll::Menus;
 use crate::state::{MainView, Modal, Nav};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Title,
+    Kind,
+    Body,
+}
+
+impl Field {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Title => say!("題名"),
+            Self::Kind => say!("種類"),
+            Self::Body => say!("中身"),
+        }
+    }
+}
+
+pub fn clashed_edit(title: &str, fields: &[Field]) -> String {
+    let parts: Vec<&str> = fields.iter().map(|field| field.label()).collect();
+    say!("アーティファクト「{title}」の{parts}が、この画面を開いている間にほかの場所で書き換えられました。「読み直す」で今の中身にできます", title, parts = parts.join(say!("・")))
+}
+
+pub fn deleted_elsewhere(title: &str) -> String {
+    say!(
+        "アーティファクト「{title}」は、ほかの場所で削除されました",
+        title
+    )
+}
+
 pub(crate) const LIST_WIDTH: f32 = 560.;
 pub(crate) const EDIT_WIDTH: f32 = 820.;
 const BODY_HEIGHT: f32 = 440.;
@@ -222,13 +251,7 @@ impl MainView {
         let now = match self.db.read(cx).store.artifact(&opened.id) {
             Ok(now) => now,
             Err(malakt_core::Error::NotFound(_)) => {
-                self.error = Some(
-                    say!(
-                        "アーティファクト「{title}」は、ほかの場所で削除されました",
-                        title = opened.title
-                    )
-                    .into(),
-                );
+                self.error = Some(deleted_elsewhere(&opened.title).into());
                 cx.notify();
                 return false;
             }
@@ -243,27 +266,24 @@ impl MainView {
         let mut clashed = Vec::new();
         if !title.is_empty() && title != opened.title {
             if now.title != opened.title {
-                clashed.push(say!("題名"));
+                clashed.push(Field::Title);
             }
             patch.title = Some(title);
         }
         if edit.kind != opened.kind {
             if now.kind != opened.kind {
-                clashed.push(say!("種類"));
+                clashed.push(Field::Kind);
             }
             patch.kind = Some(edit.kind);
         }
         if body != opened.body {
             if now.body != opened.body {
-                clashed.push(say!("中身"));
+                clashed.push(Field::Body);
             }
             patch.body = Some(body);
         }
         if !clashed.is_empty() {
-            self.error = Some(
-                say!("アーティファクト「{title}」の{parts}が、この画面を開いている間にほかの場所で書き換えられました。「読み直す」で今の中身にできます", title = now.title, parts = clashed.join(say!("・")))
-                .into(),
-            );
+            self.error = Some(clashed_edit(&now.title, &clashed).into());
             cx.notify();
             return false;
         }
