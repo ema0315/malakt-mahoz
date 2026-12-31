@@ -600,8 +600,23 @@ fn restart(quietly: bool, cx: &mut App) {
     let mut window = update_window::open(&version, cx);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(SHOWN).await;
+        while cx.update(|cx| progress.read(cx).running) {
+            cx.background_executor().timer(SHOWN).await;
+        }
+        let mut dropped = false;
         if let Ok(Some(newest)) = cx.update(fetch_newest).await {
             cx.update(|cx| {
+                if !early(cx) && malakt_update::commit_of(&newest.version).is_some() {
+                    dropped = true;
+                    progress.update(cx, |progress, cx| {
+                        progress.ready.take_if(|ready| ready.dir == newest.dir);
+                        cx.notify();
+                    });
+                    if let Err(text) = discard(Some(newest)) {
+                        progress.update(cx, |progress, cx| progress.failed(text.into(), cx));
+                    }
+                    return;
+                }
                 if newest.version != version {
                     update_window::close(window, cx);
                     window = update_window::open(&newest.version, cx);
@@ -646,6 +661,9 @@ fn restart(quietly: bool, cx: &mut App) {
                     update_window::close(window, cx);
                     if let Some(Err(text)) = failed {
                         progress.update(cx, |progress, cx| progress.failed(text.into(), cx));
+                    }
+                    if dropped {
+                        check_now(cx);
                     }
                 }
             }
@@ -979,6 +997,46 @@ mod tests {
             assert_eq!(ready_version(cx), None);
             assert!(crate::session::is_quitting(cx));
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_early_build_fetched_after_early_updates_are_turned_off_is_not_installed(
+        cx: &mut TestAppContext,
+    ) {
+        start(cx);
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("h6tq2mzd");
+        let staged = |version: &str| Staged {
+            version: version.into(),
+            payload: dir.join("payload"),
+            dir: dir.clone(),
+        };
+        let answers = Mutex::new(vec![
+            staged("0.2.0"),
+            staged("0123456789abcdef0123456789abcdef01234567"),
+            staged("0.2.0"),
+        ]);
+        let installed = Arc::new(Mutex::new(0));
+        let log = installed.clone();
+        cx.update(|cx| {
+            super::set_early(true, cx).unwrap();
+            cx.set_global(Updater {
+                available: true,
+                check: Arc::new(move |_| Ok(answers.lock().unwrap().pop())),
+                install: Arc::new(move |_| {
+                    *log.lock().unwrap() += 1;
+                    Ok(())
+                }),
+            });
+            super::check_now(cx);
+        });
+        cx.run_until_parked();
+        cx.update(install_and_restart).unwrap();
+        cx.update(|cx| super::set_early(false, cx)).unwrap();
+        cx.executor().advance_clock(super::SHOWN);
+        cx.run_until_parked();
+        assert_eq!(*installed.lock().unwrap(), 0);
+        cx.update(|cx| assert_eq!(ready_version(cx).as_deref(), Some("0.2.0")));
     }
 
     fn ready(cx: &mut TestAppContext, installed: Arc<Mutex<u32>>, dir: &std::path::Path) {
