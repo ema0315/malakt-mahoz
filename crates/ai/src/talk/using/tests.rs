@@ -803,19 +803,19 @@ fn only_the_tools_cut_since_the_last_message_are_told_as_interrupted() {
 
 #[cfg(feature = "desktop")]
 #[test]
-fn files_trashed_over_several_calls_of_one_job_add_up_to_a_question() {
+fn a_trash_call_far_beyond_the_expected_number_of_files_asks() {
     let dir = std::env::temp_dir().join(format!("q7xk2mvp-{}", malakt_core::new_id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for n in 0..5 {
+    for n in 0..10 {
         std::fs::write(dir.join(n.to_string()), "k3v").unwrap();
     }
-    let five = json!({"paths": [dir.to_string_lossy()]});
+    let asked = |expected: u64| json!({"paths": [dir.to_string_lossy()], "expected": expected});
     let tools = Mock {
         allow: true,
         ..Mock::default()
     };
-    let calls = || reply("", &[(tools::TRASH_FILES, five.clone())]);
-    answer(&tools, vec![calls(), calls(), reply(TEXT, &[])])
+    let calls = |expected| reply("", &[(tools::TRASH_FILES, asked(expected))]);
+    answer(&tools, vec![calls(10), calls(1), reply(TEXT, &[])])
         .0
         .unwrap();
     assert_eq!(*tools.asked.lock().unwrap(), [tools::TRASH_FILES]);
