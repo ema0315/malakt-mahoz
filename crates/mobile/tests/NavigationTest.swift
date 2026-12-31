@@ -756,6 +756,7 @@ private let turnLimit = 120
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
             ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft), ("calendar picked again", calendarPickedAgain),
             ("task from start to end", taskFromStartToEnd), ("parts of a task", partsOfATask), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow), ("events of new tasks", eventsOfNewTasks), ("renamed reminders", remindersRenamed), ("reminders on return", remindersOnReturn), ("chats deleted", chatsDeleted), ("tasks changed together", tasksChangedTogether), ("pin and review", pinAndReview), ("tasks exported and imported", tasksExportedAndImported),
+            ("rows of the links", linkRows),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
             ("hidden column", hiddenColumn), ("resolved review", resolvedReview), ("list search", listSearch), ("stats", statsPage),
             ("pane in this window", paneHere), ("pane of the chats", paneChats), ("picture of a shake", shaken),
@@ -6397,6 +6398,38 @@ private let turnLimit = 120
         let old = await reminderItems()
         for item in old.found { try old.store.remove(item, commit: true) }
         return try ownPlace(.reminder, old.store).calendarIdentifier
+    }
+
+    private func linkRows() async throws {
+        let space = try await workspaceShown("h3qd7m")
+        let calendar = try calendarPlace().place.calendarIdentifier
+        let list = try await emptyReminders()
+        for (tag, place) in [("calendar", calendar), ("reminders", list)] {
+            m.prefs.set(try JSONEncoder().encode([CalendarPair(calendar: place, spaces: [], into: space)]), forKey: "agenda.\(key).\(tag)")
+            m.settings("Sync")
+            let remove = "\(tag)-remove:" + place
+            await seek(remove)
+            await settle(0.9)
+            let account = EKEventStore().calendar(withIdentifier: place)?.source.title ?? ""
+            let whole = account.uppercased().replacingOccurrences(of: " ", with: "")
+            let lines = try linesBeside(remove)
+            check(!whole.isEmpty && lines.contains { $0.contains(whole) }, "account of the \(tag) link on one line")
+            await tap(remove)
+            await tap("confirm")
+            await wait("\(tag) link let go") { button("\(tag)-start") != nil }
+            m.layers.clear()
+        }
+    }
+
+    private func linesBeside(_ tag: String) throws -> [String] {
+        guard let mark = button(tag) else { throw Failure("row of \(tag)") }
+        let at = mark.convert(mark.bounds, to: window)
+        let picture = shot()
+        let row = CGRect(x: 0, y: at.minY * picture.scale, width: window.bounds.width * picture.scale, height: at.height * picture.scale)
+        guard let image = picture.cgImage?.cropping(to: row) else { throw Failure("picture to read") }
+        let request = VNRecognizeTextRequest()
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string.uppercased().replacingOccurrences(of: " ", with: "") }
     }
 
     private func remindersRenamed() async throws {

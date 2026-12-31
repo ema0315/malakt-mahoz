@@ -535,11 +535,11 @@ struct CalendarSetting: View {
     private func card(_ pair: CalendarPair) -> some View {
         let place = plan.calendar(pair)
         return VStack(alignment: .leading, spacing: s(2)) {
-            HStack(spacing: s(2)) {
-                if let place { Circle().fill(Color(cgColor: place.cgColor)).frame(width: s(2.5), height: s(2.5)) }
-                Txt(ownName, lines: 1).layoutPriority(1).accessibilityIdentifier("\(tag)-list:\(pair.calendar)")
-                Quiet(place?.source.title ?? "", size: Size.SM)
-                Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                HStack(spacing: s(2)) {
+                    if let place { Circle().fill(Color(cgColor: place.cgColor)).frame(width: s(2.5), height: s(2.5)) }
+                    named(pair.calendar, place?.source.title ?? "").wide()
+                }
                 Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("連携を外す"), tag: "\(tag)-remove:\(pair.calendar)", enabled: !plan.busy) { leave(pair, ownName) }
             }
             line(tr("ワークスペース"), plan.spaces(pair), "layers", "\(tag)-space:\(pair.calendar)") { pick(.spaces, pair.calendar) }
@@ -547,6 +547,21 @@ struct CalendarSetting: View {
         }
         .padding(s(3))
         .pane(Round.lg)
+    }
+
+    private func named(_ calendar: String, _ account: String) -> some View {
+        let name = Txt(ownName, lines: 1).accessibilityIdentifier("\(tag)-list:\(calendar)")
+        let owner = Quiet(account, size: Size.SM, lines: 1)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: s(2)) {
+                name
+                owner
+            }
+            VStack(alignment: .leading, spacing: s(1)) {
+                name
+                owner
+            }
+        }
     }
 
     private func line(_ label: String, _ value: String, _ icon: String, _ tag: String, open: @escaping () -> Void) -> some View {
