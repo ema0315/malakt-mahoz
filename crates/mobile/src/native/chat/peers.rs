@@ -348,6 +348,24 @@ mod tests {
     }
 
     #[test]
+    fn a_bot_working_at_a_job_place_asks_another_bot_as_instructed() {
+        let mut room = room();
+        let place = ("jobPlace".to_owned(), "q7xk2mvp".to_owned());
+        room.values.extend([place]);
+        let (tell, heard) = mpsc::channel();
+        let answers = talks(tell, |_| "ニャーニャー".into());
+        let (flag, flagged) = mpsc::channel();
+        let asked: Talks = Arc::new(move |s, original, v, message| {
+            flag.send(v.contains_key(INSTRUCTED)).unwrap();
+            answers(s, original, v, message)
+        });
+        let first = call(json!({"bot_id": room.other.id, "message": "薄暗いじめじめ"}));
+        room.ask(&asked, vec![first, "書生という人間".into()]);
+        heard.recv().unwrap();
+        assert!(flagged.recv().unwrap());
+    }
+
+    #[test]
     fn a_bot_asks_another_bot_and_goes_on_in_the_same_talk() {
         let mut room = room();
         let (tell, heard) = mpsc::channel();

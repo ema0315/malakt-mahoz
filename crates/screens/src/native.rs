@@ -1422,7 +1422,8 @@ mod tests {
     #[test]
     fn a_held_timer_is_paused() {
         let mut s = Store::open_in_memory().unwrap();
-        super::clock(&mut s, Some("start"), None, None).unwrap();
+        let earlier = super::now_ms() - 5_000;
+        s.timer(malakt_core::timer::Op::Start, earlier).unwrap();
         super::clock(&mut s, Some("hold"), None, None).unwrap();
         assert!(matches!(
             s.timer_state().unwrap().run(),
