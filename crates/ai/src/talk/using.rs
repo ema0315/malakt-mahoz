@@ -33,6 +33,8 @@ const CHOICES_NEED_REPLY: &str = "（ユーザーの発言ではなく、アプ�
 pub trait Tools: Sync {
     fn bot(&self) -> String;
 
+    fn conversation(&self) -> String;
+
     fn all(&self) -> Vec<ToolDef>;
 
     fn permit<'a>(&self, call: &'a ToolCall) -> (permit::Run, permit::Call<'a>);
@@ -437,10 +439,11 @@ fn is_shown(call: &ToolCall) -> bool {
     call.name != REACT && call.name != CHOICE && call.name != toolbox::DELEGATE
 }
 
-static TRASH_FAILED: std::sync::Mutex<std::collections::BTreeSet<String>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
+type TrashFailed = std::collections::BTreeSet<(String, String)>;
 
-fn trash_failed() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>> {
+static TRASH_FAILED: std::sync::Mutex<TrashFailed> = std::sync::Mutex::new(TrashFailed::new());
+
+fn trash_failed() -> std::sync::MutexGuard<'static, TrashFailed> {
     TRASH_FAILED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -454,7 +457,7 @@ fn trash_instead(tools: &dyn Tools, call: &ToolCall) -> Option<String> {
     if !deletes || !tools.all().iter().any(|t| t.name == tools::TRASH_FILES) {
         return None;
     }
-    (!trash_failed().remove(&tools.bot())).then(|| {
+    (!trash_failed().remove(&(tools.bot(), tools.conversation()))).then(|| {
         format!(
             "このコマンドは実行していません。同じコマンドをもう一度呼んでも実行しません。ファイルの削除は {} に絶対パスを渡してください。expected に消える見込みのファイル数を渡せば、確認なしでごみ箱へ移せます。上書きで足りるときは消さないでください。",
             tools::TRASH_FILES
@@ -470,8 +473,8 @@ fn attempt(tools: &dyn Tools, call: &ToolCall) -> Outcome {
     let done = tools.run(call);
     if call.name == tools::TRASH_FILES {
         match done {
-            Ok(_) => trash_failed().remove(&tools.bot()),
-            Err(_) => trash_failed().insert(tools.bot()),
+            Ok(_) => trash_failed().remove(&(tools.bot(), tools.conversation())),
+            Err(_) => trash_failed().insert((tools.bot(), tools.conversation())),
         };
     }
     done.map_err(Fault::Failed)

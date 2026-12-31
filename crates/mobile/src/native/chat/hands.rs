@@ -409,6 +409,10 @@ impl Tools for Hands<'_, '_> {
         self.bot.id.clone()
     }
 
+    fn conversation(&self) -> String {
+        self.turn.chat.clone()
+    }
+
     fn all(&self) -> Vec<ToolDef> {
         self.all.clone()
     }

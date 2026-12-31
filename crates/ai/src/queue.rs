@@ -237,6 +237,15 @@ impl<P> Queue<P> {
         }
     }
 
+    pub fn release_at_answer_end(&mut self) {
+        let (apart, waiting) = std::mem::take(&mut self.routing)
+            .into_iter()
+            .partition(|one| one.chosen == Some(Moved::Parallel));
+        self.routing = waiting;
+        self.release_all();
+        self.routing = apart;
+    }
+
     pub fn routed(&mut self, id: u64, route: Result<Route, String>) -> (Shift, Option<String>) {
         let Some(at) = self.routing.iter().position(|one| one.said.id == id) else {
             return self.judged(id, route);
@@ -314,6 +323,7 @@ impl<P> Queue<P> {
             one.chosen = Some(to);
             return Some(Shift::Kept);
         }
+        self.judging.retain(|one| *one != id);
         let shift = match to {
             Moved::Parallel => self.to_parallel(id),
             Moved::Continue => self.to_queued(id),
@@ -336,6 +346,7 @@ impl<P> Queue<P> {
             return None;
         }
         let at = self.queued.iter().position(|said| said.id == id)?;
+        self.judging.retain(|one| *one != id);
         let said = self.queued.remove(at);
         Some(self.starts(said, at))
     }
@@ -900,6 +911,28 @@ mod tests {
             queue.routed(id, Ok(Route::Redirect)),
             (Shift::Redirect(id), None)
         );
+    }
+
+    #[test]
+    fn a_message_asked_to_run_apart_stays_apart_when_the_answer_ends() {
+        let mut queue = queue();
+        let id = think(&mut queue, "名前はまだ無い");
+        assert_eq!(queue.moves(Moved::Parallel, Some(id)), Some(Shift::Kept));
+        queue.release_at_answer_end();
+        assert_eq!(
+            queue.routed(id, Ok(Route::Continue)),
+            (Shift::Start(id), None)
+        );
+    }
+
+    #[test]
+    fn a_destination_chosen_after_the_release_wins_over_the_late_judgement() {
+        let mut queue = queue();
+        let id = think(&mut queue, "名前はまだ無い");
+        queue.release(id);
+        queue.moves(Moved::Continue, Some(id));
+        assert_eq!(queue.routed(id, Ok(Route::New)), (Shift::Kept, None));
+        assert_eq!(queue.wait_of(id), Some(Wait::Queued));
     }
 
     #[test]

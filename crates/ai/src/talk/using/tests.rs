@@ -50,11 +50,16 @@ struct Mock {
     stop: Option<&'static Mutex<bool>>,
     trashes: bool,
     bot: Option<&'static str>,
+    conversation: Option<&'static str>,
 }
 
 impl Tools for Mock {
     fn bot(&self) -> String {
         self.bot.unwrap_or("b7m2q").into()
+    }
+
+    fn conversation(&self) -> String {
+        self.conversation.unwrap_or("q7xk2mvp").into()
     }
 
     fn all(&self) -> Vec<ToolDef> {
@@ -272,6 +277,25 @@ fn a_delete_command_asks_after_the_trash_tool_failed() {
     let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
     assert_eq!(*tools.asked.lock().unwrap(), ["run_shell"]);
     assert_eq!(results(&turns)[1], (DENIED, true));
+}
+
+#[test]
+fn a_failed_trash_in_one_conversation_opens_no_delete_in_another() {
+    let at = |conversation| Mock {
+        trashes: true,
+        bot: Some("u5nk2cwq"),
+        conversation: Some(conversation),
+        ..Mock::default()
+    };
+    let (first, second) = (at("w8fz3hqa"), at("j2rd6tmy"));
+    let fails = ("trash_files", json!({"fails": "m9z4q"}));
+    let removes = || ("run_shell", json!({"command": "rm /q7xk2mvp/k3vb8wza"}));
+    answer(&first, vec![reply("", &[fails]), reply(TEXT, &[])]);
+    let (_, turns, _) = answer(&second, vec![reply("", &[removes()]), reply(TEXT, &[])]);
+    assert!(second.asked.lock().unwrap().is_empty());
+    assert!(results(&turns)[0].0.contains("trash_files"));
+    answer(&first, vec![reply("", &[removes()]), reply(TEXT, &[])]);
+    assert_eq!(*first.asked.lock().unwrap(), ["run_shell"]);
 }
 
 #[test]
