@@ -184,6 +184,27 @@ fn refuses_other_sites_and_other_paths() {
 }
 
 #[test]
+fn open_to_other_machines_still_refuses_other_sites() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    Store::open(&path).unwrap();
+    let http = Http::start_at(path, "0.0.0.0", 0).unwrap();
+    let port = http.port();
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}).to_string();
+    let ask = |origin: &str| {
+        let raw = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 192.0.2.7:{port}\r\n{origin}Content-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        );
+        send(port, &raw).0
+    };
+    assert_eq!(ask("Origin: http://q7xk2mvp.example\r\n"), 403);
+    assert_eq!(ask(""), 401);
+    assert_eq!(ask(&format!("Origin: http://192.0.2.7:{port}\r\n")), 401);
+}
+
+#[test]
 fn keeps_the_connection_and_reads_chunks() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.sqlite3");

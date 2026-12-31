@@ -12,6 +12,11 @@ pub fn local_host(host: &str) -> bool {
     host.eq_ignore_ascii_case(USUAL_HOST) || host == "127.0.0.1"
 }
 
+pub fn ip_origin(origin: &str, asked_host: &str) -> bool {
+    origin.strip_prefix("http://") == Some(asked_host)
+        && asked_host.parse::<std::net::SocketAddr>().is_ok()
+}
+
 pub fn reach_url(host: &str, port: u16, path: &str) -> String {
     let reached = match host.parse::<std::net::IpAddr>() {
         _ if local_host(host) => "127.0.0.1".to_owned(),
@@ -97,6 +102,24 @@ pub fn save(store: &mut Store, config: &Config) -> crate::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_origin_naming_the_asked_ip_address_counts_as_the_same_address() {
+        for (origin, host, same) in [
+            ("http://192.0.2.7:4321", "192.0.2.7:4321", true),
+            ("http://[2001:db8::7]:4321", "[2001:db8::7]:4321", true),
+            ("http://192.0.2.8:4321", "192.0.2.7:4321", false),
+            ("http://192.0.2.7:4322", "192.0.2.7:4321", false),
+            ("https://192.0.2.7:4321", "192.0.2.7:4321", false),
+            (
+                "http://q7xk2mvp.example:4321",
+                "q7xk2mvp.example:4321",
+                false,
+            ),
+        ] {
+            assert_eq!(ip_origin(origin, host), same, "{origin} {host}");
+        }
+    }
 
     #[test]
     fn a_url_points_at_the_address_the_listener_waits_on() {
