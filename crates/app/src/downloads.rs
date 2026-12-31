@@ -743,34 +743,72 @@ impl Downloads {
         if self.polling.is_some() {
             return;
         }
-        self.polling = Some(cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(POLL).await;
-            let going = this.update(cx, |this, cx| {
-                let mut changed = false;
-                for item in this.items.iter_mut().filter(|i| i.running()) {
-                    if item.kind != Kind::File || item.total.is_some() {
-                        continue;
-                    }
-                    if let Some(size) = partial_size(&item.path) {
-                        if size > item.received {
-                            item.received = size;
-                            changed = true;
+        self.polling = Some(cx.spawn(async move |this, cx| {
+            let mut sizes = HashMap::new();
+            loop {
+                cx.background_executor().timer(POLL).await;
+                let going = this.update(cx, |this, cx| {
+                    let mut changed = false;
+                    for item in this.items.iter_mut().filter(|i| i.running()) {
+                        if item.kind != Kind::File || item.total.is_some() {
+                            continue;
+                        }
+                        if let Some(size) = partial_size(&item.path) {
+                            if size > item.received {
+                                item.received = size;
+                                changed = true;
+                            }
                         }
                     }
+                    if changed {
+                        cx.notify();
+                    }
+                    for (url, path) in this.ended_unnoticed(&mut sizes, cx) {
+                        let path = Some(path);
+                        this.on_note(
+                            Note::Finished {
+                                url,
+                                path,
+                                ok: true,
+                            },
+                            cx,
+                        );
+                    }
+                    let going = this.items.iter().any(|i| i.running());
+                    if !going {
+                        this.polling = None;
+                    }
+                    going
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
                 }
-                if changed {
-                    cx.notify();
-                }
-                let going = this.items.iter().any(|i| i.running());
-                if !going {
-                    this.polling = None;
-                }
-                going
-            });
-            if !matches!(going, Ok(true)) {
-                break;
             }
         }));
+    }
+
+    fn ended_unnoticed(&self, sizes: &mut HashMap<u64, u64>, cx: &App) -> Vec<(String, PathBuf)> {
+        let renames = cx
+            .try_global::<RenamesWhenDone>()
+            .map_or(!cfg!(target_os = "macos"), |renames| renames.0);
+        if !renames {
+            return Vec::new();
+        }
+        let running = |i: &&Item| i.running() && i.kind == Kind::File;
+        self.items
+            .iter()
+            .filter(running)
+            .filter(|item| !self.asking.get(&item.id).is_some_and(|ask| ask.finished))
+            .filter(|item| {
+                let same = self.items.iter().filter(running);
+                same.filter(|other| other.path == item.path).count() == 1
+            })
+            .filter(|item| match whole_size(&item.path) {
+                Some(size) => sizes.insert(item.id, size) == Some(size),
+                None => false,
+            })
+            .map(|item| (item.url.clone(), item.path.clone()))
+            .collect()
     }
 }
 
@@ -792,20 +830,36 @@ fn finished_at(items: &[Item], url: &str, path: Option<&Path>) -> Option<usize> 
         .map(|(at, _)| at)
 }
 
-fn partial_size(path: &Path) -> Option<u64> {
-    let mut candidates = vec![path.to_path_buf()];
-    for ext in ["crdownload", "download", "wkdownload"] {
+fn partial_paths(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    ["crdownload", "download", "wkdownload"].iter().map(|ext| {
         let mut name = path.as_os_str().to_owned();
         name.push(format!(".{ext}"));
-        candidates.push(PathBuf::from(name));
+        PathBuf::from(name)
+    })
+}
+
+fn whole_size(path: &Path) -> Option<u64> {
+    if partial_paths(path).any(|partial| partial.exists()) {
+        return None;
     }
-    candidates
-        .iter()
+    std::fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file() && m.len() > 0)
+        .map(|m| m.len())
+}
+
+fn partial_size(path: &Path) -> Option<u64> {
+    std::iter::once(path.to_path_buf())
+        .chain(partial_paths(path))
         .filter_map(|p| std::fs::metadata(p).ok())
         .filter(|m| m.is_file())
         .map(|m| m.len())
         .max()
 }
+
+pub struct RenamesWhenDone(pub bool);
+
+impl Global for RenamesWhenDone {}
 
 pub struct DownloadDir(pub PathBuf);
 
