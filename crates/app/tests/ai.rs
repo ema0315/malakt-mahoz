@@ -11407,7 +11407,12 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
     for asked in ["生とい issue を調べて", "PR を見て"] {
         assert!(got.contains(asked), "{got}");
     }
-    assert_eq!(got.matches("AI bot「rwxwacxl」").count(), 2, "{got}");
+    assert_eq!(
+        got.matches(&malakt_ai::agent::handed_by("rwxwacxl"))
+            .count(),
+        2,
+        "{got}"
+    );
     assert_eq!(got.matches("一番獰「に載せ」捕えて煮").count(), 2, "{got}");
     assert_eq!(got.matches("）: Slack CLI 輩はここで").count(), 2, "{got}");
     assert_eq!(got.matches("- w3n8c5（").count(), 2, "{got}");

@@ -2243,7 +2243,13 @@ fn a_thread_note_holds_what_both_said_before_the_message() {
     s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
         .unwrap();
     let note = native::talk::thread_note(&s, &json!({"chat":id,"at":2}), &bot).unwrap();
-    assert!(note.contains("あなた: 名前はまだ無い。"), "{note}");
+    assert!(
+        note.contains(&format!(
+            "{}名前はまだ無い。",
+            malakt_ai::tools::SAID_BY_YOU
+        )),
+        "{note}"
+    );
 }
 
 #[test]
