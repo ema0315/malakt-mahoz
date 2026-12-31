@@ -5481,4 +5481,27 @@ mod tests {
         stopper.join().unwrap();
         assert!(app.tick >= 1);
     }
+
+    #[test]
+    fn a_connected_idle_screen_sees_an_outside_change_soon_without_hurrying_the_tick() {
+        let (_dir, mut app) = open_app();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let _screen = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let (out, inbox) = channel();
+        out.send(Msg::Join(1, stream, (80, 24), 2.0)).unwrap();
+        let db = app.db.clone();
+        let outside = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            let mut store = Store::open(&db).unwrap();
+            store.set_setting(filter::DESCENDING, Some("1")).unwrap();
+            std::thread::sleep(Duration::from_millis(600));
+            out.send(Msg::Stop).unwrap();
+        });
+        let started = Instant::now();
+        run(&mut app, &inbox);
+        outside.join().unwrap();
+        assert!(app.sorting.1);
+        assert!(app.tick as u64 <= started.elapsed().as_secs());
+    }
 }
