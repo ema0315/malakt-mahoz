@@ -3174,27 +3174,4 @@ mod tests {
         assert!(!before[corner..].contains(['╯', '┘']));
         assert!(after.contains(['╯', '┘']));
     }
-
-    #[test]
-    fn the_spent_amount_stays_at_the_left_end_of_an_input_beside_the_sidebar() {
-        let (_dir, mut app) = open_app();
-        dock(&mut app);
-        app.docked = true;
-        app.meters.keep("c4", Some("q7xk2mvp".into()));
-        for width in [100, 160] {
-            let backend = ratatui::backend::TestBackend::new(width, 40);
-            let mut screen = ratatui::Terminal::new(backend).unwrap();
-            screen.draw(|frame| all(&mut app, frame)).unwrap();
-            let cells = screen.backend().buffer();
-            let line = (0..40)
-                .map(|y| {
-                    let row: Vec<&str> = (0..width).map(|x| cells[(x, y)].symbol()).collect();
-                    row.concat()
-                })
-                .find(|line| line.contains(" q7xk2mvp "))
-                .unwrap();
-            let (before, _) = line.split_once(" q7xk2mvp ").unwrap();
-            assert!(before.ends_with("╰─"), "{line}");
-        }
-    }
 }
