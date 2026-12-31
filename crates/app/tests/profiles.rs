@@ -641,3 +641,20 @@ fn profiles_beyond_the_window_height_scroll_to_the_last_one_which_renames_and_op
     assert_eq!(*opened.lock().unwrap(), [list[30].id.clone()]);
     cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
 }
+
+#[gpui_kit::test]
+fn the_corners_of_an_overflowing_profile_list_stay_clipped(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    for n in 0..30 {
+        profiles::add(&base, &format!("q7xk2mvp{n}")).unwrap();
+    }
+    start(cx, &base, "");
+    let (window, _view) = open(cx);
+    click(cx, window, "profile-menu");
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("profiles {choice:?}"));
+    }
+}

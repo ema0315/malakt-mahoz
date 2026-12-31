@@ -2229,6 +2229,49 @@ fn downloads_in_a_row_finish_from_their_files_when_no_end_is_told(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn downloads_wait_for_their_end_to_be_told_where_files_are_not_renamed(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    cx.update(|cx| cx.set_global(downloads::RenamesWhenDone(false)));
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let dir = tempfile::tempdir().unwrap();
+    let url = "https://ij8nrifm.example/pdf".to_owned();
+    let path = dir.path().join("q7xk2mvp");
+    world.send(
+        tab,
+        Event::Download(Note::Started {
+            url: url.clone(),
+            path: path.clone(),
+            ask: false,
+        }),
+    );
+    std::fs::write(&path, [0u8; 8]).unwrap();
+    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    cx.update(|cx| {
+        let items = &downloads::shared(cx).read(cx).items;
+        assert_eq!(items.len(), 1);
+        assert!(items.iter().all(|i| i.state != downloads::State::Done));
+    });
+    world.send(
+        tab,
+        Event::Download(Note::Finished {
+            url,
+            path: Some(path),
+            ok: true,
+        }),
+    );
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let items = &downloads::shared(cx).read(cx).items;
+        assert!(items.iter().all(|i| i.state == downloads::State::Done));
+    });
+}
+
+#[gpui_kit::test]
 fn a_failed_download_says_so(cx: &mut TestAppContext) {
     let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
@@ -3503,6 +3546,57 @@ fn the_artifact_preview_stays_clear_of_a_chat_laid_over_the_page(cx: &mut TestAp
         chat = window.find("ai-chat").bounds()
     });
     assert!(shown.right() <= chat.left(), "{shown:?} {chat:?}");
+}
+
+#[gpui_kit::test]
+fn the_corners_of_an_artifact_preview_beside_a_laid_over_chat_stay_clipped(
+    cx: &mut TestAppContext,
+) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = common::open(cx, size(px(1470.), px(900.)));
+    cx.run_until_parked();
+    make_artifact(cx, None, "かっ", "<h1>かっ</h1>");
+    toggle_bots(cx, window);
+    click(cx, window, "nav-artifacts");
+    ui(cx, window, |_, _| {});
+    cx.run_until_parked();
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("artifacts with chat {choice:?}"));
+    }
+}
+
+#[gpui_kit::test]
+fn the_corners_of_a_page_in_a_pane_beside_a_laid_over_chat_stay_clipped(cx: &mut TestAppContext) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = common::open(cx, size(px(1100.), px(900.)));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            let id = v.split_pane(malakt_core::panes::Dir::Down, window, cx);
+            v.pane_pick = None;
+            v.put_term_in_pane(id, window, cx);
+        })
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    open_page(cx, window, "https://ij8nrifm.example/");
+    toggle_bots(cx, window);
+    ui(cx, window, |_, _| {});
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("page with chat {choice:?}"));
+    }
 }
 
 #[gpui_kit::test]
