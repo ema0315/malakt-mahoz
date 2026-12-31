@@ -9,7 +9,7 @@ use malakt_mahoz::db;
 use malakt_mahoz::devices::Devices;
 
 mod common;
-use common::{click, look, pick, store};
+use common::{click, found, input, look, pick, store};
 
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Devices>) {
     cx.update(|cx| malakt_mahoz::init(Store::open_in_memory().unwrap(), cx));
@@ -139,4 +139,27 @@ fn names_changed_on_both_devices_are_chosen_on_screen_before_applying(cx: &mut T
         ["j4tq8m", "c3ym7g"]
     };
     assert_eq!(names, expected);
+}
+
+#[gpui_kit::test]
+fn a_wrong_address_is_reported_and_waiting_is_stopped_and_started_again(cx: &mut TestAppContext) {
+    let (window, screen) = open(cx);
+    click(cx, window, "peer-address");
+    input(cx, window, "q7xk2mvp");
+    click(cx, window, "peer-connect");
+    assert!(found(cx, window, "peer-message"));
+    assert!(!found(cx, window, "peer-stop"));
+
+    for _ in 0..2 {
+        screen.update(cx, |screen, cx| {
+            screen.start(Some("127.0.0.1:0".into()), cx)
+        });
+        cx.run_until_parked();
+        assert!(found(cx, window, "peer-listening"));
+        assert!(!found(cx, window, "peer-connect"));
+        click(cx, window, "peer-stop");
+        assert!(!found(cx, window, "peer-listening"));
+        assert!(!found(cx, window, "peer-message"));
+        assert!(found(cx, window, "peer-connect"));
+    }
 }
