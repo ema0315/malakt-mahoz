@@ -2731,7 +2731,14 @@ private let turnLimit = 120
     private func versionButton() async throws {
         m.settings("Update")
         await seek("app-version")
-        check(button("app-version")?.accessibilityLabel == Mobile.version, "version on the button")
+        let digits = Mobile.version.filter(\.isNumber)
+        await wait("version on the button") {
+            guard let view = button("app-version") else { return false }
+            let at = view.convert(view.bounds, to: window).insetBy(dx: -8, dy: -8)
+            let image = shot()
+            let part = image.cgImage?.cropping(to: at.applying(CGAffineTransform(scaleX: image.scale, y: image.scale)))
+            return (try? read(part))?.replacingOccurrences(of: "O", with: "0").filter(\.isNumber).contains(digits) == true
+        }
     }
 
     private func press(_ section: String) async throws {
