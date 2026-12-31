@@ -5677,7 +5677,7 @@ mod tests {
         let system = system_prompt_as(Some(&bot), &rules);
         assert!(crate::compact::fit_rules(&system, 32_768).is_none());
         assert!(system.ends_with(&rules));
-        assert!(system.contains("in the user's language"));
+        assert!(system.contains("Reply briefly in the user's language"));
     }
 
     #[test]
