@@ -345,6 +345,33 @@ fn an_answer_in_the_room_is_written_on_the_screen_and_listed_when_it_ends(cx: &m
 }
 
 #[gpui_kit::test]
+fn a_chat_left_with_only_a_message_to_sort_lights_no_bot(cx: &mut TestAppContext) {
+    let room = Screen::open(cx);
+    room.say(TITLE);
+    room.until(cx, |s, _| s.streaming.is_some());
+    room.say(REPLY);
+    room.until(cx, |s, cx| s.waiting_at(1, cx) == Some(Waiting::Routing));
+    room.answer(said(ANSWER));
+    room.until(cx, |s, _| {
+        !s.busy && s.items.contains(&Item::Assistant(ANSWER.into()))
+    });
+    assert!(cx.update(|cx| room.root.read(cx).working_bots(cx).is_empty()));
+    room.root.update(cx, |s, cx| s.clear(cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        assert!(s.chat_running(&room.chat) && !s.chat_working(&room.chat));
+        assert!(s.working_bots(cx).is_empty());
+    });
+    room.route("CONTINUE");
+    room.until(cx, |s, _| s.chat_working(&room.chat));
+    room.answer(said(ANSWER));
+    room.until(cx, |s, cx| {
+        !s.chat_running(&room.chat) && s.working_bots(cx).is_empty()
+    });
+}
+
+#[gpui_kit::test]
 fn a_waiting_message_moves_between_the_queue_and_a_parallel_chat(cx: &mut TestAppContext) {
     let room = Screen::open(cx);
     room.say(TITLE);
