@@ -8736,7 +8736,10 @@ fn a_repeat_without_a_key_fails_and_can_be_retried(cx: &mut TestAppContext) {
     assert!(world.sent().is_empty());
     let run = read(cx, |s| s.runs.last().cloned().unwrap());
     let error = run.error.clone().unwrap();
-    assert!(error.contains("API キーが設定されていない"), "{error}");
+    assert!(
+        error.contains(&ai::NoKey::Instruction.text(Provider::Claude)),
+        "{error}"
+    );
     assert!(!run.seen, "書生という人間中で一番");
     let jobs = cx.update(|cx| db::shared(cx).read(cx).store.repeat_ai_jobs().unwrap());
     assert!(jobs[0].failed);
@@ -11779,7 +11782,10 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     wait(cx, "聞くとそれは書生と", |s| !s.busy);
     let refused = last_result(&world);
     assert!(
-        refused.contains("「PR #2 のレビュー」: フォルダーが見つかりません: no-such-folder"),
+        refused.contains(&format!(
+            "「PR #2 のレビュー」: {}",
+            ai::no_folder("no-such-folder")
+        )),
         "{refused}"
     );
     assert!(refused.contains("no-such-task"), "{refused}");
@@ -15044,7 +15050,9 @@ fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| panes.read(cx).layout.panes()), ids);
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), before);
-    assert!(read(cx, |s| s.error.clone()).is_some_and(|e| e.contains("同じ会話を 2 つ")));
+    assert!(
+        read(cx, |s| s.error.clone()).is_some_and(|e| e.contains(malakt_mahoz::panes::kept_pane()))
+    );
 
     cx.update_window(window, |_, window, cx| {
         panes.update(cx, |p, cx| {
@@ -18654,7 +18662,10 @@ fn a_caught_notification_without_a_key_fails_and_can_be_retried(cx: &mut TestApp
     assert!(world.sent().is_empty());
     let run = read(cx, |s| s.runs.last().cloned().unwrap());
     let error = run.error.clone().unwrap();
-    assert!(error.contains("API キーが設定されていない"), "{error}");
+    assert!(
+        error.contains(&ai::NoKey::Notice.text(Provider::Claude)),
+        "{error}"
+    );
     assert!(catch_jobs(cx)[0].failed);
 
     world.keys.set(Provider::Claude, "k").unwrap();

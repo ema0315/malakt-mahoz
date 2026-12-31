@@ -23,6 +23,10 @@ use crate::state::{CustomizeSection, LimitField, MainView};
 pub(crate) const ENTRY_ROW_HEIGHT: Pixels = px(52.);
 const LABEL_WIDTH: Pixels = px(96.);
 
+pub fn bad_port(text: &str) -> String {
+    say!("ポート番号は 1〜65535 の数字です: {text}", text)
+}
+
 impl MainView {
     pub fn access_keys(&self, cx: &App) -> Vec<AccessKey> {
         match self.db.read(cx).store.access_keys() {
@@ -493,8 +497,7 @@ impl MainView {
                 let port = match text.parse::<u16>() {
                     Ok(port) if port > 0 => port,
                     _ => {
-                        self.mcp_http_error =
-                            Some(say!("ポート番号は 1〜65535 の数字です: {text}", text).into());
+                        self.mcp_http_error = Some(bad_port(&text).into());
                         cx.notify();
                         return;
                     }
