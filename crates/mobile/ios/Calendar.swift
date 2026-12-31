@@ -272,39 +272,47 @@ private let settle: UInt64 = 1_500_000_000
         let owner = profile
         var failed: Error?
         for pair in old {
-            do { try await move(pair.calendar, to: place) } catch { failed = error }
+            if let error = try await move(pair.calendar, to: place) { failed = error }
             guard owner == m.profile, !m.locked else { throw CancellationError() }
         }
-        if let failed { throw failed }
         var seen = Set<String>()
         let spaces = pairs.flatMap(\.spaces).filter { seen.insert($0).inserted }
         if pairs.allSatisfy({ m.prefs.bool(forKey: Self.held(profile, $0.calendar)) }) { m.prefs.set(true, forKey: Self.held(profile, id)) }
         m.prefs.removeObject(forKey: Self.armed(profile, id))
         keep([CalendarPair(calendar: id, spaces: spaces.contains(everywhere) ? [everywhere] : spaces, into: pairs[0].into)])
+        if let failed { throw failed }
         return place
     }
 
-    private func move(_ from: String, to place: EKCalendar) async throws {
+    private func move(_ from: String, to place: EKCalendar) async throws -> Error? {
         var left = links(from)
-        let found = left.keys.reduce(into: [String: EKCalendarItem]()) { found, key in
+        let found = left.keys.reduce(into: [String: EKCalendarItem]()) { items, key in
             guard let item = store.calendarItem(withIdentifier: key), item.calendar?.calendarIdentifier == from,
                   item.calendar?.allowsContentModifications == true, !item.hasRecurrenceRules else { return }
-            found[key] = item
+            items[key] = item
         }
         let made = found.compactMapValues { $0.creationDate.map { Int($0.timeIntervalSince1970) } }
         let moves = try await m.send(native("agenda_moves", ["links": left, "made": made]), profile)["moves"] as? [String] ?? []
-        var kept = links(place.calendarIdentifier)
+        var moved = links(place.calendarIdentifier)
+        var failed: Error?
         for key in moves {
             guard let item = found[key] else { continue }
             item.calendar = place
-            if let event = item as? EKEvent { try store.save(event, span: .thisEvent, commit: true) }
-            if let reminder = item as? EKReminder { try store.save(reminder, commit: true) }
-            kept[item.linkKey] = left[key]
+            do {
+                if let event = item as? EKEvent { try store.save(event, span: .thisEvent, commit: true) }
+                if let reminder = item as? EKReminder { try store.save(reminder, commit: true) }
+            } catch {
+                item.reset()
+                failed = error
+                continue
+            }
+            moved[item.linkKey] = left[key]
             left[key] = nil
-            m.prefs.set(kept, forKey: ties(place.calendarIdentifier))
+            m.prefs.set(moved, forKey: ties(place.calendarIdentifier))
             m.prefs.set(left, forKey: ties(from))
         }
         m.prefs.removeObject(forKey: ties(from))
+        return failed
     }
 
     func put(_ pair: CalendarPair, spaces: [String]? = nil, into: String? = nil) {

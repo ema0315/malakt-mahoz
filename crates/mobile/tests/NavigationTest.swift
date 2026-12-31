@@ -6395,6 +6395,8 @@ private let turnLimit = 120
         try there.store.save(item, commit: true)
         await wait("task renamed with its reminder", 20) { await idOf("r4mz7q") == ids[0] }
         m.settings("Sync")
+        await seek("reminders-sync")
+        await capture("reminders")
         await tap("reminders-remove:" + place)
         await tap("confirm")
         await wait("list let go") { button("reminders-sync") == nil && button("reminders-start") != nil }
