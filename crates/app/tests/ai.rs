@@ -21338,3 +21338,36 @@ fn a_failed_send_goes_again_on_the_model_picked_after_it(cx: &mut TestAppContext
         assert!(asked.contains("q7xk1") && asked.contains(text), "{asked}");
     }
 }
+
+#[gpui_kit::test]
+fn a_send_after_a_failed_attach_goes_on_the_model_picked_for_it(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("y9fz2.txt");
+    std::fs::write(&kept, "吾輩は猫である。").unwrap();
+    let missing = dir.path().join("q7xk2mvp.txt");
+    drop_files(cx, window, vec![kept, missing]);
+    wait(cx, "添付の失敗", |s| {
+        s.error.as_ref().is_some_and(|e| e.contains("q7xk2mvp.txt"))
+            && s.files.len() == 1
+            && !s.files_loading()
+    });
+
+    click(cx, window, "ai-pick-model");
+    press_keys(cx, window, &["down", "enter"]);
+    for text in ["w4kd3", "m2pv4"] {
+        world.reply(text_reply("名前はまだ無い。"));
+        say(cx, window, &pane, text);
+        wait(cx, text, |s| !s.busy);
+        let body = world.sent().last().unwrap().2.clone();
+        assert_eq!(body["model"], json!(Provider::Claude.models()[1]));
+        let asked = body["messages"].to_string();
+        assert!(
+            asked.contains("吾輩は猫である。") && asked.contains(text),
+            "{asked}"
+        );
+        assert!(!asked.contains("q7xk2mvp"), "{asked}");
+    }
+    assert_eq!(world.sent().len(), 2);
+    assert!(read(cx, |s| s.files.is_empty()));
+}
