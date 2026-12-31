@@ -356,6 +356,10 @@ impl Talk {
                     let shown = done.as_ref().ok();
                     viewed.extend(shown.into_iter().flat_map(|o| Shelf::new("").viewed(o)));
                 }
+                let done = match call.name == toolbox::READ_TOOLS {
+                    true => done.map(|read| toolbox::without_told(read, ask.system)),
+                    false => done,
+                };
                 self.keep_result(call, done);
             }
         });
