@@ -39,6 +39,30 @@ pub trait Commands {
     ) -> impl Future<Output = Result<Vec<String>, String>>;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortfall<'a> {
+    Failed(&'a str),
+    Unread(&'a str, &'a str),
+}
+
+impl Shortfall<'_> {
+    pub fn headline(self) -> String {
+        match self {
+            Self::Failed(cli) => say!("{cli} が失敗しました。", cli),
+            Self::Unread(cli, e) => say!(
+                "{cli} コマンドがなく、公開の API も読めませんでした: {e}",
+                cli,
+                e
+            ),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shows(self, error: &str) -> bool {
+        crate::brief(error).starts_with(&self.headline())
+    }
+}
+
 fn output(program: &str, ran: Ran) -> Result<String, String> {
     if ran.code == Some(0) {
         return Ok(ran.stdout);
@@ -47,7 +71,7 @@ fn output(program: &str, ran: Ran) -> Result<String, String> {
         .code
         .map_or(say!("なし").to_owned(), |code| code.to_string());
     Err(fault(
-        &say!("{cli} が失敗しました。", cli = program),
+        &Shortfall::Failed(program).headline(),
         say!(
             "終了コード {code}\n{output}",
             code,
@@ -110,13 +134,10 @@ async fn read_forge(by: &mut impl Commands, link: &forge::Link) -> Result<Snapsh
                 if urls.is_empty() {
                     return Err(say!("{cli} コマンドが見つかりませんでした", cli));
                 }
-                let bodies = by.bodies(link, urls, None).await.map_err(|e| {
-                    say!(
-                        "{cli} コマンドがなく、公開の API も読めませんでした: {e}",
-                        cli,
-                        e
-                    )
-                })?;
+                let bodies = by
+                    .bodies(link, urls, None)
+                    .await
+                    .map_err(|e| Shortfall::Unread(cli, &e.to_string()).headline())?;
                 return link.watch_snapshot(&bodies);
             }
             Err(e) => return Err(unstarted(cli, e)),
@@ -213,7 +234,8 @@ mod tests {
         let Err(Missed::Link(why)) = read(&github(), ran(4, "m5zx82")).0 else {
             panic!()
         };
-        assert_eq!(why, "gh が失敗しました。\n終了コード 4\nm5zx82");
+        assert!(Shortfall::Failed("gh").shows(&why), "{why}");
+        assert!(why.ends_with("4\nm5zx82"), "{why}");
         let missing = Err(ErrorKind::NotFound.into());
         assert_eq!(read(&github(), missing).0, Err(Missed::NoGh));
     }
@@ -227,6 +249,7 @@ mod tests {
         let Err(Missed::Link(why)) = read else {
             panic!()
         };
-        assert!(why.ends_with("公開の API も読めませんでした: p2syj7"));
+        assert!(Shortfall::Unread("glab", "").shows(&why), "{why}");
+        assert!(why.ends_with("p2syj7"), "{why}");
     }
 }
