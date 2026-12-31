@@ -10,7 +10,6 @@ use malakt_ai::peers::ASK_BOT;
 use malakt_ai::permit::{self, GH};
 use malakt_ai::provider::{Effort, Endpoint, Wire};
 use malakt_ai::talk::{asked_to_see, Line, Step, ToolState, Tools, CHOICE, COMPACT, REACT};
-use malakt_ai::tools::TRASH_FILES;
 use malakt_ai::upkeep::Shown;
 use malakt_ai::usage::Tokens;
 use malakt_ai::wire::{ToolCall, Turn};
@@ -276,29 +275,6 @@ impl<'a, 's> Hands<'a, 's> {
         }
     }
 
-    fn trash_on(
-        &self,
-        pc: &work::Runner,
-        args: &Value,
-        keep: &dyn Fn(Value),
-    ) -> Result<String, String> {
-        let send = |confirmed: bool| {
-            let asked = json!({"paths": args["paths"], "expected": args["expected"], "confirmed": confirmed});
-            let told = pc.run(self.store, TRASH_FILES, &asked, keep)?;
-            serde_json::from_str::<Value>(&told).map_err(|why| why.to_string())
-        };
-        let mut done = send(false)?;
-        if let Some(question) = done["ask"].as_str() {
-            let place = pc.place();
-            let text = work::visible(question);
-            if !work::permitted(&self.turn, &self.asker, place, TRASH_FILES, &text, true) {
-                return Ok(json!({"trashed": [], "denied": true}).to_string());
-            }
-            done = send(true)?;
-        }
-        Ok(done.to_string())
-    }
-
     fn claim(&self) -> Result<()> {
         let mut routine = held(&self.routine);
         let Some((id, due)) = routine.as_ref() else {
@@ -493,9 +469,6 @@ impl Tools for Hands<'_, '_> {
             return peers.ask(self.store, &self.turn, args, &keep);
         }
         if let Some(pc) = self.pc.as_ref().filter(|_| work::Runner::takes(name)) {
-            if name == TRASH_FILES {
-                return self.trash_on(pc, args, &keep);
-            }
             return pc.run(self.store, name, args, &keep);
         }
         if media::makes(name) {
