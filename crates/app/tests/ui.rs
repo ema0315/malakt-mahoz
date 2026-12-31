@@ -26125,3 +26125,212 @@ every_task_place!(
     every_task_place_counts_the_people_a_row_cannot_hold_here,
     counts_the_people_a_row_cannot_hold_here
 );
+
+fn settings_switches() -> [(malakt_mahoz::state::CustomizeSection, &'static str); 11] {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    [
+        (Section::Display, "cards-switch"),
+        (Section::Display, "float-switch"),
+        (Section::DoneNotices, "done-switch"),
+        (Section::Browser, "tabs-beside-switch"),
+        (Section::Browser, "download-ask"),
+        (Section::Browser, "download-subfolder"),
+        (Section::NewTask, "task-remember-switch"),
+        (Section::NewWorkspace, "workspace-ai-icon-switch"),
+        (Section::Update, "early-update-switch"),
+        (Section::Update, "smart-update-switch"),
+        (Section::Update, "auto-update-switch"),
+    ]
+}
+
+fn switch_in_settings(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    section: malakt_mahoz::state::CustomizeSection,
+    id: &'static str,
+    flip: bool,
+) -> bool {
+    open_section(cx, window, view, section);
+    if flip {
+        click(cx, window, id);
+    }
+    let mut on = None;
+    ui(cx, window, |window, _| {
+        let switch = window.find(id);
+        assert!(switch.visible(), "{id}");
+        on = switch.checked();
+    });
+    click(cx, window, "dialog-close");
+    on.unwrap_or_else(|| panic!("{id}"))
+}
+
+#[gpui_kit::test]
+fn every_switch_of_the_settings_stays_flipped_after_closing_them_and_after_a_restart(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp.sqlite3");
+    let launch = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+        updater(cx, Ok(None), Ok(()));
+        open(cx, win(1280., 1600.))
+    };
+
+    let (window, view) = launch(first);
+    let mut flipped = Vec::new();
+    for (section, id) in settings_switches() {
+        let before = switch_in_settings(first, window, &view, section, id, false);
+        let after = switch_in_settings(first, window, &view, section, id, true);
+        assert_ne!(after, before, "{id}");
+        flipped.push(after);
+    }
+    for ((section, id), on) in settings_switches().into_iter().zip(&flipped) {
+        let shown = switch_in_settings(first, window, &view, section, id, false);
+        assert_eq!(shown, *on, "{id}");
+    }
+
+    let (window, view) = launch(second);
+    for ((section, id), on) in settings_switches().into_iter().zip(&flipped) {
+        let shown = switch_in_settings(second, window, &view, section, id, false);
+        assert_eq!(shown, *on, "{id}");
+        let back = switch_in_settings(second, window, &view, section, id, true);
+        assert_ne!(back, *on, "{id}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_plugin_folder_is_added_read_again_and_removed_from_the_settings(cx: &mut TestAppContext) {
+    use malakt_mahoz::plugins;
+    use malakt_mahoz::state::CustomizeSection;
+    start(cx);
+    change_store(cx, |s| s.set_setting(plugins::SETTING_DEFAULT, Some("off")));
+    let root = tempfile::tempdir().unwrap();
+    let put = |id: &str| {
+        let dir = root.path().join(id);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("plugin.toml"),
+            format!(
+                "id = \"{id}\"\nname = \"{id}\"\nversion = \"1\"\napi = 1\npermissions = []\nwasm_base64 = \"AGFzbQ==\"\n"
+            ),
+        )
+        .unwrap();
+    };
+    put("q7xk2mvp");
+    let has_plugin =
+        |cx: &mut TestAppContext, id: &str| cx.update(|cx| plugins::get(cx).plugin(id).is_some());
+    let (window, view) = open(cx, win(1280., 1600.));
+    open_section(cx, window, &view, CustomizeSection::Plugins);
+    assert!(!has_plugin(cx, "q7xk2mvp"));
+
+    click(cx, window, "plugin-folder-add");
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    assert!(!has_plugin(cx, "q7xk2mvp"));
+
+    click(cx, window, "plugin-folder-add");
+    let chosen = root.path().to_path_buf();
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    cx.run_until_parked();
+    assert!(has_plugin(cx, "q7xk2mvp"));
+
+    put("w5c8hz4n");
+    assert!(!has_plugin(cx, "w5c8hz4n"));
+    click(cx, window, "plugins-reload");
+    assert!(has_plugin(cx, "w5c8hz4n"));
+    assert!(found(cx, window, ("plugin", 1usize)));
+
+    std::fs::remove_dir_all(root.path().join("q7xk2mvp")).unwrap();
+    click(cx, window, "plugins-reload");
+    assert!(!has_plugin(cx, "q7xk2mvp"));
+    assert!(!found(cx, window, ("plugin", 1usize)));
+
+    click(cx, window, "dialog-close");
+    open_section(cx, window, &view, CustomizeSection::Plugins);
+    assert!(found(cx, window, ("plugin", 0usize)));
+    click(cx, window, ("plugin-folder-remove", 1usize));
+    assert!(!has_plugin(cx, "w5c8hz4n"));
+    assert!(!found(cx, window, ("plugin", 0usize)));
+    assert!(root.path().join("w5c8hz4n/plugin.toml").is_file());
+}
+
+#[gpui_kit::test]
+fn an_update_is_found_and_installed_after_a_failed_check_and_a_failed_install(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::state::CustomizeSection;
+    use malakt_mahoz::update::{Error, Staged, Updater, Wanted};
+    use std::sync::{Arc, Mutex};
+    start(cx);
+    let (window, view) = open(cx, win(1280., 1600.));
+    let found_now: Arc<Mutex<Result<Option<Staged>, Error>>> =
+        Arc::new(Mutex::new(Err(Error::Offline("q7xk2mvp".into()))));
+    let install_fails = Arc::new(Mutex::new(true));
+    let skipped = Arc::new(Mutex::new(Vec::new()));
+    let (answer, fails, log) = (found_now.clone(), install_fails.clone(), skipped.clone());
+    cx.update(|cx| {
+        cx.set_global(Updater {
+            available: true,
+            check: Arc::new(move |wanted: Wanted| {
+                log.lock().unwrap().push(wanted.skipped);
+                answer.lock().unwrap().clone()
+            }),
+            install: Arc::new(move |_| {
+                if *fails.lock().unwrap() {
+                    Err("w5c8hz4n".to_owned())
+                } else {
+                    Ok(())
+                }
+            }),
+        });
+        malakt_mahoz::update::check_now(cx);
+    });
+    cx.run_until_parked();
+    let failed = |cx: &mut TestAppContext| !told(cx, &view).is_empty();
+    let acknowledge = |cx: &mut TestAppContext| {
+        click(cx, window, "dialog-close");
+        click(cx, window, "fault-close");
+        assert!(told(cx, &view).is_empty());
+        open_section(cx, window, &view, CustomizeSection::Update);
+    };
+    assert!(!failed(cx));
+
+    open_section(cx, window, &view, CustomizeSection::Update);
+    click(cx, window, "update-check");
+    cx.run_until_parked();
+    assert!(failed(cx));
+    acknowledge(cx);
+
+    *found_now.lock().unwrap() = Ok(None);
+    click(cx, window, "update-check");
+    cx.run_until_parked();
+    assert!(!failed(cx));
+    assert!(!has(cx, window, "update-restart"));
+
+    let root = tempfile::tempdir().unwrap();
+    *found_now.lock().unwrap() = Ok(Some(staged_update(root.path())));
+    click(cx, window, "update-check");
+    cx.run_until_parked();
+    click(cx, window, "dialog-close");
+    open_section(cx, window, &view, CustomizeSection::Update);
+    let mut restart = cx.expect_restart();
+    click(cx, window, "update-restart");
+    wait_for_update_window(cx);
+    assert!(update_window(cx).is_none());
+    assert!(restart.try_recv().unwrap().is_none());
+    assert!(failed(cx));
+    assert!(!has(cx, window, "update-restart"));
+    acknowledge(cx);
+
+    *install_fails.lock().unwrap() = false;
+    *found_now.lock().unwrap() = Ok(Some(staged_update(root.path())));
+    click(cx, window, "update-check");
+    cx.run_until_parked();
+    assert_eq!(skipped.lock().unwrap().last().unwrap(), &None);
+    assert!(!failed(cx));
+    click(cx, window, "update-restart");
+    wait_for_update_window(cx);
+    assert!(restart.try_recv().unwrap().is_some());
+}
