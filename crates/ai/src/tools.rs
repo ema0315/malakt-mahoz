@@ -7682,7 +7682,7 @@ mod tests {
         let bots = run(&mut store, "list_ai_bots", json!({}));
         assert_eq!(bots[1]["memories"], json!(["は時々我々を捕"]));
         let saved = store.ai_bot(id).unwrap();
-        assert!(bot_prompt(&saved).contains("「があ」"));
+        assert!(bot_prompt(&saved).contains(&persona_head("があ")));
         assert!(bot_prompt(&saved).contains("敬語で短く答える"));
         assert!(!bot_prompt(&saved).contains("は時々我々を捕"));
         assert!(bot_memory_note(&saved).contains("- は時々我々を捕"));

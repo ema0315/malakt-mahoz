@@ -1201,13 +1201,13 @@ fn a_miscalled_tool_tells_the_bot_the_reason_and_the_user_a_plain_one(cx: &mut T
 fn deleting_a_task_does_not_ask(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
-        .create_task(None, &TaskDraft::titled("消さないで"))
+        .create_task(None, &TaskDraft::titled("名前はまだ無い。"))
         .unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
     world.tool("t1", "delete_task", json!({"id": task.id}));
-    world.reply(text_reply("削除しました。"));
-    say(cx, window, &pane, "消して");
-    wait(cx, "消して", |s| !s.busy);
+    world.reply(text_reply("とんと見当がつかぬ。"));
+    say(cx, window, &pane, "どこで生れたか");
+    wait(cx, "どこで生れたか", |s| !s.busy);
     assert!(read(cx, |s| s.pending.is_none()));
     assert!(all_tasks(cx).is_empty());
 }
@@ -1216,7 +1216,7 @@ fn deleting_a_task_does_not_ask(cx: &mut TestAppContext) {
 fn deleting_asks_first_when_the_rule_says_to_ask(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
-        .create_task(None, &malakt_core::TaskDraft::titled("消さないで"))
+        .create_task(None, &malakt_core::TaskDraft::titled("名前はまだ無い。"))
         .unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
     cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
@@ -1228,7 +1228,7 @@ fn deleting_asks_first_when_the_rule_says_to_ask(cx: &mut TestAppContext) {
         s.pending.as_ref().map(|p| (p.text.clone(), p.shell))
     });
     let (text, shell) = asked.expect("であったそ");
-    assert!(text.contains("消さないで"));
+    assert!(text.contains("名前はまだ無い。"));
     assert!(!shell);
     assert_eq!(all_tasks(cx).len(), 1, "う話であるしかしそ");
     assert_eq!(world.sent().len(), 1);
