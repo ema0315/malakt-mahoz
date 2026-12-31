@@ -28,6 +28,14 @@ pub enum Paper {
     Tabloid,
 }
 
+fn beyond_pages(text: &str, count: u32) -> String {
+    say!(
+        "ページの範囲「{text}」が、ページの数（{count} ページ）を超えています",
+        text,
+        count
+    )
+}
+
 impl Paper {
     pub const ALL: [Paper; 8] = [
         Paper::A3,
@@ -307,11 +315,7 @@ impl PrintSetup {
                 for (first, last) in parse_ranges(&self.ranges)? {
                     let last = last.unwrap_or(count);
                     if first > count || last > count {
-                        return Err(say!(
-                            "ページの範囲「{text}」が、ページの数（{count} ページ）を超えています",
-                            text = self.ranges.trim(),
-                            count
-                        ));
+                        return Err(beyond_pages(self.ranges.trim(), count));
                     }
                     pages.extend(first..=last);
                 }
@@ -626,7 +630,7 @@ mod tests {
         assert_eq!(setup.selected(4).unwrap(), vec![2, 3, 4]);
         setup.ranges = "1-9".into();
         let error = setup.selected(4).unwrap_err();
-        assert!(error.contains("4 ページ"), "{error}");
+        assert_eq!(error, beyond_pages("1-9", 4));
     }
 
     #[test]

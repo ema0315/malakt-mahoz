@@ -1,3 +1,4 @@
+use malakt_ai::reach::Cause;
 use malakt_mobile::{server_models, Client};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -91,8 +92,5 @@ fn a_local_server_lists_its_models_and_depths_over_http_and_a_closed_one_says_wh
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let place = format!("http://{}", closed.local_addr().unwrap());
     drop(closed);
-    assert_eq!(
-        ask(&place)["error"],
-        "スマホからサーバーに接続できませんでした。送り先が接続を受け付けませんでした。"
-    );
+    assert_eq!(ask(&place)["error"], Cause::Refused.told_by_phone());
 }

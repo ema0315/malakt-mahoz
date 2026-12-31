@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use malakt_ai::chatgpt::{access_token, Account, SignIn, AUTHORIZE_URL, ISSUER, RESOURCE};
+use malakt_ai::chatgpt::{
+    access_token, Account, SignIn, SignInStop, AUTHORIZE_URL, CANCELED, ISSUER, RESOURCE,
+};
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -122,7 +124,7 @@ fn a_wrong_state_or_a_refusal_stops_the_sign_in() {
     let error = sign_in
         .wait(&AtomicBool::new(false), Duration::from_secs(10))
         .unwrap_err();
-    assert!(error.contains("このサインインのものではありません"));
+    assert!(error.contains(SignInStop::OtherSignIn.headline()));
     browser.join().unwrap();
 
     let sign_in = SignIn::begin(&keys).unwrap();
@@ -134,14 +136,17 @@ fn a_wrong_state_or_a_refusal_stops_the_sign_in() {
     let error = sign_in
         .wait(&AtomicBool::new(false), Duration::from_secs(10))
         .unwrap_err();
-    assert!(error.contains("許可されませんでした"));
-    assert!(browser.join().unwrap().contains("許可されませんでした"));
+    assert!(error.contains(SignInStop::Denied.headline()));
+    assert!(browser
+        .join()
+        .unwrap()
+        .contains(SignInStop::Denied.headline()));
 
     let sign_in = SignIn::begin(&keys).unwrap();
     assert!(sign_in
         .wait(&AtomicBool::new(true), Duration::from_secs(10))
         .unwrap_err()
-        .contains("キャンセル"));
+        .contains(malakt_words::tell(CANCELED)));
 }
 
 #[test]
@@ -168,9 +173,9 @@ fn a_request_sent_in_pieces_gets_its_whole_answer() {
     let error = sign_in
         .wait(&AtomicBool::new(false), Duration::from_secs(10))
         .unwrap_err();
-    assert!(error.contains("このサインインのものではありません"));
+    assert!(error.contains(SignInStop::OtherSignIn.headline()));
     assert!(browser
         .join()
         .unwrap()
-        .contains("このサインインのものではありません"));
+        .contains(SignInStop::OtherSignIn.headline()));
 }

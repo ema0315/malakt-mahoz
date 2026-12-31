@@ -461,10 +461,9 @@ fn frame_named(store: &Store, text: &str) -> Result<String, String> {
             text,
             slot = malakt_core::artifact::SLOT
         )),
-        [] => Err(say!(
-            "フレームワーク「{text}」が見つかりません。あるのは {frames} です",
+        [] => Err(no_framework(
             text,
-            frames = quoted(frames.iter().map(|frame| frame.title.as_str()))
+            &quoted(frames.iter().map(|frame| frame.title.as_str())),
         )),
         several => Err(format!(
             "「{text}」に当たるフレームワークが {} つあります。frame には ID を渡してください: {}",
@@ -1057,15 +1056,14 @@ fn find_person(people: &[Person], key: &str, root: Option<&str>) -> Result<Who, 
             id: p.id.clone(),
             share: !usable(p, root),
         }),
-        many => Err(say!(
-            "「{name}」という担当者が {n} 人います。ID で指定してください: {ids}",
-            name = key,
-            n = many.len(),
-            ids = many
+        many => Err(namesakes(
+            key,
+            many.len(),
+            &many
                 .iter()
                 .map(|p| p.id.as_str())
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", "),
         )),
     }
 }
@@ -1120,7 +1118,7 @@ fn plan_assignees(store: &Store, args: &Value, root: Option<&str>) -> Result<Opt
             Some(r) => {
                 let roles = parse_roles(r)?;
                 if roles.is_empty() {
-                    return Err(format!("{key} の roles が空です。役は 1 つ以上必要です"));
+                    return Err(roleless(key));
                 }
                 Some(roles)
             }
@@ -1132,7 +1130,7 @@ fn plan_assignees(store: &Store, args: &Value, root: Option<&str>) -> Result<Opt
             _ => false,
         });
         if same {
-            return Err(say!("担当者 {name} が 2 回あります", name = key));
+            return Err(Rejected::ListedTwice(key).headline());
         }
         plan.push((who, roles));
     }
@@ -1162,7 +1160,7 @@ fn plan_assignees(store: &Store, args: &Value, root: Option<&str>) -> Result<Opt
         .filter(|(_, r)| r.is_some_and(|r| r.contains(Role::A)))
         .count();
     if accountable > 1 {
-        return Err(say!("A（説明責任者）は 1 つのタスクに 1 人までです").into());
+        return Err(Rejected::OneAccountable.headline());
     }
     Ok(Some(plan))
 }
@@ -2037,10 +2035,7 @@ fn read_upload(path: &str) -> Result<malakt_core::attachment::Upload, String> {
         )
     })?;
     if !meta.is_file() {
-        return Err(say!(
-            "ファイルではありません: {path}",
-            path = path.display()
-        ));
+        return Err(Rejected::NotAFile(&path.display().to_string()).headline());
     }
     malakt_core::attachment::Upload::from_path(&path)
         .map_err(|e| format!("{}: {e}", path.display()))
@@ -2322,7 +2317,7 @@ fn execute_built_in(
                 Some(Value::String(s)) => {
                     let inside = store.workspace_subtree_ids(id).map_err(core)?;
                     if inside.iter().any(|w| w == s) {
-                        return Err(say!("ワークスペースを、自分かその中へは移せません").into());
+                        return Err(Rejected::WorkspaceCycle.headline());
                     }
                     store.workspace(s).map_err(core)?;
                     Some(Some(s.as_str()))
@@ -2782,9 +2777,7 @@ fn execute_built_in(
                     None => old.is_some(),
                 };
                 if !will_repeat && !text.trim().is_empty() {
-                    return Err(
-                        say!("AI への指示は、繰り返しのあるタスクにだけ付けられます").into(),
-                    );
+                    return Err(Rejected::RepeatOnly.headline());
                 }
             }
             if let Some(rule) = &rule {
@@ -3815,7 +3808,7 @@ fn execute_built_in(
                 &json!({"id": id}),
             );
         }
-        other => return Err(format!("{other} というツールはありません")),
+        other => return Err(unknown_tool(other)),
     };
     Ok(value.to_string())
 }
@@ -4502,6 +4495,60 @@ fn japanese(text: &str) -> bool {
         .any(|c| matches!(c, 'ぁ'..='ん' | 'ァ'..='ヶ' | '一'..='龠'))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rejected<'a> {
+    OneAccountable,
+    NotAFile(&'a str),
+    WorkspaceCycle,
+    RepeatOnly,
+    ListedTwice(&'a str),
+    NoPageTool(&'a str),
+}
+
+impl Rejected<'_> {
+    pub fn headline(self) -> String {
+        match self {
+            Self::OneAccountable => say!("A（説明責任者）は 1 つのタスクに 1 人までです").into(),
+            Self::NotAFile(path) => say!("ファイルではありません: {path}", path),
+            Self::WorkspaceCycle => say!("ワークスペースを、自分かその中へは移せません").into(),
+            Self::RepeatOnly => {
+                say!("AI への指示は、繰り返しのあるタスクにだけ付けられます").into()
+            }
+            Self::ListedTwice(name) => say!("担当者 {name} が 2 回あります", name),
+            Self::NoPageTool(name) => say!("ページにツール「{name}」がありません", name),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error).starts_with(&self.headline())
+    }
+}
+
+fn unknown_tool(name: &str) -> String {
+    format!("{name} というツールはありません")
+}
+
+fn roleless(key: &str) -> String {
+    format!("{key} の roles が空です。役は 1 つ以上必要です")
+}
+
+fn namesakes(name: &str, n: usize, ids: &str) -> String {
+    say!(
+        "「{name}」という担当者が {n} 人います。ID で指定してください: {ids}",
+        name,
+        n,
+        ids
+    )
+}
+
+fn no_framework(text: &str, frames: &str) -> String {
+    say!(
+        "フレームワーク「{text}」が見つかりません。あるのは {frames} です",
+        text,
+        frames
+    )
+}
+
 pub fn shown_failure(tool: &str, error: &str) -> String {
     let line = crate::brief(error);
     let named = crate::api::tools().iter().find(|t| t.name == tool);
@@ -4515,7 +4562,7 @@ pub fn shown_failure(tool: &str, error: &str) -> String {
         });
     if tool == crate::permit::PAGE_TOOL {
         if let Some((_, name)) = line.split_once("unknown tool: ") {
-            return say!("ページにツール「{name}」がありません", name);
+            return Rejected::NoPageTool(name).headline();
         }
         let told_by_app = malakt_words::lang() == Lang::En && malakt_words::is_english_text(line);
         if !japanese(line) && !told_by_app {
@@ -4834,6 +4881,10 @@ pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    fn not_found() -> String {
+        malakt_core::Error::NotFound(String::new()).to_string()
+    }
+
     #[test]
     fn a_failed_tool_shows_what_happened_without_words_meant_for_the_bot() {
         use super::{shown_failure, MISCALLED};
@@ -4855,11 +4906,11 @@ mod tests {
         use super::{shown_failure, MISCALLED};
         assert_eq!(
             shown_failure("call_page_tool", "Error: unknown tool: q7xk2mvp"),
-            "ページにツール「q7xk2mvp」がありません"
+            super::Rejected::NoPageTool("q7xk2mvp").headline()
         );
         assert_eq!(
             shown_failure("call_page_tool", "TypeError: q7xk2mvp"),
-            "ページのツールが失敗しました"
+            malakt_words::tell(super::PAGE_FAILED)
         );
         assert_eq!(
             shown_failure("call_page_tool", "name が必要です"),
@@ -5053,7 +5104,7 @@ mod tests {
             &json!({"task_id": id, "ai_instruction": "下書きを書く"}),
         )
         .unwrap_err();
-        assert!(err.contains("繰り返しのある"), "{err}");
+        assert!(super::Rejected::RepeatOnly.shows(&err), "{err}");
         let set = run(
             &mut store,
             "set_repeat",
@@ -6181,7 +6232,7 @@ mod tests {
             }
             if let Err(error) = execute(&mut store, None, &tool.name, &json!({})) {
                 assert!(
-                    !error.contains("というツールはありません"),
+                    !error.contains(&super::unknown_tool("")),
                     "{}: {error}",
                     tool.name
                 );
@@ -6302,7 +6353,7 @@ mod tests {
             &json!({"id": home["id"], "name": "x", "parent_id": work["id"]}),
         )
         .unwrap_err();
-        assert!(err.contains("移せません"), "{err}");
+        assert!(super::Rejected::WorkspaceCycle.shows(&err), "{err}");
         assert_eq!(
             store.workspace(home["id"].as_str().unwrap()).unwrap().name,
             "家"
@@ -7050,10 +7101,7 @@ mod tests {
         let both =
             json!({"title": "k3vn8rtc", "content": "<p>何でも薄暗い</p>", "parts": [text["id"]]});
         let refused = execute(&mut store, None, "create_artifact", &both).unwrap_err();
-        assert!(
-            refused.contains("部品のアーティファクトに書き"),
-            "{refused}"
-        );
+        assert_eq!(refused, super::WIRED_HOLDS);
         let plain = run(
             &mut store,
             "create_artifact",
@@ -7214,10 +7262,7 @@ mod tests {
         let count = store.artifacts().unwrap().len();
         let missing = text("n4tb7xsc", json!("y9fz3wqd"));
         let refused = execute(&mut store, None, "create_artifact", &missing).unwrap_err();
-        assert!(
-            refused.contains("「y9fz3wqd」が見つかりません") && refused.contains("「q7xk2mvp」"),
-            "{refused}"
-        );
+        assert_eq!(refused, super::no_framework("y9fz3wqd", "「q7xk2mvp」"));
         assert_eq!(store.artifacts().unwrap().len(), count);
         run(
             &mut store,
@@ -7682,7 +7727,7 @@ mod tests {
         let bots = run(&mut store, "list_ai_bots", json!({}));
         assert_eq!(bots[1]["memories"], json!(["は時々我々を捕"]));
         let saved = store.ai_bot(id).unwrap();
-        assert!(bot_prompt(&saved).contains("「があ」"));
+        assert!(bot_prompt(&saved).contains(&persona_head("があ")));
         assert!(bot_prompt(&saved).contains("敬語で短く答える"));
         assert!(!bot_prompt(&saved).contains("は時々我々を捕"));
         assert!(bot_memory_note(&saved).contains("- は時々我々を捕"));
@@ -7746,7 +7791,7 @@ mod tests {
             &json!({"task_id": a["id"], "path": dir.path().display().to_string()}),
         )
         .unwrap_err()
-        .contains("ファイルではありません"));
+        .starts_with(&super::Rejected::NotAFile("").headline()));
 
         let ticket = run(&mut store, "issue_ticket", json!({"task_id": a["id"]}));
         assert!(!ticket["ticket"].as_str().unwrap().is_empty());
@@ -8100,17 +8145,17 @@ mod tests {
             "update_task",
             json!({"id": id, "title": "b", "assignees": [{"person": "x", "roles": ["A"]}, {"person": "y", "roles": ["A"]}]})
         )
-        .contains("1 人まで"));
+        .starts_with(&super::Rejected::OneAccountable.headline()));
         assert!(fail(
             "update_task",
             json!({"id": id, "assignees": [{"person": "x"}, {"person": "x"}]})
         )
-        .contains("2 回"));
+        .starts_with(&super::Rejected::ListedTwice("x").headline()));
         assert!(fail(
             "update_task",
             json!({"id": id, "assignees": [{"person": "x", "roles": []}]})
         )
-        .contains("1 つ以上"));
+        .starts_with(&super::roleless("x")));
         assert!(fail(
             "update_task",
             json!({"id": id, "assignees": [{"person": "x", "roles": ["Z"]}]})
@@ -8125,7 +8170,7 @@ mod tests {
             "set_assignee",
             json!({"task_id": "none", "person": "x", "roles": ["R"]})
         )
-        .contains("見つかりません"));
+        .starts_with(&not_found()));
         assert!(store.people().unwrap().is_empty());
         assert_eq!(store.task(id).unwrap().title, "a");
     }
@@ -8215,7 +8260,10 @@ mod tests {
             &json!({"task_id": task["id"], "person": "zcqb7stw", "roles": ["C"]}),
         )
         .unwrap_err();
-        assert!(error.contains("2 人"), "{error}");
+        assert!(
+            error.starts_with(&super::namesakes("zcqb7stw", 2, "")),
+            "{error}"
+        );
         assert!(store
             .task(task["id"].as_str().unwrap())
             .unwrap()
@@ -8424,11 +8472,11 @@ mod tests {
         );
         assert!(
             fail("create_task", json!({"title": "a", "due": "なかった"}))
-                .contains("正しくありません")
+                .starts_with(&malakt_core::Error::Invalid(String::new()).to_string())
         );
-        assert!(fail("update_task", json!({"id": "none"})).contains("見つかりません"));
-        assert!(fail("list_tasks", json!({"workspace_id": "none"})).contains("見つかりません"));
-        assert!(fail("delete_task", json!({"id": "none"})).contains("見つかりません"));
+        assert!(fail("update_task", json!({"id": "none"})).starts_with(&not_found()));
+        assert!(fail("list_tasks", json!({"workspace_id": "none"})).starts_with(&not_found()));
+        assert!(fail("delete_task", json!({"id": "none"})).starts_with(&not_found()));
         assert!(fail("format_disk", json!({})).contains("format_disk"));
         assert!(store
             .tasks(Scope::All, &TaskFilter::default())
