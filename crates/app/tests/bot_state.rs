@@ -16157,7 +16157,7 @@ fn the_tmux_keys_split_down_and_move_between_the_panes_that_take_the_typing(
     cx: &mut TestAppContext,
 ) {
     let (world, window, chat, panes) = tmux_bots_window(cx);
-    prefixed(cx, window, "shift-'");
+    prefixed(cx, window, "shift-'->\"");
     let below = pick_new_pane(cx, window, &panes, &world.b.name);
     let talks = [&chat, &below];
 
@@ -16175,7 +16175,7 @@ fn the_tmux_keys_split_down_and_move_between_the_panes_that_take_the_typing(
 #[gpui_kit::test]
 fn typing_stays_with_the_pane_through_the_tmux_keys(cx: &mut TestAppContext) {
     let (world, window, chat, panes) = tmux_bots_window(cx);
-    prefixed(cx, window, "shift-5");
+    prefixed(cx, window, "shift-5->%");
     let right = pick_new_pane(cx, window, &panes, &world.b.name);
     let talks = [&chat, &right];
     let left_edge = |cx: &mut TestAppContext| {
@@ -16188,7 +16188,7 @@ fn typing_stays_with_the_pane_through_the_tmux_keys(cx: &mut TestAppContext) {
     };
 
     let before = left_edge(cx);
-    prefixed(cx, window, "shift-[");
+    prefixed(cx, window, "shift-[->{");
     assert!(left_edge(cx) < before);
     prefixed(cx, window, "z");
     assert!(cx.update(|cx| panes.read(cx).layout.zoomed()));
@@ -16232,7 +16232,7 @@ fn typing_stays_with_the_pane_through_the_tmux_keys(cx: &mut TestAppContext) {
     assert_eq!(pane_count(cx, &panes), 3);
 
     let windows = cx.update(|cx| cx.windows().len());
-    prefixed(cx, window, "shift-1");
+    prefixed(cx, window, "shift-1->!");
     assert_eq!(pane_count(cx, &panes), 2);
     assert_eq!(cx.update(|cx| cx.windows().len()), windows + 1);
 }
