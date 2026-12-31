@@ -4492,23 +4492,21 @@ fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
             })
             .collect()
     };
-    assert_eq!(
-        under("サブスクリプション"),
-        [Provider::ChatGpt, Provider::OpenCodeGo]
-    );
+    assert_eq!(under("サブスクリプション"), [Provider::ChatGpt]);
     assert_eq!(under("未設定"), [Provider::Local]);
     let agents = under("ACP エージェント");
     assert_eq!(agents.first().unwrap().label(), "Claude Code");
     assert_eq!(agents.last(), Some(&agent));
     assert!(agents.iter().all(|p| p.is_agent()));
     assert!(under("API").contains(&Provider::Claude));
+    assert!(under("API").contains(&Provider::OpenCodeGo));
     assert!(under("API").contains(&Provider::Cursor));
 
     let found: Vec<Entry> = read(cx, |s| entries(Kind::Service, "サブスク", s))
         .into_iter()
         .filter(|e| matches!(e, Entry::Service(_)))
         .collect();
-    assert_eq!(found.len(), 2);
+    assert_eq!(found.len(), 1);
 }
 
 #[gpui_kit::test]

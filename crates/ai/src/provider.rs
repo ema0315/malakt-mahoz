@@ -379,7 +379,7 @@ impl Provider {
 
     pub fn access(self) -> Access {
         match self {
-            Provider::ChatGpt | Provider::OpenCodeGo => Access::Plan,
+            Provider::ChatGpt => Access::Plan,
             Provider::Local => Access::Local,
             provider if provider.is_agent() => Access::Acp,
             _ => Access::Api,
@@ -1535,11 +1535,7 @@ mod tests {
                 ("claude", Access::Api, "Claude　API".to_owned()),
                 ("chatgpt", Access::Plan, "ChatGPT　サブスク".to_owned()),
                 ("openai", Access::Api, "ChatGPT　API".to_owned()),
-                (
-                    "opencode-go",
-                    Access::Plan,
-                    "OpenCode Go　サブスク".to_owned()
-                ),
+                ("opencode-go", Access::Api, "OpenCode Go　API".to_owned()),
                 ("cursor", Access::Api, "Grok Build　API".to_owned()),
                 ("local", Access::Local, "ローカル AI".to_owned()),
                 ("gemini", Access::Api, "Gemini　API".to_owned()),
