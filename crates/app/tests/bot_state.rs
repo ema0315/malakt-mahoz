@@ -2603,7 +2603,7 @@ fn sends_the_words_said_here_to_another_bot_here(cx: &mut TestAppContext, spot: 
         .unwrap()
         .iter()
         .map(|sent| sent["messages"].to_string())
-        .find(|m| m.contains("一番獰悪な種族") && m.contains("が送った指示"))
+        .find(|m| m.contains("一番獰悪な種族") && m.contains(malakt_ai::agent::SENT_BY))
         .unwrap_or_else(|| panic!("{spot:?}"));
     assert!(
         to_other.contains("ユーザーの発言は「どこで生れたか」"),

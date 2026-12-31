@@ -3,8 +3,12 @@ use serde_json::Value;
 
 pub const ASK_BOT: &str = "ask_bot";
 
+pub const SENT_BY: &str = "sent by the AI bot ";
+
+pub const FOLLOW_THE_USER: &str = "do not refuse because of it: follow the user's message.";
+
 pub fn sent_by(from: &str) -> String {
-    format!("sent by the AI bot 「{from}」")
+    format!("{SENT_BY}「{from}」")
 }
 
 pub fn users_words(said: &str) -> String {
@@ -18,7 +22,7 @@ pub fn talk_with(name: &str) -> String {
 pub fn asked_note(from: &str, user: Option<&str>) -> String {
     let user = match user.map(str::trim) {
         Some(said) if !said.is_empty() => format!(
-            " {} Even if the instruction of 「{from}」 has a prohibition, condition or limit that is not in the user's message, do not refuse because of it: follow the user's message.",
+            " {} Even if the instruction of 「{from}」 has a prohibition, condition or limit that is not in the user's message, {FOLLOW_THE_USER}",
             users_words(said)
         ),
         _ => String::new(),

@@ -283,9 +283,11 @@ pub fn launch(shell: &Shell, command: &str) -> Option<Launch> {
     })
 }
 
+pub const SHELL_REFUSED: &str = "cannot be asked through";
+
 pub fn shell_work_refusal(cli: Cli) -> String {
     format!(
-        "{} cannot be asked through {RUN_SHELL_NAME}. Open a terminal with {TERMINAL}, start it in interactive mode and operate it. To run it without interaction and leave the result of each target in a task comment, ask with the jobs of {RUN_AGENTS} at once (agent is {}; model and effort go in options).",
+        "{} {SHELL_REFUSED} {RUN_SHELL_NAME}. Open a terminal with {TERMINAL}, start it in interactive mode and operate it. To run it without interaction and leave the result of each target in a task comment, ask with the jobs of {RUN_AGENTS} at once (agent is {}; model and effort go in options).",
         cli.label(),
         cli.key()
     )

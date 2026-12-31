@@ -16,7 +16,7 @@ const MAX_TRACK_CHARS: usize = 4000;
 pub const ARRANGE_PLACE: &str = "新しいタスクの整理（アプリが自動で始めました）";
 pub const TRACK_PLACE: &str = "コメントからの更新（アプリが自動で始めました）";
 
-const ARRANGE: &str = "(Automatic message from the app)\n\
+pub const ARRANGE: &str = "(Automatic message from the app)\n\
     The following tasks were newly created or had a new link written. Tidy each with update_task.\n\
     - Make the title a short phrase that shows the content at a glance. Retitle a title containing a URL from the title of the link target (keep the purpose the user wrote, such as 「〜のレビュー」).\n\
     - Write the link URL and key points in the description. For links in the URL field of the task, do not copy the URL into the description; write only the key points. Do not erase text the user wrote.\n\

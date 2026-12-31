@@ -1458,8 +1458,8 @@ fn the_shell_refuses_work_for_an_agent_cli(cx: &mut TestAppContext) {
         .rev()
         .find_map(|m| m["content"][0]["content"].as_str().map(str::to_owned))
         .unwrap();
-    assert!(result.contains("run_agents の jobs"), "{result}");
-    assert!(result.contains("agent は claude"), "{result}");
+    assert!(result.contains("run_agents"), "{result}");
+    assert!(result.contains("claude"), "{result}");
 }
 
 fn assert_stopped_notice(item: Option<&Item>, asked: std::time::Instant) {
@@ -3122,7 +3122,7 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(!system.contains("ユーザーが決めたスキル"), "{system}");
+    assert!(!system.contains(malakt_ai::tools::SKILLS_HEAD), "{system}");
     settings(cx, true);
     click(cx, window, ("ai-skill-on", 0usize));
     assert!(skills_in(cx, None)[0].enabled);
@@ -4018,7 +4018,7 @@ fn fetch_notes_never_reach_the_task(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(message.contains("注記を書かない"), "{message}");
+    assert!(message.contains(malakt_ai::upkeep::ARRANGE), "{message}");
     let tasks = all_tasks(cx);
     assert_eq!(tasks[0].title, "https://github.com/o/r/pull/7");
     assert_eq!(tasks[0].description, "PR: https://github.com/o/r/pull/7");
@@ -7247,7 +7247,7 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
     assert_eq!(world.sent().len(), 2);
     let asked = last_asked(&world);
     assert!(asked.starts_with("ーニャ 3 ら別段"), "{asked}");
-    assert!(asked.contains("書き直したものです"), "{asked}");
+    assert!(asked.contains(malakt_ai::tools::REWRITTEN_HEAD), "{asked}");
     assert!(
         asked.contains(&malakt_ai::tools::previous_message("ーニャ 2 ら別段")),
         "{asked}"
@@ -7406,7 +7406,10 @@ fn a_correction_while_thinking_is_steered_without_stopping(cx: &mut TestAppConte
         messages[n - 1]["content"][0]["text"],
         "待って、それは違う。ただ彼"
     );
-    assert!(!sent[1].2.to_string().contains("途中で止めました"));
+    assert!(!sent[1]
+        .2
+        .to_string()
+        .contains(malakt_ai::queue::STOPPED_NOTE));
     assert_eq!(task_count(cx), 1);
 }
 
@@ -13383,7 +13386,10 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
         theirs.contains(&malakt_ai::agent::users_words("始めて人間というものを見")),
         "{theirs}"
     );
-    assert!(theirs.contains("それを理由に断らず"), "{theirs}");
+    assert!(
+        theirs.contains(malakt_ai::agent::FOLLOW_THE_USER),
+        "{theirs}"
+    );
     let back = sent[2].2["messages"].to_string();
     assert!(back.contains("予定は 2 件です。"), "{back}");
     let results = thread_results(cx);
@@ -13589,7 +13595,7 @@ fn sent_to_the_helper(world: &World) -> String {
         .sent()
         .iter()
         .map(|sent| sent.2["messages"].to_string())
-        .find(|m| m.contains("一番獰悪な種族") && m.contains("が送った指示"))
+        .find(|m| m.contains("一番獰悪な種族") && m.contains(malakt_ai::agent::SENT_BY))
         .expect("k4wq8zn2")
 }
 

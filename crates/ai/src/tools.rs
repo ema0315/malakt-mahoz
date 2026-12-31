@@ -4091,6 +4091,8 @@ pub fn thread_note(before: &[(bool, String)], root: Option<(bool, String)>) -> S
 
 const MAX_REWRITTEN_CHARS: usize = 400;
 
+pub const REWRITTEN_HEAD: &str = "(The above is a rewrite of a message the user sent before.";
+
 pub fn previous_message(was: &str) -> String {
     format!("Previous message: 「{was}」")
 }
@@ -4101,7 +4103,7 @@ pub fn rewritten_note(old: &str) -> String {
         was.push('…');
     }
     format!(
-        "\n\n(The above is a rewrite of a message the user sent before. Read the rewritten message again and answer again. Where an operation based on the previous message does not match the rewritten one, fix it. {})",
+        "\n\n{REWRITTEN_HEAD} Read the rewritten message again and answer again. Where an operation based on the previous message does not match the rewritten one, fix it. {})",
         previous_message(&was)
     )
 }
