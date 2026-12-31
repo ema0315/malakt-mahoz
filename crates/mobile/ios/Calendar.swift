@@ -275,12 +275,14 @@ private let settle: UInt64 = 1_500_000_000
             if let error = try await move(pair.calendar, to: place) { failed = error }
             guard owner == m.profile, !m.locked else { throw CancellationError() }
         }
+        pairs = kept(kind)
+        guard !pairs.isEmpty else { return nil }
+        if let failed { throw failed }
         var seen = Set<String>()
         let spaces = pairs.flatMap(\.spaces).filter { seen.insert($0).inserted }
         if pairs.allSatisfy({ m.prefs.bool(forKey: Self.held(profile, $0.calendar)) }) { m.prefs.set(true, forKey: Self.held(profile, id)) }
         m.prefs.removeObject(forKey: Self.armed(profile, id))
         keep([CalendarPair(calendar: id, spaces: spaces.contains(everywhere) ? [everywhere] : spaces, into: pairs[0].into)])
-        if let failed { throw failed }
         return place
     }
 
@@ -293,6 +295,7 @@ private let settle: UInt64 = 1_500_000_000
         }
         let made = found.compactMapValues { $0.creationDate.map { Int($0.timeIntervalSince1970) } }
         let moves = try await m.send(native("agenda_moves", ["links": left, "made": made]), profile)["moves"] as? [String] ?? []
+        guard kept(kind).contains(where: { $0.calendar == from }) else { return nil }
         var moved = links(place.calendarIdentifier)
         var failed: Error?
         for key in moves {
@@ -311,7 +314,7 @@ private let settle: UInt64 = 1_500_000_000
             m.prefs.set(moved, forKey: ties(place.calendarIdentifier))
             m.prefs.set(left, forKey: ties(from))
         }
-        m.prefs.removeObject(forKey: ties(from))
+        if failed == nil { m.prefs.removeObject(forKey: ties(from)) }
         return failed
     }
 
