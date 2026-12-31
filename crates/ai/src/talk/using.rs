@@ -501,6 +501,9 @@ fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
     }
     match verdict {
         Verdict::Refuse(why) => Err(Fault::Failed(why.into())),
+        Verdict::Ask if permit::unexplained(&call.name, &call.args) => {
+            Err(Fault::Failed(permit::explain_first()))
+        }
         Verdict::Ask if !tools.confirm(call) => Err(Fault::Denied),
         Verdict::Ask | Verdict::Run => Ok(()),
     }
