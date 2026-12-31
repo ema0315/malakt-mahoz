@@ -193,6 +193,7 @@ pub fn probe(url: &str, headers: &[(&str, String)]) -> Result<(u16, String), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reply::Trouble;
 
     #[test]
     fn a_persistent_request_is_waited_for_longer_than_a_streamed_one() {
@@ -285,23 +286,17 @@ mod tests {
             json!({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}),
         ]);
         let error = read_events(failed.as_bytes(), &|_| {}).unwrap_err();
-        assert_eq!(
-            crate::brief(&error),
-            "サーバーが混み合っています。少し待ってから送り直してください。"
-        );
+        assert!(Trouble::Overloaded.shows(&error), "{error}");
         assert!(error.contains("Overloaded"));
         let too_long = events(&[
             json!({"type": "error", "error": {"code": "context_length_exceeded", "message": "q7xk2mvp"}}),
         ]);
         let error = read_events(too_long.as_bytes(), &|_| {}).unwrap_err();
-        assert_eq!(crate::brief(&error), TOO_LONG);
+        assert!(Trouble::TooLong.shows(&error), "{error}");
         assert!(error.ends_with("q7xk2mvp"));
         let other = format!("data: {}\n\n", json!({"error": {"message": "y9fz3wqd"}}));
         let error = read_events(other.as_bytes(), &|_| {}).unwrap_err();
-        assert_eq!(
-            crate::brief(&error),
-            "返事が途中で止まりました。もう一度送ってください。"
-        );
+        assert!(Trouble::BrokeOff.shows(&error), "{error}");
         let broken = events(&[
             json!({"type": "message_start", "message": {"content": []}}),
             json!({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "t", "name": "add_task", "input": {}}}),
@@ -310,72 +305,42 @@ mod tests {
             json!({"type": "message_stop"}),
         ]);
         let error = read_events(broken.as_bytes(), &|_| {}).unwrap_err();
-        assert_eq!(
-            crate::brief(&error),
-            "AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。"
-        );
+        assert!(Trouble::BadToolCall.shows(&error), "{error}");
         assert!(error.contains("add_task"));
         let early = events(&[json!({"type": "message_start", "message": {"content": []}})]);
-        assert!(read_events(early.as_bytes(), &|_| {})
-            .unwrap_err()
-            .contains("途中で切れました"));
+        let error = read_events(early.as_bytes(), &|_| {}).unwrap_err();
+        assert!(Trouble::CutOff.shows(&error), "{error}");
     }
 
     #[test]
     fn error_statuses_show_a_short_reason_and_keep_the_detail_below() {
         let error = describe(401, r#"{"type":"error","error":{"message":"q7xk2mvp"}}"#);
-        assert_eq!(
-            crate::brief(&error),
-            "API キーが通りませんでした。「設定」で API キーを確認してください。"
-        );
+        assert!(Trouble::Key.shows(&error), "{error}");
         assert!(error.ends_with("401 q7xk2mvp"));
 
         let error = describe(404, "y9fz3wqd");
-        assert_eq!(
-            crate::brief(&error),
-            "モデルが見つかりませんでした。「設定」でモデルを確認してください。"
-        );
+        assert!(Trouble::NoModel.shows(&error), "{error}");
         assert!(error.ends_with("404 y9fz3wqd"));
 
-        for (status, body, headline) in [
-            (
-                429,
-                "k3vn8rtc",
-                "利用の上限に達しました。少し待ってから送り直してください。",
-            ),
-            (
-                503,
-                "k3vn8rtc",
-                "サーバーが応答できませんでした。少し待ってから送り直してください。",
-            ),
+        for (status, body, kind) in [
+            (429, "k3vn8rtc", Trouble::Limit),
+            (503, "k3vn8rtc", Trouble::Server),
             (
                 400,
                 r#"{"error":{"code":"context_length_exceeded","message":"k3vn8rtc"}}"#,
-                TOO_LONG,
+                Trouble::TooLong,
             ),
-            (
-                400,
-                "k3vn8rtc",
-                "モデルが、送った内容を受け付けませんでした。ほかのモデルを選んで送り直してください。",
-            ),
+            (400, "k3vn8rtc", Trouble::Rejected),
             (
                 400,
                 "Unsupported value: 'reasoning_effort' does not support k3vn8rtc",
-                "このモデルでは、選んだ考える深さを使えません。考える深さを「標準」にして送り直してください。",
+                Trouble::Effort,
             ),
-            (
-                402,
-                "k3vn8rtc",
-                "サービスの残高が足りません。サービスの支払いの画面で残高を確認してください。",
-            ),
-            (408, "k3vn8rtc", "返事が時間内に届きませんでした。もう一度送ってください。"),
-            (413, "k3vn8rtc", TOO_LONG),
+            (402, "k3vn8rtc", Trouble::Balance),
+            (408, "k3vn8rtc", Trouble::TimedOut),
+            (413, "k3vn8rtc", Trouble::TooLong),
         ] {
-            assert_eq!(
-                crate::brief(&describe(status, body)),
-                headline,
-                "{status} {body}"
-            );
+            assert!(kind.shows(&describe(status, body)), "{status} {body}");
         }
     }
 
@@ -400,13 +365,10 @@ mod tests {
         let failed = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"limit\"}}}\n\n";
         assert!(read_events(failed.as_bytes(), &|_| {})
             .unwrap_err()
-            .contains("利用上限"));
-        assert!(read_events(
-            "data: {\"type\":\"response.created\"}\n\n".as_bytes(),
-            &|_| {}
-        )
-        .unwrap_err()
-        .contains("途中で切れました"));
+            .contains(crate::reply::USAGE_URL));
+        let early = "data: {\"type\":\"response.created\"}\n\n";
+        let error = read_events(early.as_bytes(), &|_| {}).unwrap_err();
+        assert!(Trouble::CutOff.shows(&error), "{error}");
     }
 
     #[test]
@@ -415,7 +377,7 @@ mod tests {
             403,
             r#"{"error":{"code":"subscription_sharing_user_not_eligible","message":"no"}}"#,
         );
-        assert!(error.contains("ChatGPT アカウントのプラン"));
+        assert!(Trouble::PlanNotEligible.shows(&error), "{error}");
         assert!(describe(503, r#"{"detail":"unavailable"}"#).contains("unavailable"));
     }
 
