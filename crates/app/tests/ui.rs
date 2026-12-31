@@ -2171,7 +2171,8 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.modal, Modal::WorkspaceSettings(ws.clone()));
-        assert!(view.error.as_ref().is_some_and(|e| e.contains("基準日")));
+        let bad = malakt_core::defaults::bad_basis_date("2026-02-30");
+        assert!(view.error.as_ref().is_some_and(|e| e.contains(&bad)));
     });
 
     set(cx, |v| &v.inputs.ws_date, "2027-01-03");
@@ -11717,7 +11718,9 @@ fn a_plugin_setting_changes_the_field_of_that_plugin_only(cx: &mut TestAppContex
             let error = v
                 .run_ai_tool("set_plugin_setting", &args, window, cx)
                 .unwrap_err();
-            assert!(error.contains("■□・●○ のどれかにしてください"), "{error}");
+            let choices = ["■□".to_owned(), "●○".to_owned()];
+            let refused = malakt_plugins::manifest::not_an_option("進み具合の印", &choices);
+            assert!(error.contains(&refused), "{error}");
         })
     });
     let values: serde_json::Value =
