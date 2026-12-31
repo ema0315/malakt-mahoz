@@ -389,11 +389,11 @@ mod tests {
         assert_eq!(of(&s), [(account.id.clone(), false)]);
         let labels = s.sync_labels_of_workspaces().unwrap();
         assert_eq!(labels.into_values().collect::<Vec<_>>(), ["「w6hq2n」"]);
-        let why = s.caldav_account(&account.id).unwrap_err().to_string();
-        assert!(
-            why.contains("「連携」でアカウントを追加し直してください"),
-            "{why}"
-        );
+        assert!(matches!(
+            s.caldav_account(&account.id),
+            Err(crate::Error::NotFound(what))
+                if what == malakt_words::tell(crate::caldav::NO_ACCOUNT)
+        ));
     }
 
     #[test]

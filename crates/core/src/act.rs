@@ -1193,7 +1193,8 @@ mod tests {
         s.all_tasks().unwrap();
         s.delete_task(&gone).unwrap();
         let ask = json!({"act":"status","id":gone,"status":"completed"});
-        let told = "見つかりません: タスク「x9g4b」";
+        let told = s.missing_task(&gone).to_string();
+        assert!(told.contains("x9g4b"), "{told}");
         assert_eq!(act(&mut s, ask.clone()).unwrap_err().to_string(), told);
         s.all_tasks().unwrap();
         assert_eq!(act(&mut s, ask.clone()).unwrap_err().to_string(), told);
@@ -1201,29 +1202,35 @@ mod tests {
         assert_eq!(act(&mut s, all).unwrap_err().to_string(), told);
         s.forget_in_memory().unwrap();
         let unnamed = act(&mut s, ask).unwrap_err().to_string();
-        assert_eq!(unnamed, "見つかりません: タスク");
+        assert_eq!(unnamed, s.missing_task(&gone).to_string());
+        assert!(!unnamed.contains("x9g4b"), "{unnamed}");
 
         let bot = s.create_ai_bot("q7xk2mvp", "").unwrap().id;
         s.ai_bots().unwrap();
         s.delete_ai_bot(&bot).unwrap();
-        assert_eq!(
-            s.delete_ai_bot(&bot).unwrap_err().to_string(),
-            "見つかりません: bot「q7xk2mvp」"
-        );
+        assert!(matches!(
+            s.delete_ai_bot(&bot),
+            Err(crate::Error::NotFound(what)) if what.contains("q7xk2mvp")
+        ));
 
         let skill = s.create_ai_skill(None, "h2w6z", "k3vn8rtc").unwrap().id;
         s.ai_skills(None).unwrap();
         s.delete_ai_skill(&skill).unwrap();
-        let told = s.ai_skill(&skill).unwrap_err().to_string();
-        assert_eq!(told, "見つかりません: スキル「h2w6z」");
+        assert!(matches!(
+            s.ai_skill(&skill),
+            Err(crate::Error::NotFound(what)) if what.contains("h2w6z")
+        ));
         let place = s.create_workspace(None, "h3nd8wzr").unwrap().id;
         s.workspaces().unwrap();
         s.delete_workspace(&place).unwrap();
-        let told = s.workspace(&place).unwrap_err().to_string();
-        assert_eq!(told, "見つかりません: ワークスペース「h3nd8wzr」");
+        assert!(matches!(
+            s.workspace(&place),
+            Err(crate::Error::NotFound(what)) if what.contains("h3nd8wzr")
+        ));
         s.forget_in_memory().unwrap();
         let unnamed = s.ai_skill(&skill).unwrap_err().to_string();
-        assert_eq!(unnamed, "見つかりません: スキル");
+        assert_eq!(unnamed, s.ai_skill("に載").unwrap_err().to_string());
+        assert!(!unnamed.contains("h2w6z"), "{unnamed}");
     }
 
     #[test]

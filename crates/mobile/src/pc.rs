@@ -27,7 +27,10 @@ use std::time::{Duration, Instant};
 const OPENING: Duration = Duration::from_secs(12);
 const STEP: Duration = Duration::from_millis(150);
 const RETURN: Duration = Duration::from_secs(600);
-const STOPPED: &str = mark!("止めました");
+pub const STOPPED: &str = mark!("止めました");
+pub const OFFLINE: &str = mark!("PC につながっていません");
+pub const UNLINKED: &str = mark!("この PC は登録されていません");
+pub const DONE_ALREADY: &str = mark!("このルーティンは、すでに実行されています");
 const UNSTOPPED: &str = mark!("PC につながらないので、次につながったときに止めます");
 const ALLOWED: [&str; 12] = [
     "open", "view", "leave", "fit", "type", "paste", "press", "click", "scroll", "restart", "end",
@@ -157,10 +160,7 @@ pub(crate) fn reached(id: &str) -> bool {
 }
 
 fn live(id: &str) -> Result<Arc<Live>> {
-    held(&LIVE)
-        .get(id)
-        .cloned()
-        .context(say!("PC につながっていません"))
+    held(&LIVE).get(id).cloned().context(tell(OFFLINE))
 }
 
 fn joined() -> Result<Pc> {
@@ -190,7 +190,7 @@ fn cancel() {
 fn found<'a>(pcs: &'a mut [Pc], id: &str) -> Result<&'a mut Pc> {
     pcs.iter_mut()
         .find(|pc| pc.id == id)
-        .context(say!("この PC は登録されていません"))
+        .context(tell(UNLINKED))
 }
 
 fn follow_moves(s: &mut Store) -> Result<()> {
@@ -317,7 +317,7 @@ impl Command {
                 change(s, |pcs| {
                     let before = pcs.len();
                     pcs.retain(|pc| pc.id != id);
-                    ensure!(pcs.len() < before, say!("この PC は登録されていません"));
+                    ensure!(pcs.len() < before, tell(UNLINKED));
                     Ok(())
                 })?;
                 close(&id);
@@ -488,7 +488,7 @@ fn ready(caller: &Caller, going: &dyn Fn() -> bool, until: Instant) -> Result<Ar
             },
             None => connect(caller.pc.clone(), caller.secret)?,
         }
-        ensure!(Instant::now() < until, say!("PC につながっていません"));
+        ensure!(Instant::now() < until, tell(OFFLINE));
         std::thread::sleep(STEP);
     }
 }

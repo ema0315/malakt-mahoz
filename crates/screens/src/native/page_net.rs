@@ -204,7 +204,10 @@ fn row(asked: &Asked, state: &State) -> Value {
 }
 
 fn refused(asked: &Asked) -> String {
-    let origin = origin_of(&asked.url).unwrap_or_default();
+    not_allowed(&origin_of(&asked.url).unwrap_or_default())
+}
+
+pub fn not_allowed(origin: &str) -> String {
     say!("{origin} との通信は許可されていません", origin)
 }
 

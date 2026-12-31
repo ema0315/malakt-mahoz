@@ -414,12 +414,13 @@ pub(crate) fn handle(s: &Store, command: &str, v: &Values) -> Result<Value> {
     }
 }
 
+fn sign_in_refused(last: &str) -> String {
+    say!("GitHub にサインインできません。{last}", last)
+}
+
 fn signed_in(told: Told) -> Result<Value> {
     let last = told.output.lines().last().unwrap_or_default().to_owned();
-    ensure!(
-        told.code == 0,
-        say!("GitHub にサインインできません。{last}", last)
-    );
+    ensure!(told.code == 0, sign_in_refused(&last));
     told.account.context(say!("GitHub にサインインできません"))
 }
 

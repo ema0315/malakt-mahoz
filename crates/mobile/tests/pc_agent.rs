@@ -249,11 +249,18 @@ fn a_pc_removed_while_its_agent_answers_stops_the_agent_and_is_left() {
     let chat = saying.join().unwrap();
     assert_eq!(
         told(&chat),
-        ["吾輩は猫である。", "吾輩は", "この PC は登録されていません"]
+        [
+            "吾輩は猫である。",
+            "吾輩は",
+            malakt_words::tell(malakt_mobile::pc::UNLINKED)
+        ]
     );
     assert_eq!(room.far.front.stops.lock().unwrap().len(), 1);
     let left = linked(json!({"link": "wait", "id": room.far.id}));
-    assert_eq!(left["error"], "PC につながっていません");
+    assert_eq!(
+        left["error"],
+        malakt_words::tell(malakt_mobile::pc::OFFLINE)
+    );
     room.far.front.hold.store(false, Ordering::SeqCst);
 }
 
@@ -536,6 +543,9 @@ fn a_gh_command_on_the_pc_is_stopped_from_the_phone() {
         room.native(json!({"action": "gh", "command": "stop", "values": values}));
         running.join().unwrap()
     });
-    assert_eq!(failed["error"], "止めました");
+    assert_eq!(
+        failed["error"],
+        malakt_words::tell(malakt_mobile::pc::STOPPED)
+    );
     assert_eq!(room.far.front.stops.lock().unwrap().len(), 1);
 }

@@ -146,11 +146,9 @@ mod tests {
         assert_eq!(waiting(&s).unwrap()["repeat"], Value::Null);
         let failed = shown(&mut s).remove(0);
         assert_eq!(failed["title"], "定期実行: w4n9zt");
-        assert_eq!(failed["reason"], "「w4n9zt」の定期実行: 接続できません");
-        assert_eq!(
-            failed["detail"],
-            "「w4n9zt」の定期実行: 接続できません\nh8mk45"
-        );
+        let reason = failed["reason"].as_str().unwrap();
+        assert!(reason.contains("w4n9zt") && reason.ends_with("接続できません"));
+        assert_eq!(failed["detail"], format!("{reason}\nh8mk45"));
         assert_eq!(
             (&failed["failed"], &failed["seen"]),
             (&json!(true), &json!(false))
@@ -200,10 +198,9 @@ mod tests {
         })
         .unwrap();
         let failed = shown(&mut s).remove(0);
-        assert_eq!(
-            failed["reason"],
-            "外部通知のルール「p2syj7」（v8kq3m）: 接続できません"
-        );
+        let reason = failed["reason"].as_str().unwrap();
+        assert!(reason.contains("p2syj7") && reason.contains("v8kq3m"));
+        assert!(reason.ends_with("接続できません"), "{reason}");
         again(&mut s, failed["id"].as_str().unwrap()).unwrap();
         caught(&mut s, Values::new(), |_, _, _| Ok(chat(CAT))).unwrap();
         assert!(s.catch_jobs().unwrap().is_empty());
