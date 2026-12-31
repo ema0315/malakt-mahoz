@@ -9270,7 +9270,9 @@ fn a_plus_follows_the_last_tab_of_the_column_here(cx: &mut TestAppContext, spot:
         let plus = window.find("term-new-below").bounds();
         assert!(plus.top() >= tab.bottom(), "{spot:?}");
         assert!(plus.bottom() <= strip.bottom(), "{spot:?}");
-        assert!(plus.right() < strip.center().x, "{spot:?}");
+        assert!(plus.left() <= tab.left(), "{spot:?}");
+        assert!(plus.right() >= tab.right(), "{spot:?}");
+        assert!(plus.size.height >= tab.size.height, "{spot:?}");
         assert!(tab.right() <= strip.right() - px(16.), "{spot:?}");
     });
     click(&mut on, window, "term-new-below");
