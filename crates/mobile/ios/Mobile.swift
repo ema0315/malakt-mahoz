@@ -218,6 +218,7 @@ private let earlierKeys: [String: String] = [
         following = Task { [weak self] in
             var seen = 0
             var shown = ""
+            var linked = ""
             while !Task.isCancelled {
                 guard let self, target == self.profile, !self.locked else { return }
                 do {
@@ -235,6 +236,11 @@ private let earlierKeys: [String: String] = [
                         self.heardOffer()
                     }
                     if !news.text("name").isEmpty, news.text("name") != self.profiles[target] { self.nameProfile(target, news.text("name")) }
+                    let link = "\(news.int("opened")).\(news.flag("open"))"
+                    if link != linked {
+                        linked = link
+                        if news.flag("open") { self.askMinds() }
+                    }
                     let next = "\(news.int("changes")).\(news.flag("open"))"
                     if next != shown, !self.pcUnguarded, news.flag("open") || news.int("at") > 0 {
                         try await self.load()

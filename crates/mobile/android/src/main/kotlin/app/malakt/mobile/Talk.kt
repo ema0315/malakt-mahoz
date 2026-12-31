@@ -551,6 +551,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
                     settled(target)
                     after?.invoke()
                     after = null
+                    if (done && fault.isEmpty() && !m.locked && form?.optBoolean("live") == true) join()
                 }
             }
         }

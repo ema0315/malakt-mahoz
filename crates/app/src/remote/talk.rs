@@ -501,7 +501,7 @@ impl Remote {
         let from = said.map_or(before.0, |at| at + 1);
         let opened = said.is_some() || rewrites.is_some() || again;
         self.attach(line, chat, session, guest, from, opened, cx);
-        Ok(Value::Null)
+        Ok(said.map_or(Value::Null, |_| json!({"until": from})))
     }
 
     pub(super) fn react(&mut self, ask: &Value, cx: &mut Context<Self>) -> Result<Value, String> {

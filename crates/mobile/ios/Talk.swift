@@ -597,6 +597,7 @@ struct Branch: Equatable {
                     settled(target)
                     after?()
                     after = nil
+                    if done && fault.isEmpty && !m.locked && form?.flag("live") == true { join() }
                 }
             }
             do {

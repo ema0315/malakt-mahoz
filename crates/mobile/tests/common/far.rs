@@ -19,6 +19,7 @@ pub(crate) struct Front {
     pub knocks: AtomicUsize,
     pub hold: AtomicBool,
     pub talking: AtomicBool,
+    pub until: AtomicUsize,
     pub forgets: AtomicBool,
     pub silent: AtomicBool,
     pub ran: Mutex<Vec<Value>>,
@@ -74,7 +75,10 @@ impl Desk for Front {
                 if running {
                     line.say(&json!({"event": "chat", "chat": ask["chat"], "running": true}));
                 }
-                json!({"running": running})
+                match self.until.load(Ordering::SeqCst) {
+                    0 => json!({"running": running}),
+                    until => json!({"running": running, "until": until}),
+                }
             }
             Some("mcp") => json!({"url": "http://127.0.0.1:47811/mcp"}),
             Some("tool") => {
