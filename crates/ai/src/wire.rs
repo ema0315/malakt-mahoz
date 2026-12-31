@@ -1,4 +1,5 @@
 pub use crate::reply::error_message;
+use crate::reply::Trouble;
 use crate::script::{self, Script};
 use malakt_core::chats;
 use malakt_words::say;
@@ -596,8 +597,8 @@ fn messages_parse(response: &Value) -> Result<Reply, String> {
         }
     }
     reply.notice = match response.get("stop_reason").and_then(Value::as_str) {
-        Some("refusal") => Some(say!("モデルがこの依頼への回答を断りました。").into()),
-        Some("max_tokens") => Some(say!("返事が長さの上限に達して、途中で終わりました。").into()),
+        Some("refusal") => Some(Trouble::Refusal.headline().into()),
+        Some("max_tokens") => Some(Trouble::Truncated.headline().into()),
         _ => None,
     };
     reply.cut = response.get("stop_reason").and_then(Value::as_str) == Some("max_tokens");
@@ -674,7 +675,7 @@ fn parse_arguments(name: &str, arguments: Option<&Value>) -> Result<Value, Strin
         Some(Value::String(s)) if s.trim().is_empty() => Ok(json!({})),
         Some(Value::String(s)) => serde_json::from_str(s).map_err(|e| {
             crate::fault(
-                say!("AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。"),
+                crate::reply::Trouble::BadToolCall.headline(),
                 format!("{name}: {e}"),
             )
         }),
@@ -717,7 +718,7 @@ fn chat_parse(response: &Value) -> Result<Reply, String> {
             refusal
         ));
     } else if choice.get("finish_reason").and_then(Value::as_str) == Some("length") {
-        reply.notice = Some(say!("返事が長さの上限に達して、途中で終わりました。").into());
+        reply.notice = Some(Trouble::Truncated.headline().into());
         reply.cut = true;
         reply.cut_in_text = reply.calls.is_empty();
         reply.calls.clear();
@@ -965,7 +966,7 @@ fn ollama_parse(response: &Value) -> Result<Reply, String> {
         });
     }
     if response.get("done_reason").and_then(Value::as_str) == Some("length") {
-        reply.notice = Some(say!("返事が長さの上限に達して、途中で終わりました。").into());
+        reply.notice = Some(Trouble::Truncated.headline().into());
         reply.cut = true;
         reply.cut_in_text = reply.calls.is_empty();
         reply.calls.clear();
@@ -1048,7 +1049,7 @@ fn gemini_call_id(index: usize) -> String {
 
 fn gemini_parse(response: &Value) -> Result<Reply, String> {
     let refused = || Reply {
-        notice: Some(say!("モデルがこの依頼への回答を断りました。").into()),
+        notice: Some(Trouble::Refusal.headline().into()),
         ..Default::default()
     };
     if response.pointer("/promptFeedback/blockReason").is_some() {
@@ -1076,7 +1077,7 @@ fn gemini_parse(response: &Value) -> Result<Reply, String> {
     }
     match candidate.get("finishReason").and_then(Value::as_str) {
         Some("MAX_TOKENS") => {
-            reply.notice = Some(say!("返事が長さの上限に達して、途中で終わりました。").into());
+            reply.notice = Some(Trouble::Truncated.headline().into());
             reply.cut = true;
             reply.cut_in_text = reply.calls.is_empty();
             reply.calls.clear();
@@ -1244,12 +1245,8 @@ fn cursor_parse(response: &Value) -> Result<Reply, String> {
         let Some(end) = after.find("```") else {
             return Err(say!("Grok Build の返事のツール呼び出しが、途中で切れています").into());
         };
-        let block: Value = serde_json::from_str(after[..end].trim()).map_err(|e| {
-            crate::fault(
-                say!("AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。"),
-                e,
-            )
-        })?;
+        let block: Value = serde_json::from_str(after[..end].trim())
+            .map_err(|e| crate::fault(crate::reply::Trouble::BadToolCall.headline(), e))?;
         reply.calls.push(ToolCall {
             id: format!("cursor-{}", reply.calls.len()),
             name: text_of(&block, "name"),
@@ -1744,13 +1741,16 @@ mod tests {
 
     #[test]
     fn refusal_and_truncation_are_reported_and_run_no_tools() {
-        for (reason, word) in [("refusal", "断りました"), ("max_tokens", "上限")] {
+        for (reason, kind) in [
+            ("refusal", Trouble::Refusal),
+            ("max_tokens", Trouble::Truncated),
+        ] {
             let response = json!({
                 "stop_reason": reason,
                 "content": [{"type": "tool_use", "id": "t", "name": "delete_task", "input": {}}],
             });
             let reply = parse(Wire::Messages, &response).unwrap();
-            assert!(reply.notice.unwrap().contains(word));
+            assert!(kind.shows(&reply.notice.unwrap()));
             assert!(reply.calls.is_empty());
             assert_eq!(reply.raw, None);
         }
@@ -1759,14 +1759,11 @@ mod tests {
             "tool_calls": [{"id": "1", "function": {"name": "x", "arguments": "{}"}}],
         }}]});
         let reply = parse(Wire::Chat, &response).unwrap();
-        assert!(reply.notice.unwrap().contains("上限"));
+        assert!(Trouble::Truncated.shows(&reply.notice.unwrap()));
         assert!(reply.calls.is_empty());
         let response = json!({"choices": [{"message": {"content": null, "refusal": "とい"}}]});
-        assert!(parse(Wire::Chat, &response)
-            .unwrap()
-            .notice
-            .unwrap()
-            .contains("とい"));
+        let notice = parse(Wire::Chat, &response).unwrap().notice.unwrap();
+        assert!(Trouble::Refusal.shows(&notice) && notice.ends_with("とい"));
         let response = json!({"status": "incomplete", "output": [
             {"type": "function_call", "call_id": "c", "name": "x", "arguments": "{}"},
         ]});
@@ -2337,10 +2334,8 @@ mod tests {
             ]}),
         )
         .unwrap();
-        assert_eq!(
-            reply.notice.as_deref(),
-            Some("モデルがこの依頼への回答を断りました。z5")
-        );
+        let notice = reply.notice.unwrap();
+        assert!(Trouble::Refusal.shows(&notice) && notice.ends_with("z5"));
         assert_eq!(reply.text, "");
     }
 
@@ -2355,10 +2350,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(reply.text, "輩はこ");
-        assert_eq!(
-            reply.notice.as_deref(),
-            Some("モデルがこの依頼への回答を断りました。")
-        );
+        assert!(Trouble::Refusal.shows(&reply.notice.unwrap()));
         assert!(reply.calls.is_empty());
         assert_eq!(reply.raw, None);
     }

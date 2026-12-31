@@ -324,7 +324,7 @@ pub fn fit_rules(system: &str, window: u64) -> Option<String> {
         .unwrap_or(system.len());
     let (words, skills) = system.split_at(at);
     let room = window * RULES_PERCENT / 100;
-    if tokens_of(words) <= room + crate::tools::told_guides(words) {
+    if tokens_of(words) <= room {
         return None;
     }
     let mut used = 0;

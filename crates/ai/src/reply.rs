@@ -8,7 +8,74 @@ pub const SIGNED_OUT: &str =
 
 pub const TOO_LONG: &str = mark!("会話が長すぎて、モデルが一度に読める量を超えました。");
 
-fn headline(status: Option<u16>, raw: &str) -> &'static str {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    TooLong,
+    Balance,
+    Overloaded,
+    Key,
+    NoModel,
+    Limit,
+    Server,
+    TimedOut,
+    Effort,
+    Rejected,
+    BrokeOff,
+    BadToolCall,
+    CutOff,
+    PlanRejected,
+    PlanSignIn,
+    PlanRegion,
+    PlanNoModel,
+    PlanLimit,
+    PlanServer,
+    PlanNotEligible,
+    Refusal,
+    Truncated,
+}
+
+impl Trouble {
+    pub fn headline(self) -> &'static str {
+        match self {
+            Self::TooLong => tell(TOO_LONG),
+            Self::Balance => say!(
+                "サービスの残高が足りません。サービスの支払いの画面で残高を確認してください。"
+            ),
+            Self::Overloaded => say!("サーバーが混み合っています。少し待ってから送り直してください。"),
+            Self::Key => say!("API キーが通りませんでした。「設定」で API キーを確認してください。"),
+            Self::NoModel => say!("モデルが見つかりませんでした。「設定」でモデルを確認してください。"),
+            Self::Limit => say!("利用の上限に達しました。少し待ってから送り直してください。"),
+            Self::Server => {
+                say!("サーバーが応答できませんでした。少し待ってから送り直してください。")
+            }
+            Self::TimedOut => say!("返事が時間内に届きませんでした。もう一度送ってください。"),
+            Self::Effort => say!("このモデルでは、選んだ考える深さを使えません。考える深さを「標準」にして送り直してください。"),
+            Self::Rejected => say!(
+                "モデルが、送った内容を受け付けませんでした。ほかのモデルを選んで送り直してください。"
+            ),
+            Self::BrokeOff => say!("返事が途中で止まりました。もう一度送ってください。"),
+            Self::BadToolCall => {
+                say!("AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。")
+            }
+            Self::CutOff => say!("返事が途中で切れました。もう一度送ってください。"),
+            Self::PlanRejected => say!("ChatGPT が、送った内容を受け付けませんでした。モデルか考える深さを変えて送り直してください。"),
+            Self::PlanSignIn => say!("ChatGPT のサインインが通りませんでした。もう一度送っても直らなければ、設定の「ChatGPT アカウント」でサインインし直してください。"),
+            Self::PlanRegion => say!("この ChatGPT アカウントか地域では、ほかのアプリから ChatGPT を使えません。"),
+            Self::PlanNoModel => say!("このモデルは ChatGPT のプランでは使えません。ほかのモデルを選んでください。"),
+            Self::PlanLimit => say!("ChatGPT の利用の上限に達しました。少し待ってから送り直してください。"),
+            Self::PlanServer => say!("ChatGPT が応答できませんでした。少し待ってから送り直してください。"),
+            Self::PlanNotEligible => say!("この ChatGPT アカウントのプランでは、ほかのアプリから ChatGPT を使えません。"),
+            Self::Refusal => say!("モデルがこの依頼への回答を断りました。"),
+            Self::Truncated => say!("返事が長さの上限に達して、途中で終わりました。"),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error).starts_with(self.headline())
+    }
+}
+
+fn trouble(status: Option<u16>, raw: &str) -> Trouble {
     let raw = raw.to_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| raw.contains(w));
     if says(&[
@@ -21,7 +88,7 @@ fn headline(status: Option<u16>, raw: &str) -> &'static str {
         "input is too long",
         "too many tokens",
     ]) {
-        return tell(TOO_LONG);
+        return Trouble::TooLong;
     }
     if status == Some(402)
         || says(&[
@@ -32,34 +99,22 @@ fn headline(status: Option<u16>, raw: &str) -> &'static str {
             "billing",
         ])
     {
-        return say!(
-            "サービスの残高が足りません。サービスの支払いの画面で残高を確認してください。"
-        );
+        return Trouble::Balance;
     }
     if says(&["overloaded"]) {
-        return say!("サーバーが混み合っています。少し待ってから送り直してください。");
+        return Trouble::Overloaded;
     }
     match status {
-        Some(401 | 403) => {
-            say!("API キーが通りませんでした。「設定」で API キーを確認してください。")
-        }
-        Some(404) => say!("モデルが見つかりませんでした。「設定」でモデルを確認してください。"),
-        Some(429) => say!("利用の上限に達しました。少し待ってから送り直してください。"),
-        Some(500..=599) => {
-            say!("サーバーが応答できませんでした。少し待ってから送り直してください。")
-        }
-        _ if says(&["rate_limit", "rate limit", "quota"]) => {
-            say!("利用の上限に達しました。少し待ってから送り直してください。")
-        }
-        Some(408) => say!("返事が時間内に届きませんでした。もう一度送ってください。"),
-        Some(413) => tell(TOO_LONG),
-        Some(_) if refuses_effort(&raw) => {
-            say!("このモデルでは、選んだ考える深さを使えません。考える深さを「標準」にして送り直してください。")
-        }
-        Some(_) => say!(
-            "モデルが、送った内容を受け付けませんでした。ほかのモデルを選んで送り直してください。"
-        ),
-        None => say!("返事が途中で止まりました。もう一度送ってください。"),
+        Some(401 | 403) => Trouble::Key,
+        Some(404) => Trouble::NoModel,
+        Some(429) => Trouble::Limit,
+        Some(500..=599) => Trouble::Server,
+        _ if says(&["rate_limit", "rate limit", "quota"]) => Trouble::Limit,
+        Some(408) => Trouble::TimedOut,
+        Some(413) => Trouble::TooLong,
+        Some(_) if refuses_effort(&raw) => Trouble::Effort,
+        Some(_) => Trouble::Rejected,
+        None => Trouble::BrokeOff,
     }
 }
 
@@ -87,12 +142,15 @@ pub fn describe(status: u16, body: &str) -> String {
             error_message(v).or_else(|| v.get("detail").and_then(Value::as_str).map(str::to_owned))
         })
         .unwrap_or_else(|| body.chars().take(300).collect());
-    crate::fault(headline(Some(status), body), format!("{status} {detail}"))
+    crate::fault(
+        trouble(Some(status), body).headline(),
+        format!("{status} {detail}"),
+    )
 }
 
 fn broke_off(event: &Value, detail: Option<String>) -> String {
     let raw = event.to_string();
-    crate::fault(headline(None, &raw), detail.unwrap_or(raw))
+    crate::fault(trouble(None, &raw).headline(), detail.unwrap_or(raw))
 }
 
 pub fn unreadable(e: impl std::fmt::Display) -> String {
@@ -231,10 +289,12 @@ impl Assembled {
             block["input"] = match serde_json::from_str(&text) {
                 Ok(input) => input,
                 Err(_) if cut || text.trim().is_empty() => json!({}),
-                Err(e) => return Err(crate::fault(
-                    say!("AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。"),
-                    format!("{name}: {e}"),
-                )),
+                Err(e) => {
+                    return Err(crate::fault(
+                        Trouble::BadToolCall.headline(),
+                        format!("{name}: {e}"),
+                    ))
+                }
             };
         }
         Ok(std::mem::take(&mut self.message))
@@ -411,7 +471,7 @@ pub fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Res
     if chat.started && !chat.finish.is_null() {
         return Ok(chat.finish());
     }
-    Err(say!("返事が途中で切れました。もう一度送ってください。").into())
+    Err(Trouble::CutOff.headline().into())
 }
 
 pub fn describe_plan(status: u16, body: &str) -> String {
@@ -420,14 +480,15 @@ pub fn describe_plan(status: u16, body: &str) -> String {
         return text;
     }
     let headline = match status {
-        400 => say!("ChatGPT が、送った内容を受け付けませんでした。モデルか考える深さを変えて送り直してください。"),
-        401 => say!("ChatGPT のサインインが通りませんでした。もう一度送っても直らなければ、設定の「ChatGPT アカウント」でサインインし直してください。"),
-        403 => say!("この ChatGPT アカウントか地域では、ほかのアプリから ChatGPT を使えません。"),
-        404 => say!("このモデルは ChatGPT のプランでは使えません。ほかのモデルを選んでください。"),
-        429 => say!("ChatGPT の利用の上限に達しました。少し待ってから送り直してください。"),
-        500..=599 => say!("ChatGPT が応答できませんでした。少し待ってから送り直してください。"),
+        400 => Trouble::PlanRejected,
+        401 => Trouble::PlanSignIn,
+        403 => Trouble::PlanRegion,
+        404 => Trouble::PlanNoModel,
+        429 => Trouble::PlanLimit,
+        500..=599 => Trouble::PlanServer,
         _ => return describe(status, body),
-    };
+    }
+    .headline();
     let detail = describe(status, body);
     if crate::brief(&detail) == tell(TOO_LONG) {
         return detail;
@@ -442,13 +503,13 @@ pub fn plan_error_text(code: &str, param: Option<&str>) -> Option<String> {
             say!("ChatGPT のプランの利用上限に達しました。使用量は {url} で確認できます。", url = USAGE_URL)
         }
         "subscription_sharing_user_not_eligible" => {
-            say!("この ChatGPT アカウントのプランでは、ほかのアプリから ChatGPT を使えません。").into()
+            Trouble::PlanNotEligible.headline().into()
         }
         "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
             say!("ChatGPT のプランが一時的に使えません。少し待ってから送り直してください。").into()
         }
         "subscription_sharing_unsupported_capability" if param == Some("model") => {
-            say!("このモデルは ChatGPT のプランでは使えません。ほかのモデルを選んでください。").into()
+            Trouble::PlanNoModel.headline().into()
         }
         "subscription_sharing_unsupported_capability" => crate::fault(
             say!("ChatGPT のプランでは使えない指定があります。「設定」のモデルと考える深さを確認してください。"),
@@ -479,34 +540,31 @@ mod tests {
 
     #[test]
     fn a_plan_refusal_names_the_plan_and_not_an_api_key() {
-        for (status, body, said) in [
+        for (status, body, kind) in [
             (
                 400,
                 json!({"error":{"message":"q7xk2mvp"}}),
-                "受け付けませんでした",
+                Trouble::PlanRejected,
             ),
-            (401, json!({}), "サインインし直して"),
-            (403, json!({}), "地域"),
-            (404, json!({}), "ほかのモデル"),
-            (429, json!({}), "上限"),
-            (503, json!({}), "応答できません"),
+            (401, json!({}), Trouble::PlanSignIn),
+            (403, json!({}), Trouble::PlanRegion),
+            (404, json!({}), Trouble::PlanNoModel),
+            (429, json!({}), Trouble::PlanLimit),
+            (503, json!({}), Trouble::PlanServer),
             (
                 400,
                 json!({"error":{"code":"subscription_sharing_unsupported_capability","param":"model"}}),
-                "このモデルは",
-            ),
-            (
-                429,
-                json!({"error":{"code":"subscription_sharing_usage_limit_exceeded"}}),
-                USAGE_URL,
+                Trouble::PlanNoModel,
             ),
         ] {
             let error = describe_plan(status, &body.to_string());
-            let shown = crate::brief(&error);
-            assert!(shown.contains(said), "{status} {shown}");
-            assert!(!shown.contains("API"), "{status} {shown}");
+            assert!(kind.shows(&error), "{status} {error}");
+            assert!(!Trouble::Key.shows(&error), "{status} {error}");
         }
+        let used = json!({"error":{"code":"subscription_sharing_usage_limit_exceeded"}});
+        let error = describe_plan(429, &used.to_string());
+        assert!(crate::brief(&error).contains(USAGE_URL), "{error}");
         let long = json!({"error":{"code":"context_length_exceeded"}}).to_string();
-        assert_eq!(crate::brief(&describe_plan(400, &long)), TOO_LONG);
+        assert!(Trouble::TooLong.shows(&describe_plan(400, &long)));
     }
 }

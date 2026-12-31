@@ -1026,17 +1026,11 @@ impl CliStream {
 
     pub fn cut_off(&self) -> String {
         match self.open.last() {
-            Some((_, tool)) if !tool.is_empty() => say!(
-                "Grok Build の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。",
-                tool
-            ),
-            _ if !self.view.is_empty() => {
-                say!("Grok Build の CLI が返事の途中で終わりました。もう一度送ってください。")
-                    .to_owned()
-            }
-            _ => say!("Grok Build の CLI から返事を受け取れませんでした。もう一度送ってください。")
-                .to_owned(),
+            Some((_, tool)) if !tool.is_empty() => CliTrouble::InTool(tool),
+            _ if !self.view.is_empty() => CliTrouble::CutShort,
+            _ => CliTrouble::Silent,
         }
+        .headline()
     }
 }
 
@@ -1141,19 +1135,62 @@ pub(crate) fn fenced_calls(text: &str) -> String {
     kept
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliTrouble<'a> {
+    Untrusted,
+    Outdated,
+    Login,
+    NoModel(&'a str),
+    Failed,
+    Silent,
+    CutShort,
+    InTool(&'a str),
+}
+
+impl CliTrouble<'_> {
+    pub fn headline(self) -> String {
+        match self {
+            Self::Untrusted => {
+                say!("Grok Build の CLI が作業フォルダーを信頼済みにできませんでした").into()
+            }
+            Self::Outdated => say!(
+                "Grok Build の CLI が古いため起動できませんでした。cursor-agent update で更新してください"
+            )
+            .into(),
+            Self::Login => say!("Grok Build の CLI のログインが通りませんでした。「設定」の Grok Build の API キーを確認してください")
+                .into(),
+            Self::NoModel(model) => say!(
+                "Grok Build ではモデル {model} を使えません。「設定」の「モデル」で選び直してください",
+                model
+            ),
+            Self::Failed => say!("Grok Build の CLI が失敗しました。").into(),
+            Self::Silent => {
+                say!("Grok Build の CLI から返事を受け取れませんでした。もう一度送ってください。").into()
+            }
+            Self::CutShort => {
+                say!("Grok Build の CLI が返事の途中で終わりました。もう一度送ってください。").into()
+            }
+            Self::InTool(tool) => say!(
+                "Grok Build の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。",
+                tool
+            ),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error) == self.headline()
+    }
+}
+
 pub fn cli_failure(code: Option<i32>, output: &str) -> String {
     if output.contains("Workspace Trust Required") || output.contains("Failed to trust workspace") {
-        return say!("Grok Build の CLI が作業フォルダーを信頼済みにできませんでした").into();
+        return CliTrouble::Untrusted.headline();
     }
     if output.contains("unknown option") {
-        return say!(
-            "Grok Build の CLI が古いため起動できませんでした。cursor-agent update で更新してください"
-        )
-        .into();
+        return CliTrouble::Outdated.headline();
     }
     if output.contains("Authentication required") {
-        return say!("Grok Build の CLI のログインが通りませんでした。「設定」の Grok Build の API キーを確認してください")
-            .into();
+        return CliTrouble::Login.headline();
     }
     if let Some(rest) = output.split("Cannot use this model: ").nth(1) {
         let model = rest
@@ -1161,13 +1198,10 @@ pub fn cli_failure(code: Option<i32>, output: &str) -> String {
             .next()
             .unwrap_or(rest)
             .trim();
-        return say!(
-            "Grok Build ではモデル {model} を使えません。「設定」の「モデル」で選び直してください",
-            model
-        );
+        return CliTrouble::NoModel(model).headline();
     }
     crate::fault(
-        say!("Grok Build の CLI が失敗しました。"),
+        &CliTrouble::Failed.headline(),
         say!(
             "終了コード {code}\n{output}",
             code = code.map_or(say!("なし"; "exit code").to_owned(), |c| c.to_string()),
@@ -1462,19 +1496,13 @@ mod tests {
     #[test]
     fn known_cli_failures_are_told_in_japanese() {
         let trust = "⚠ Workspace Trust Required\n  Cursor Agent can execute code and access files in this directory.";
-        assert_eq!(
-            cli_failure(Some(1), trust),
-            "Grok Build の CLI が作業フォルダーを信頼済みにできませんでした"
-        );
+        assert!(CliTrouble::Untrusted.shows(&cli_failure(Some(1), trust)));
         let login = "Authentication required. Please run 'agent login' first, or set CURSOR_API_KEY environment variable.";
-        assert!(cli_failure(Some(1), login).contains("API キー"));
+        assert!(CliTrouble::Login.shows(&cli_failure(Some(1), login)));
         let model = "Cannot use this model: q7xk2mvp. Available models: y9fz3wqd, k3vn8rtc";
-        assert_eq!(
-            cli_failure(Some(1), model),
-            "Grok Build ではモデル q7xk2mvp を使えません。「設定」の「モデル」で選び直してください"
-        );
+        assert!(CliTrouble::NoModel("q7xk2mvp").shows(&cli_failure(Some(1), model)));
         let failed = cli_failure(Some(2), "吾輩は猫である。");
-        assert_eq!(crate::brief(&failed), "Grok Build の CLI が失敗しました。");
+        assert!(CliTrouble::Failed.shows(&failed), "{failed}");
         assert!(failed.ends_with("終了コード 2\n吾輩は猫である。"));
     }
 
@@ -1510,28 +1538,19 @@ mod tests {
     #[test]
     fn a_cursor_cli_that_ends_without_an_answer_says_where_it_ended() {
         let mut stream = CliStream::default();
-        assert_eq!(
-            stream.cut_off(),
-            "Grok Build の CLI から返事を受け取れませんでした。もう一度送ってください。"
-        );
+        assert!(CliTrouble::Silent.shows(&stream.cut_off()));
         stream.line(
             &json!({"type": "assistant", "timestamp_ms": 1, "session_id": "q7xk2mvp",
                 "message": {"content": [{"text": "吾輩は猫である。"}]}})
             .to_string(),
         );
-        assert_eq!(
-            stream.cut_off(),
-            "Grok Build の CLI が返事の途中で終わりました。もう一度送ってください。"
-        );
+        assert!(CliTrouble::CutShort.shows(&stream.cut_off()));
         stream.line(
             &json!({"type": "tool_call", "subtype": "started", "call_id": "k3vn8rtc",
                 "tool_call": {"mcpToolCall": {"args": {"toolName": "h3nd8wzr"}}}})
             .to_string(),
         );
-        assert_eq!(
-            stream.cut_off(),
-            "Grok Build の CLI が「h3nd8wzr」の実行中に終わりました。もう一度送ってください。"
-        );
+        assert!(CliTrouble::InTool("h3nd8wzr").shows(&stream.cut_off()));
         assert_eq!(stream.session(), Some("q7xk2mvp"));
     }
 
@@ -1657,10 +1676,8 @@ mod tests {
         assert!(CLI_ARGS.contains(&"--single-turn"));
         assert!(!CLI_ARGS.contains(&"--mode"));
         assert!(!CLI_ARGS.contains(&"--force"));
-        assert!(
-            cli_failure(Some(1), "error: unknown option '--single-turn'")
-                .contains("cursor-agent update")
-        );
+        let old = cli_failure(Some(1), "error: unknown option '--single-turn'");
+        assert!(CliTrouble::Outdated.shows(&old), "{old}");
     }
 
     #[test]
