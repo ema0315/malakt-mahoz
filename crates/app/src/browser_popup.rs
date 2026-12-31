@@ -414,7 +414,7 @@ impl Render for PopupView {
                 p.url.clone(),
                 ZoomBadge::of(p),
                 p.error.clone(),
-                p.shot.clone(),
+                p.still(),
                 p.focused,
             )
         });
@@ -496,7 +496,12 @@ impl Render for PopupView {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(browser::page_view(self.id, shot, theme.background))
+                .child(browser::page_view(
+                    self.id,
+                    cx.entity_id(),
+                    shot,
+                    theme.background,
+                ))
                 .child(self.print.clone())
                 .into_any_element(),
         };

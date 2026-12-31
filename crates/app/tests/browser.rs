@@ -3461,6 +3461,38 @@ fn the_artifact_preview_stays_clear_of_a_chat_laid_over_the_page(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn a_page_in_a_pane_stays_clear_of_a_chat_laid_over_it(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = common::open(cx, size(px(1100.), px(900.)));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            let id = v.split_pane(malakt_core::panes::Dir::Down, window, cx);
+            v.pane_pick = None;
+            v.put_term_in_pane(id, window, cx);
+        })
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    let page = open_page(cx, window, "https://ij8nrifm.example/");
+    let fake = world.fake(page);
+    let shown = || fake.bounds.get().expect("書生というのは時々");
+    let whole = shown();
+    toggle_bots(cx, window);
+    ui(cx, window, |_, _| {});
+    let mut chat = Bounds::default();
+    ui(cx, window, |window, _| {
+        chat = window.find("ai-chat").bounds()
+    });
+    assert!(fake.visible.get());
+    assert!(chat.left() < whole.right(), "{whole:?} {chat:?}");
+    assert!(shown().right() <= chat.left(), "{:?} {chat:?}", shown());
+    toggle_bots(cx, window);
+    ui(cx, window, |_, _| {});
+    assert_eq!(shown().right(), whole.right());
+}
+
+#[gpui_kit::test]
 fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);

@@ -561,7 +561,7 @@ impl MainView {
         let (shot, error) = terms
             .read(cx)
             .page(page)
-            .map(|p| (p.shot.clone(), p.error.clone()))
+            .map(|p| (p.still(), p.error.clone()))
             .unwrap_or_default();
         let mut meta = vec![artifact.kind.label().to_owned()];
         meta.extend(
@@ -653,7 +653,12 @@ impl MainView {
                     .overflow_hidden()
                     .map(|d| match error {
                         Some(error) => d.p_3().text_sm().text_color(theme.danger).child(error),
-                        None => d.child(crate::browser::page_view(page, shot, theme.background)),
+                        None => d.child(crate::browser::page_view(
+                            page,
+                            cx.entity_id(),
+                            shot,
+                            theme.background,
+                        )),
                     }),
             )
     }
