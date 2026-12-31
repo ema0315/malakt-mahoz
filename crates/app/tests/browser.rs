@@ -32,7 +32,7 @@ use malakt_mahoz::term::{self, Terms};
 use malakt_mahoz::{AiConfig, AiPane, MainView, Modal, Nav};
 use serde_json::{json, Value};
 
-type TitleDone = Box<dyn Fn(String) + Send + 'static>;
+type TextDone = Box<dyn Fn(String) + Send + 'static>;
 
 #[derive(Default)]
 struct Fake {
@@ -49,12 +49,12 @@ struct Fake {
     busy: RefCell<String>,
     print_title: RefCell<Option<String>>,
     hold_print_title: Cell<bool>,
-    held_print_title: RefCell<Option<TitleDone>>,
+    held_print_title: RefCell<Option<TextDone>>,
     shots: Cell<usize>,
     pdf: RefCell<Option<browser::PdfDone>>,
     pdf_setup: RefCell<Vec<(PrintSetup, Option<Vec<u32>>)>>,
     hold_read: Cell<bool>,
-    held_read: RefCell<Option<Box<dyn Fn(String) + Send + 'static>>>,
+    held_read: RefCell<Option<TextDone>>,
 }
 
 struct FakeEngine(Rc<Fake>);
@@ -9916,7 +9916,7 @@ fn a_download_of_another_process_window_opens_and_shows_in_its_folder(
             click_menu_item(window, label, cx)
         });
     }
-    assert_eq!(a.opened_paths(), [path.clone()]);
+    assert_eq!(a.opened_paths(), std::slice::from_ref(&path));
     assert_eq!(shown_in_folder(dir.path()), [path]);
 }
 
