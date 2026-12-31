@@ -5901,6 +5901,14 @@ private let turnLimit = 120
 
     private func statusOf(_ id: String) async -> String { await sheet(id).obj("status").selfID }
 
+    private func listed(_ id: String) -> Bool {
+        guard let row = button("task:" + id) else { return false }
+        return meter.aside {
+            let point = row.convert(CGPoint(x: row.bounds.midX, y: 20), to: window)
+            return window.bounds.contains(point) && window.hitTest(point, with: nil) === row
+        }
+    }
+
     private func writtenInTheList(_ title: String) async -> String {
         await tap("fab")
         await enter("title-input", title)
@@ -5908,7 +5916,7 @@ private let turnLimit = 120
         await tap("detail-close")
         await wait("task \(title)", 20) { await !idOf(title).isEmpty && m.window.task.isEmpty }
         let id = await idOf(title)
-        await wait("row of \(title)") { shows("task:" + id) }
+        await wait("row of \(title)") { listed(id) }
         return id
     }
 
@@ -5933,7 +5941,7 @@ private let turnLimit = 120
             await wait("deleted task") { await idOf(names[at]).isEmpty && m.window.task.isEmpty && button("task:" + id) == nil }
             if at == 0 {
                 let other = await idOf(names[1])
-                check(other == ids[1] && shows("task:" + ids[1]), "other task kept")
+                check(other == ids[1] && listed(ids[1]), "other task kept")
             }
         }
     }
@@ -5951,7 +5959,7 @@ private let turnLimit = 120
         let ids = [await writtenInTheList("b6wt2k"), await writtenInTheList("n5rj8c")]
         let id = ids[0]
         m.window.go(Place("list", "all"))
-        await wait("every task") { shows("task:" + id) }
+        await wait("every task") { listed(id) }
         await openTask(id)
         await enter("composer", "w8kd3n")
         await tap("comment-send")
@@ -6170,7 +6178,7 @@ private let turnLimit = 120
         _ = try await workspaceShown("h3qd7m")
         let ids = [await writtenInTheList("b6wt2k"), await writtenInTheList("n5rj8c")]
         m.window.go(Place("list", "all"))
-        await wait("every task") { shows("task:" + ids[0]) }
+        await wait("every task") { listed(ids[0]) }
         for id in ids { await tap("pick:" + id) }
         let day = today()
         func dues() async -> [String] {
@@ -6271,7 +6279,7 @@ private let turnLimit = 120
             await wait("deleted") { m.window.task.isEmpty && button("task:" + id) == nil }
         }
         m.importTasks(file, "all")
-        await wait("imported", 20) { shows("task:" + ids[0]) && shows("task:" + ids[1]) }
+        await wait("imported", 20) { listed(ids[0]) && listed(ids[1]) }
         for (name, id) in zip(names, ids) {
             let found = await idOf(name)
             check(found == id, "imported \(name)")
