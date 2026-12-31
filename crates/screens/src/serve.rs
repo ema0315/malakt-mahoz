@@ -17,7 +17,7 @@ use malakt_link::host::Line;
 const FOLDERS_FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 const SCENE_WIDTH: u32 = 960;
 const PIECE: usize = 4 * 1024 * 1024;
-const VIEW_ONLY: &str = mark!("このプロファイルは閲覧のみです");
+pub const VIEW_ONLY: &str = mark!("このプロファイルは閲覧のみです");
 const NOT_HERE: &str = mark!("この操作は PC にありません");
 
 impl Worker {

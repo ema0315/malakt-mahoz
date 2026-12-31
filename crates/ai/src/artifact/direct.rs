@@ -437,6 +437,10 @@ fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;")
 }
 
+pub fn rewritten_elsewhere() -> &'static str {
+    say!("書いている間にほかの場所で書き換えられました")
+}
+
 pub fn page(editing: &core::Editing) -> String {
     let about = serde_json::json!({
         "id": editing.id,
@@ -445,7 +449,7 @@ pub fn page(editing: &core::Editing) -> String {
         "whole": editing.whole,
         "saveKeys": SAVE_KEYS,
         "says": {
-            "rewritten": say!("書いている間にほかの場所で書き換えられました"),
+            "rewritten": rewritten_elsewhere(),
             "nothing": say!("ここには、表示の上で書き換えられる文がありません"),
             "close": say!("閉じる"),
         },

@@ -101,6 +101,14 @@ pub struct Setting {
     pub options: Vec<String>,
 }
 
+pub fn not_an_option(title: &str, options: &[String]) -> String {
+    say!(
+        "設定「{title}」は {options} のどれかにしてください",
+        title,
+        options = options.join(say!("・"; "list"))
+    )
+}
+
 impl Setting {
     pub fn initial(&self) -> Value {
         match (&self.default, self.kind) {
@@ -131,11 +139,7 @@ impl Setting {
                 title = self.title
             )),
             (SettingKind::Select, Value::String(text)) if self.options.contains(text) => Ok(()),
-            (SettingKind::Select, _) => Err(say!(
-                "設定「{title}」は {options} のどれかにしてください",
-                title = self.title,
-                options = self.options.join(say!("・"; "list"))
-            )),
+            (SettingKind::Select, _) => Err(not_an_option(&self.title, &self.options)),
         }
     }
 }

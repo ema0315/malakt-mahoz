@@ -25,6 +25,10 @@ pub fn unread_note(text: &str) -> String {
     )
 }
 
+pub fn unrouted(why: &str) -> String {
+    say!("振り分けられなかったので、続きとして送ります: {why}", why)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said<P> {
     pub id: u64,
@@ -284,7 +288,7 @@ impl<P> Queue<P> {
             Ok(Route::Next) => self.later.push(id),
             Ok(Route::Redirect) => return (Shift::Redirect(id), None),
             Err(why) => {
-                let why = say!("振り分けられなかったので、続きとして送ります: {why}", why);
+                let why = unrouted(&why);
                 return (Shift::Kept, Some(why));
             }
         }
