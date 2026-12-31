@@ -844,6 +844,10 @@ impl talk::Tools for Wired {
         self.bot.clone()
     }
 
+    fn conversation(&self) -> String {
+        self.chat.clone()
+    }
+
     fn all(&self) -> Vec<wire::ToolDef> {
         let all = self.ask(async move |_, _, cx| Ok(cx.update(Session::all_tools).0));
         all.unwrap_or_default()

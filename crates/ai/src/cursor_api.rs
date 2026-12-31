@@ -294,7 +294,8 @@ fn start(
             return Err(Failed::Stopped);
         }
         let mut body = body_of(ask, &turn);
-        if let Some(model) = body["model"].as_object_mut().filter(|_| plain) {
+        let model = body.get_mut("model").and_then(Value::as_object_mut);
+        if let Some(model) = model.filter(|_| plain) {
             model.remove("params");
         }
         let answered = web

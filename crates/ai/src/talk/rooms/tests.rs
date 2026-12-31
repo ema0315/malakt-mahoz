@@ -157,6 +157,10 @@ impl Tools for Mock {
         BOT.into()
     }
 
+    fn conversation(&self) -> String {
+        CHAT.into()
+    }
+
     fn all(&self) -> Vec<ToolDef> {
         Vec::new()
     }
