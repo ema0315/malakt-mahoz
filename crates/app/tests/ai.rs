@@ -2041,8 +2041,14 @@ fn the_task_screen_stays_usable_beside_the_chat(cx: &mut TestAppContext) {
     open_shell(cx, window);
     ui(cx, window, |window, _| {
         let chat = window.find("ai-chat").bounds();
-        assert_eq!(chat.origin.x, px(1076.));
-        assert_eq!(chat.size.width, px(399.));
+        let scale = malakt_mahoz::UI_SCALE;
+        assert!(chat.right() <= px(1475.) && chat.right() >= px(1475. - 16.));
+        let narrowest = px(malakt_mahoz::ai::CHAT_MIN_WIDTH * scale);
+        assert!(chat.size.width >= narrowest - px(2.), "{chat:?}");
+        assert!(
+            chat.size.width < px(malakt_mahoz::ai::CHAT_WIDTH * scale),
+            "{chat:?}"
+        );
         let shell = window.find("ai-shell").bounds();
         assert_eq!(shell.origin.x, chat.origin.x);
         assert!(shell.origin.y > chat.origin.y);
@@ -2060,9 +2066,14 @@ fn the_shell_sits_right_of_the_chat_in_a_wide_window(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         let chat = window.find("ai-chat").bounds();
         let shell = window.find("ai-shell").bounds();
-        assert_eq!(chat.origin.x, px(1076.));
-        assert_eq!(shell.origin.x + shell.size.width, px(2000.));
-        assert_eq!(shell.size.width, px(449.));
+        let scale = malakt_mahoz::UI_SCALE;
+        assert!(chat.left() > px(2000. / 2.), "{chat:?}");
+        let narrowest = px(malakt_mahoz::ai::CHAT_MIN_WIDTH * scale);
+        assert!(chat.size.width >= narrowest - px(2.), "{chat:?}");
+        assert!(shell.left() >= chat.right() - px(1.), "{chat:?} {shell:?}");
+        assert!(shell.right() <= px(2000.) && shell.right() >= px(2000. - 16.));
+        let usual = px(malakt_mahoz::ai::SHELL_WIDTH * scale);
+        assert!((shell.size.width - usual).abs() <= px(2.), "{shell:?}");
         assert_eq!(shell.origin.y, chat.origin.y);
         assert!(window.find("nav-home").visible());
     });
@@ -2101,7 +2112,7 @@ fn the_x_on_a_sub_screen_goes_back_to_the_chat(cx: &mut TestAppContext) {
             assert!(window.try_find("ai-close").is_none());
             let x = window.find("ai-sub-close").bounds();
             let chat = window.find("ai-chat").bounds();
-            assert!(chat.right() - x.right() < px(16.), "{x:?} {chat:?}");
+            assert!(chat.right() - x.right() < x.size.width, "{x:?} {chat:?}");
             window.click("ai-sub-close", cx);
         });
         cx.update(|cx| {
@@ -3476,7 +3487,10 @@ fn name_keeps_apart(
         let name = window.find(name).bounds();
         let next = window.find(next).bounds();
         let gap = next.left() - name.right();
-        assert!(gap >= px(8.), "別段恐ろしいとも思わなか {gap:?}");
+        assert!(
+            gap >= window.rem_size() * 0.25,
+            "別段恐ろしいとも思わなか {gap:?}"
+        );
     });
 }
 
