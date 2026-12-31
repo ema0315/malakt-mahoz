@@ -141,22 +141,11 @@ impl Settings {
         for phase in Phase::ALL {
             let m = self.minutes(phase);
             if !(MIN_MINUTES..=MAX_MINUTES).contains(&m) {
-                bad.push(say!(
-                    "{phase}の長さは {min}〜{max} 分です（{m} 分）",
-                    phase = phase.label(),
-                    min = MIN_MINUTES,
-                    max = MAX_MINUTES,
-                    m
-                ));
+                bad.push(wrong_minutes(phase, m));
             }
         }
         if !(MIN_ROUNDS..=MAX_ROUNDS).contains(&self.rounds) {
-            bad.push(say!(
-                "長い休憩までの回数は {min}〜{max} 回です（{n} 回）",
-                min = MIN_ROUNDS,
-                max = MAX_ROUNDS,
-                n = self.rounds
-            ));
+            bad.push(wrong_rounds(self.rounds));
         }
         if bad.is_empty() {
             Ok(())
@@ -455,6 +444,25 @@ pub(crate) fn insert_log(conn: &rusqlite::Connection, log: &WorkLog) -> Result<(
         log.seconds
     ])?;
     Ok(())
+}
+
+fn wrong_minutes(phase: Phase, m: u32) -> String {
+    say!(
+        "{phase}の長さは {min}〜{max} 分です（{m} 分）",
+        phase = phase.label(),
+        min = MIN_MINUTES,
+        max = MAX_MINUTES,
+        m
+    )
+}
+
+fn wrong_rounds(n: u32) -> String {
+    say!(
+        "長い休憩までの回数は {min}〜{max} 回です（{n} 回）",
+        min = MIN_ROUNDS,
+        max = MAX_ROUNDS,
+        n
+    )
 }
 
 pub fn clean_log(log: &WorkLog) -> Result<WorkLog> {
@@ -797,8 +805,8 @@ mod tests {
         s.work = 0;
         s.rounds = 13;
         let error = s.validate().unwrap_err().to_string();
-        assert!(error.contains("作業の長さ"));
-        assert!(error.contains("長い休憩までの回数"));
+        assert!(error.contains(&wrong_minutes(Phase::Work, 0)), "{error}");
+        assert!(error.contains(&wrong_rounds(13)), "{error}");
         let mut t = Timer::new(&Settings::default());
         let s = Settings {
             work: 50,

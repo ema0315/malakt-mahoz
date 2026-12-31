@@ -196,7 +196,8 @@ mod tests {
             ["https://l560ss7h.example", "https://yhddt7os.example"]
         );
         let err = clean_all(&urls(&["https://yhddt7os.example", "メモ", "x y"])).unwrap_err();
-        assert_eq!(err, "URL ではありません: 「メモ」「x y」");
+        assert!(err.contains("「メモ」") && err.contains("「x y」"), "{err}");
+        assert!(!err.contains("yhddt7os"), "{err}");
         let many: Vec<String> = (0..120)
             .map(|i| format!("https://yhddt7os.example/{i}"))
             .collect();

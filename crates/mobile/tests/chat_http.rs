@@ -1,6 +1,7 @@
 mod common;
 
 use common::service::{talking, web, Talking};
+use malakt_ai::reply::{plan_error_text, Trouble};
 use malakt_core::{chats, Store};
 use malakt_mobile::account::RESPONSES_URL;
 use malakt_mobile::Client;
@@ -317,20 +318,20 @@ fn a_chatgpt_plan_refusal_tells_its_own_reason() {
             "429 Too Many Requests",
             "application/json",
             json!({"error":{"code":"subscription_sharing_usage_limit_exceeded"}}).to_string(),
-            "ChatGPT のプランの利用上限に達しました",
+            plan_error_text("subscription_sharing_usage_limit_exceeded", None).unwrap(),
         ),
         (
             "400 Bad Request",
             "application/json",
             json!({"error":{"code":"subscription_sharing_unsupported_capability","param":"model"}})
                 .to_string(),
-            "このモデルは ChatGPT のプランでは使えません",
+            Trouble::PlanNoModel.headline().to_owned(),
         ),
         (
             "401 Unauthorized",
             "application/json",
             json!({"error":{"message":"q7xk2mvp"}}).to_string(),
-            "ChatGPT のサインインが通りませんでした",
+            Trouble::PlanSignIn.headline().to_owned(),
         ),
         (
             "200 OK",
@@ -338,14 +339,14 @@ fn a_chatgpt_plan_refusal_tells_its_own_reason() {
             event(
                 json!({"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_unavailable"}}}),
             ),
-            "ChatGPT のプランが一時的に使えません",
+            plan_error_text("subscription_sharing_usage_unavailable", None).unwrap(),
         ),
     ] {
         let (_, agent, received) = https_reply(true, status, kind, vec![body], None);
         let plan = [("endpoint", RESPONSES_URL)];
         let error = tried(&agent, &plan, |_| {}).unwrap_err().to_string();
         received.join().unwrap();
-        assert!(error.starts_with(said), "{error}");
+        assert!(error.starts_with(&said), "{error}");
         assert!(!error.contains("API") && !error.contains('\n'), "{error}");
     }
 }
@@ -361,7 +362,7 @@ fn an_answer_cut_off_midway_stays_in_the_chat_with_the_reason() {
     let last = &chat["history"][2];
     assert_eq!(last["k"], "error");
     let why = last["t"].as_str().unwrap();
-    assert!(why.starts_with("返事が途中で切れました") && !why.contains('\n'));
+    assert!(Trouble::CutOff.shows(why) && !why.contains('\n'), "{why}");
 }
 
 #[test]

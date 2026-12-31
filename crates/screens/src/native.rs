@@ -252,6 +252,7 @@ pub enum Kind {
     Focus,
 }
 
+pub const LINKS_WITHOUT_HOME: &str = mark!("未分類にするには副所属をすべて外してください");
 pub const HIDDEN_ALERT: &str = mark!("タスクの期限");
 
 pub fn hides_titles(s: &Store) -> Result<bool> {
@@ -994,9 +995,7 @@ impl Edits<'_> {
     fn places(&self, id: &str) -> Result<Vec<Act>> {
         let home = optional(&self.text("workspace"));
         if home.is_none() && !self.text("links").is_empty() {
-            return Err(invalid(say!(
-                "未分類にするには副所属をすべて外してください"
-            )));
+            return Err(invalid(tell(LINKS_WITHOUT_HOME)));
         }
         let mut acts = Vec::new();
         if self.changed("workspace").is_some() {

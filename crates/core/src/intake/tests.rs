@@ -104,9 +104,15 @@ fn a_bad_row_imports_nothing_and_names_every_bad_row() {
     let csv = "#,題名,期日,進捗率\n1,A,2024/05/01,\n2,B,れてぷうわり,\n3,,,\n4,D,,abc\n";
     let err = read_bytes(csv.as_bytes(), "x.csv", &FileOptions::default()).unwrap_err();
     let text = err.to_string();
-    assert!(text.contains("3 行目「B」: 期限「れてぷうわり」"), "{text}");
-    assert!(text.contains("4 行目: タイトルが空です"), "{text}");
-    assert!(text.contains("5 行目「D」: 進捗「abc」"), "{text}");
+    let due = fields::unread_value(malakt_words::say!("期限"), "れてぷうわり");
+    let percent = fields::unread_percent("abc");
+    for bad in [
+        fields::unread_row(3, "B", &[due]),
+        fields::no_title(4),
+        fields::unread_row(5, "D", &[percent]),
+    ] {
+        assert!(text.contains(&bad), "{text}");
+    }
     assert!(s
         .tasks(w.as_str(), &TaskFilter::default())
         .unwrap()
@@ -260,9 +266,9 @@ fn notion_csv_without_pages_is_deduplicated_by_its_rows() {
 #[test]
 fn files_that_are_not_task_lists_are_refused() {
     let err = read_bytes(b"foo,bar\n1,2\n", "x.csv", &FileOptions::default()).unwrap_err();
-    assert!(err.to_string().contains("読めませんでした"));
+    assert_eq!(err.to_string(), unknown_format("x.csv").to_string());
     let err = read_bytes(b"", "x.csv", &FileOptions::default()).unwrap_err();
-    assert!(err.to_string().contains("空"));
+    assert_eq!(err.to_string(), empty_file("x.csv").to_string());
     let err = read_bytes(
         b"Name\nA\n",
         "x.csv",
@@ -272,7 +278,8 @@ fn files_that_are_not_task_lists_are_refused() {
         },
     )
     .unwrap_err();
-    assert!(err.to_string().contains("列"), "{err}");
+    let missing = fields::no_title_column("x.csv", Source::Redmine);
+    assert_eq!(err.to_string(), missing.to_string());
 }
 
 #[test]

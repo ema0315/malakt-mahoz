@@ -282,7 +282,7 @@ fn calendar_row(r: &rusqlite::Row) -> rusqlite::Result<Calendar> {
     })
 }
 
-const NO_ACCOUNT: &str =
+pub(crate) const NO_ACCOUNT: &str =
     mark!("連携サービスのアカウント。「設定」の「連携」でアカウントを追加し直してください");
 const NO_CALENDAR: &str =
     mark!("同期するカレンダー。「設定」の「連携」で同期先を選び直してください");

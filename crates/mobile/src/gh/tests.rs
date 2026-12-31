@@ -130,7 +130,7 @@ fn a_finished_sign_in_hands_over_the_account_and_a_refused_one_says_why() {
     );
     assert_eq!(
         handle(&s, "sign_in", &signed()).unwrap_err().to_string(),
-        "GitHub にサインインできません。access_denied"
+        sign_in_refused("access_denied")
     );
 }
 

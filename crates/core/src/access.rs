@@ -1362,15 +1362,17 @@ mod tests {
             })
         );
         assert!(k.usable_at(at("2026-12-07 10:00")).is_ok());
-        let outside = k.usable_at(at("2026-12-08 10:00")).unwrap_err();
-        assert_eq!(
-            outside.to_string(),
-            "アクセスキー「人間」を使える時間帯は 月・金 9:00〜18:00 です。"
-        );
+        assert!(matches!(
+            k.usable_at(at("2026-12-08 10:00")),
+            Err(Denied::OutsideHours { name, hours }) if name == "人間" && hours == "月・金 9:00〜18:00"
+        ));
         assert!(k.usable_at(at("2026-12-07 08:00")).is_err());
         assert_eq!(
-            k.usable_at(at("2026-12-31 18:00")).unwrap_err().to_string(),
-            "アクセスキー「人間」の期限が切れています（2026/12/31 18:00 まで）。"
+            k.usable_at(at("2026-12-31 18:00")),
+            Err(Denied::Expired {
+                name: "人間".into(),
+                until: "2026/12/31 18:00".into()
+            })
         );
         let patch = KeyPatch {
             starts: Some(None),
