@@ -16,6 +16,7 @@ use gpui_kit::{
 use malakt_ai::compact::Part;
 use malakt_ai::forge;
 use malakt_ai::keys::{KeyStore, MemoryKeys, Source};
+use malakt_ai::route::PROMPT as ROUTE_PROMPT;
 use malakt_ai::shell::{Shell, Spec};
 use malakt_ai::{Effort, Provider, Turn};
 use malakt_core::{Scope, Status, Store, TaskDraft, TaskFilter};
@@ -247,7 +248,10 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                     .cloned()
                     .ok_or_else(|| format!("{model} 煮て食うという話で"));
             }
-            if body["system"].to_string().contains("振り分け役") {
+            if body["system"]
+                .to_string()
+                .contains(ROUTE_PROMPT.lines().next().unwrap())
+            {
                 routed.lock().unwrap().push(body.clone());
                 let answer = routes.lock().unwrap().pop_front();
                 return answer
@@ -19888,7 +19892,8 @@ fn a_message_waiting_for_a_cli_service_is_offered_as_a_parallel_chat(cx: &mut Te
     let dir = tempfile::tempdir().unwrap();
     let gate = dir.path().join("gate");
     let script = format!(
-        "#!/bin/sh\nif grep -q 振り分け役; then echo '{}'; exit; fi\n{}\necho '{}'\n",
+        "#!/bin/sh\nif grep -q '{}'; then echo '{}'; exit; fi\n{}\necho '{}'\n",
+        ROUTE_PROMPT.split('.').next().unwrap(),
         json!({"type": "result", "subtype": "success", "result": "CONTINUE", "session_id": "q7xk2mvp"}),
         until_made(&format!("'{}'", gate.display()), dir.path()),
         json!({"type": "result", "subtype": "success", "result": "名前はまだ無い", "session_id": "q7xk2mvp"})

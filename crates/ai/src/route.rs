@@ -1,25 +1,25 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROMPT: &str = "あなたは、タスク管理アプリの AI bot の振り分け役です。\n\
-ユーザーは AI が作業している途中で、次のメッセージを送りました。次のどれか 1 つだけを答えてください。\n\
-CONTINUE: 今の作業に向けた発言で、作業を続けたまま届けるもの（追加の指示、補足、質問）。\n\
-REDIRECT: 今の手順を続けると無駄になる方針の変更（「違う」「そうじゃなくて」「やめてこうして」）。\n\
-補足や言い直しは、今の手順が無駄にならなければ CONTINUE です。\n\
-NEXT: 今の作業が終わってから次にやる依頼（「終わったら」「そのあとで」「次は」）。\n\
-NEW: 今の作業と関係のない別の話題。\n\
-STATUS: 今の作業の進み具合や状況をたずねるだけの発言。\n\
-ただし、直前に送って待っている発言の扱いを変える指示なら、\n\
-別の会話（別スレッド、並列）でしてほしいときは MOVE_NEW、今の会話の続きにしてほしいときは MOVE_CONTINUE と答えてください。\n\
-移す発言が直前のものでないときは、待っている発言の [ ] の番号を MOVE_NEW 2 のように続けて書いてください。\n\
-決めきれないときは CONTINUE と答えてください。ほかのことは書かないでください。";
+pub const PROMPT: &str = "You route messages for an AI bot of a task manager app.\n\
+The user sent the next message while the AI was in the middle of work. Answer with exactly one of the following.\n\
+CONTINUE: a remark about the current work, to deliver while the work goes on (extra instruction, addition, question).\n\
+REDIRECT: a change of direction that makes the current steps wasted if continued (「違う」「そうじゃなくて」「やめてこうして」).\n\
+An addition or rephrasing is CONTINUE if the current steps are not wasted.\n\
+NEXT: a request to do after the current work finishes (「終わったら」「そのあとで」「次は」).\n\
+NEW: another topic unrelated to the current work.\n\
+STATUS: a remark that only asks about the progress or state of the current work.\n\
+However, if it is an instruction that changes how a message sent just before and still waiting is handled,\n\
+answer MOVE_NEW when they want it done in another chat (separate thread, in parallel), or MOVE_CONTINUE when they want it as a continuation of the current chat.\n\
+When the message to move is not the latest one, write the [ ] number of the waiting message after it, as in MOVE_NEW 2.\n\
+If you cannot decide, answer CONTINUE. Write nothing else.";
 
-pub const REDIRECT_NOTE: &str = "作業の途中で新しい指示が来たので、前の手順を中断しました。\
-それまでに読んだ中身やできた所を生かし、前の作業でまだ要るものは続けながら、次の発言に従ってください。";
+pub const REDIRECT_NOTE: &str = "A new instruction arrived in the middle of the work, so the previous steps were interrupted. \
+Make use of what has been read and what is already done, keep doing whatever of the previous work is still needed, and follow the next message.";
 
-pub const ASIDE_PROMPT: &str = "あなたは、作業中の AI bot の代わりに、ユーザーの途中の質問に答える役です。\n\
-下の会話と作業の記録だけを読み、今していること、終わったこと、うまくいっていないことを、ユーザーが使っている言語で短く答えてください。\n\
-作業は別の流れで続いています。ツールは使わず、次の指示を求めないでください。記録にないことは言わないでください。";
+pub const ASIDE_PROMPT: &str = "You answer the user's question in the middle of work, on behalf of the AI bot that is working.\n\
+Read only the chat and work log below, and briefly answer what is being done now, what is finished and what is not going well, in the language the user uses.\n\
+The work continues separately. Do not use tools and do not ask for the next instruction. Do not say anything that is not in the log.";
 
 const ASIDE_LINES: usize = 60;
 const ASIDE_CHARS: usize = 600;
