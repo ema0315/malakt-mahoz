@@ -633,6 +633,8 @@ const BUSY_TICK: Duration = Duration::from_millis(120);
 const LOOK: Duration = Duration::from_millis(250);
 const IDLE_TICK: Duration = Duration::from_secs(1);
 
+type SignOut = dyn Fn(&dyn KeyStore) -> Result<(), String> + Send + Sync;
+
 pub struct App {
     pub store: Store,
     db: PathBuf,
@@ -661,6 +663,7 @@ pub struct App {
     removing_service: Option<malakt_ai::Provider>,
     github: Option<Option<String>>,
     signing: Option<SigningIn>,
+    sign_out: Arc<SignOut>,
     pub meters: Meters,
     found: Option<Found>,
     lookups: Lookups,
@@ -751,6 +754,7 @@ impl App {
             removing_service: None,
             github: None,
             signing: None,
+            sign_out: Arc::new(chatgpt::sign_out_online),
             meters: Meters::default(),
             found: None,
             lookups: Lookups::default(),
@@ -3418,9 +3422,10 @@ impl App {
         let (keys, out) = (self.keychain.clone(), self.out.clone());
         let account = chatgpt::Account::load(&*keys)?;
         if account.is_some_and(|account| account.signed_in()) {
+            let sign_out = self.sign_out.clone();
             self.signing = Some(SigningIn::Out);
             std::thread::spawn(move || {
-                let done = chatgpt::sign_out_online(&*keys);
+                let done = sign_out(&*keys);
                 let _ = out.send(Msg::ChatGpt(done));
             });
             return Ok(());
@@ -5579,61 +5584,83 @@ mod tests {
         }
     }
 
-    struct SignedInUntilSignOut {
-        screen: std::thread::ThreadId,
-        out: std::sync::atomic::AtomicBool,
+    fn chatgpt_row(app: &App) -> &str {
+        &app.listed
+            .iter()
+            .find(|row| row.key == ai_rows::CHATGPT)
+            .unwrap()
+            .value
     }
 
-    impl KeyStore for SignedInUntilSignOut {
-        fn read(&self, name: &str, _: &str) -> Result<Option<String>, String> {
-            use std::sync::atomic::Ordering;
-            if name != "chatgpt-account" {
-                return Ok(None);
-            }
-            if std::thread::current().id() != self.screen {
-                self.out.store(true, Ordering::SeqCst);
-            }
-            let account = json!({"host_id": "q7xk", "client_id": "w5hk", "refresh_token": "k92c"});
-            Ok((!self.out.load(Ordering::SeqCst)).then(|| account.to_string()))
-        }
-
-        fn write(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
-            Ok(())
-        }
-
-        fn remove(&self, _: &str, _: &str) -> Result<(), String> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn enter_on_a_signed_in_chatgpt_account_signs_it_out() {
+    fn sign_out_from_settings(status: u16) -> (Result<(), String>, Option<String>) {
         let dir = tempfile::tempdir().unwrap();
         let (out, inbox) = channel();
         let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
-        app.keychain = Arc::new(SignedInUntilSignOut {
-            screen: std::thread::current().id(),
-            out: Default::default(),
+        let keys = Arc::new(keys::MemoryKeys::default());
+        let account = chatgpt::Account {
+            host_id: "q7xk".into(),
+            client_id: Some("w5hk".into()),
+            email: Some("r8cz@j5qr.example".into()),
+            refresh_token: Some("k92c".into()),
+        };
+        account.save(&*keys).unwrap();
+        app.keychain = keys.clone();
+        let (sent, requests) = channel();
+        app.sign_out = Arc::new(move |store| {
+            let sent = sent.clone();
+            chatgpt::sign_out(
+                store,
+                &move |_, _| {
+                    sent.send(()).unwrap();
+                    Ok((status, Value::Null))
+                },
+                &|_, _| Ok(json!({"revocation_endpoint": "https://n4rj.example"}).to_string()),
+            )
         });
         let bot = app.bots[0].id.clone();
         seat::choose_provider(&mut app.store, &bot, malakt_ai::Provider::ChatGpt).unwrap();
         settings_at(&mut app, ai_rows::CHATGPT);
-        let account = |app: &App| {
-            let mut rows = app.listed.iter();
-            let row = rows.find(|row| row.key == ai_rows::CHATGPT).unwrap();
-            row.value.clone()
-        };
-        let signed_in = account(&app);
+        assert_eq!(chatgpt_row(&app), "r8cz@j5qr.example  Enter でサインアウト");
+        assert_eq!(
+            chatgpt::Account::load(&*keys).unwrap().as_ref(),
+            Some(&account)
+        );
         press(&mut app, KeyCode::Enter);
         assert!(matches!(app.signing, Some(SigningIn::Out)));
+        assert_eq!(chatgpt_row(&app), "サインアウト中");
+        let deadline = Instant::now() + Duration::from_secs(2);
         let done = loop {
-            if let Msg::ChatGpt(done) = inbox.recv_timeout(Duration::from_secs(2)).unwrap() {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .expect("sign-out timed out");
+            if let Msg::ChatGpt(done) = inbox.recv_timeout(remaining).unwrap() {
                 break done;
             }
         };
-        assert_eq!(done, Ok(()));
-        app.signed(done);
+        assert_eq!(requests.try_recv(), Ok(()));
+        assert!(requests.try_recv().is_err());
+        assert_eq!(
+            chatgpt::Account::load(&*keys).unwrap(),
+            Some(chatgpt::Account {
+                refresh_token: None,
+                ..account
+            })
+        );
+        app.signed(done.clone());
         assert!(app.signing.is_none());
-        assert_ne!(account(&app), signed_in);
+        assert_eq!(chatgpt_row(&app), "ChatGPT で続ける");
+        (done, app.notice.take())
+    }
+
+    #[test]
+    fn enter_on_a_signed_in_chatgpt_account_signs_it_out() {
+        assert_eq!(sign_out_from_settings(200), (Ok(()), None));
+    }
+
+    #[test]
+    fn chatgpt_sign_out_warns_when_revocation_fails() {
+        let (done, notice) = sign_out_from_settings(503);
+        assert!(done.is_err());
+        assert!(notice.is_some_and(|warning| warning.contains("503")));
     }
 }
