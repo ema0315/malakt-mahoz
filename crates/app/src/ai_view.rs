@@ -8617,14 +8617,15 @@ impl AiPane {
                 })
             });
         }
-        let new_tab = |id: &'static str, anchor: Anchor| {
+        let new_tab = |id: &'static str, anchor: Anchor, wide: bool| {
             let (shared_for_add, profiles, chosen, ai_label) = (
                 shared_for_add.clone(),
                 profiles.clone(),
                 chosen.clone(),
                 ai_label.clone(),
             );
-            icon_button(id, "plus", say!("新しいタブ")).pop_menu_at(
+            let plus = icon_button(id, "plus", say!("新しいタブ"));
+            plus.when(wide, |plus| plus.w_full().h_8()).pop_menu_at(
                 anchor,
                 move |mut menu, window, cx| {
                     if !ai_visible {
@@ -8697,12 +8698,11 @@ impl AiPane {
             } else {
                 Anchor::TopLeft
             };
-            tabs = tabs.child(
-                row()
-                    .flex_none()
-                    .pl_2()
-                    .child(new_tab("term-new-below", below)),
-            );
+            tabs = tabs.child(col().flex_none().items_stretch().child(new_tab(
+                "term-new-below",
+                below,
+                true,
+            )));
         }
         let area = row()
             .id("term-tab-area")
@@ -8781,7 +8781,7 @@ impl AiPane {
                             }),
                     )
                 })
-                .child(new_tab("term-new", Anchor::TopRight))
+                .child(new_tab("term-new", Anchor::TopRight, false))
                 .when(!background.is_empty(), |d| {
                     d.child(
                         icon_button("term-background", "layers", say!("バックグラウンド"))
