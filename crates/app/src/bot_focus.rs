@@ -1,9 +1,12 @@
 use gpui_kit::{AnyWindowHandle, App, AppContext, Context, Entity, Global, Window};
 use malakt_core::panes::PaneId;
 use malakt_core::Id;
+use malakt_words::say;
 
 use crate::ai_view::{AiPane, PaneMode};
-use crate::MainView;
+use crate::{ipc, MainView};
+
+const OPEN_BOT: &str = "bot_focus.open";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
@@ -243,6 +246,9 @@ pub fn open_bot(bot: &str, from: AnyWindowHandle, cx: &mut App) {
         bring(handle, host, pane, None, cx);
         return;
     }
+    if ask_bots_window_elsewhere(bot, cx) {
+        return;
+    }
     let current = cx
         .try_global::<Shared>()
         .and_then(|s| s.0.read(cx).current(cx).cloned());
@@ -253,7 +259,37 @@ pub fn open_bot(bot: &str, from: AnyWindowHandle, cx: &mut App) {
             return;
         }
     }
-    if let Some(host @ Host::Tasks(_)) = host_in(from, cx) {
+    if let Some(host) = host_in(from, cx) {
         bring(from, host, None, Some(bot), cx);
     }
+}
+
+fn ask_bots_window_elsewhere(bot: &str, cx: &mut App) -> bool {
+    let here = ipc::here(cx);
+    let chat = crate::ai::shared(cx).read(cx).chat_window;
+    let Some(window) = chat.filter(|window| window.proc != here) else {
+        return false;
+    };
+    ipc::window_op(window, ipc::WinOp::Activate, cx)
+        && ipc::send_note(Some(window.proc), OPEN_BOT, bot.into(), cx)
+}
+
+pub(crate) fn serve(cx: &mut App) {
+    ipc::on_note(
+        OPEN_BOT,
+        |body, _, cx| {
+            let Some(bot) = body.as_str() else {
+                eprintln!(
+                    "{}",
+                    say!("別のウィンドウから届いた、手前に出すペインを読めませんでした")
+                );
+                return;
+            };
+            let chat = crate::ai::shared(cx).read(cx).chat_window;
+            if let Some(handle) = chat.and_then(|window| ipc::local_window(window, cx)) {
+                open_bot(bot, handle, cx);
+            }
+        },
+        cx,
+    );
 }
