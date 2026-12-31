@@ -103,13 +103,14 @@ pub struct Composition {
     pub parts: Vec<Part>,
 }
 
+pub fn not_composition(e: impl std::fmt::Display) -> String {
+    format!("組み合わせのアーティファクトの中身は、frame と parts の JSON にしてください: {e}")
+}
+
 impl Composition {
     pub fn parse(body: &str) -> Result<Composition> {
-        let read: Composition = serde_json::from_str(body).map_err(|e| {
-            Error::Invalid(format!(
-                "組み合わせのアーティファクトの中身は、frame と parts の JSON にしてください: {e}"
-            ))
-        })?;
+        let read: Composition =
+            serde_json::from_str(body).map_err(|e| Error::Invalid(not_composition(e)))?;
         Ok(Composition {
             frame: read
                 .frame
