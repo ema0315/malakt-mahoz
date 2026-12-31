@@ -96,10 +96,27 @@ private fun calendars(resolver: ContentResolver): List<Shelf> {
 private fun round(key: String): Pair<Long, String>? = key.split('.').takeIf { it.size == 3 && it[0] == "occurrence" }?.let { (it[1].toLongOrNull() ?: return null) to it[2] }
 
 private fun ContentResolver.column(from: Uri, name: String, where: String, vararg args: String): List<String> =
-    query(from, arrayOf(name), where, args, null)?.use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } }.orEmpty()
+    checkNotNull(query(from, arrayOf(name), where, args, null)) { tr("同期できませんでした") }.use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } }
 
 private fun alive(resolver: ContentResolver, calendar: String, key: String) =
     resolver.column(Events.CONTENT_URI, Events._ID, "calendar_id=? AND deleted=0 AND _id=?", calendar, round(key)?.second ?: key).isNotEmpty()
+
+private fun kept(resolver: ContentResolver, key: String) =
+    resolver.column(Events.CONTENT_URI, Events._ID, "deleted=0 AND _id=?", round(key)?.second ?: key).isNotEmpty()
+
+private fun removeEvent(resolver: ContentResolver, calendar: String, id: String): Boolean {
+    val part = round(id)
+    val own = if (part == null) id else resolver.column(Events.CONTENT_URI, Events._ID, "calendar_id=? AND deleted=0 AND original_id=? AND originalInstanceTime=?", calendar, part.second, "${part.first}").firstOrNull()
+    val gone = ContentValues().apply { put(Events.STATUS, Events.STATUS_CANCELED) }
+    if (part == null) resolver.delete(Uri.withAppendedPath(Events.CONTENT_URI, id), null, null)
+    else if (own != null) resolver.update(Uri.withAppendedPath(Events.CONTENT_URI, own), gone, null, null)
+    else {
+        if (!named(resolver, part.second)) return false
+        gone.put(Events.ORIGINAL_INSTANCE_TIME, part.first)
+        resolver.insert(Events.CONTENT_EXCEPTION_URI.buildUpon().appendPath(part.second).build(), gone) ?: return false
+    }
+    return true
+}
 
 private class Seen(val key: String, val event: String, val series: String?, val start: Long, val item: JSONObject)
 
@@ -107,7 +124,7 @@ private fun read(resolver: ContentResolver, from: Uri, single: Boolean, where: S
     val columns = if (single) arrayOf(Events._ID, Events.TITLE, Events.DESCRIPTION, Events.DTSTART, Events.ALL_DAY, Events.DTEND)
     else arrayOf(Instances.EVENT_ID, Events.TITLE, Events.DESCRIPTION, Instances.BEGIN, Events.ALL_DAY, Instances.END, Events.ORIGINAL_ID, Events.ORIGINAL_INSTANCE_TIME)
     val made = mutableListOf<Seen>()
-    resolver.query(from, columns, "calendar_id=? AND $where", arrayOf(calendar), "${columns[3]} ASC")?.use { rows ->
+    checkNotNull(resolver.query(from, columns, "calendar_id=? AND $where", arrayOf(calendar), "${columns[3]} ASC")) { tr("同期できませんでした") }.use { rows ->
         while (rows.moveToNext()) {
             val event = rows.getString(0)
             val start = rows.getLong(3)
@@ -274,6 +291,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     fun calendar(pair: CalendarPair) = calendars.firstOrNull { it.id == pair.calendar }
 
     private fun held(calendar: String) = "held.$profile.$calendar"
+    private fun armed(calendar: String) = "armed.$profile.$calendar"
     private val due get() = pairs.filter { it.spaces.isNotEmpty() && !links.contains(held(it.calendar)) }
     val synced get() = due.isNotEmpty()
     fun checked(pair: CalendarPair, place: JSONObject) = pair.spaces.any { it == EVERYWHERE || it == place.text("id") || it in place.strings("within") }
@@ -308,12 +326,15 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
         look()
         check(calendars.isNotEmpty()) { tr("カレンダーがありません") }
         (free.firstOrNull { it.writable } ?: free.firstOrNull())?.let {
-            links.edit().putBoolean(held(it.id), true).apply()
+            links.edit().putBoolean(held(it.id), true).remove(armed(it.id)).apply()
             keep(pairs + CalendarPair(it.id, listOf(EVERYWHERE), UNFILED))
         }
     }
 
-    fun put(pair: CalendarPair, next: CalendarPair) = keep(pairs.map { if (it == pair) next else it })
+    fun put(pair: CalendarPair, next: CalendarPair) {
+        if (next.calendar != pair.calendar) links.edit().remove(armed(next.calendar)).apply()
+        keep(pairs.map { if (it == pair) next else it })
+    }
 
     fun toggle(pair: CalendarPair, place: String) = run {
         val made = m.send(native("agenda_toggle", "chosen" to JSONArray(pair.spaces), "place" to place), profile)
@@ -351,7 +372,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
             val calendar = calendar(pair) ?: continue
             if (m.locked || m.profile != profile) break
             val made = sync(pair, calendar)
-            changed += made.getInt("added") + made.getInt("updated")
+            changed += made.getInt("added") + made.getInt("updated") + made.getInt("removed")
         }
         return changed
     }
@@ -367,11 +388,19 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
             native(
                 "agenda", "kind" to "event", "workspaces" to JSONArray(pair.spaces), "into" to pair.into, "others" to JSONArray(claims), "writable" to calendar.writable, "items" to found,
                 "links" to json(*known.toList().toTypedArray()), "elsewhere" to elsewhere,
+                "gone" to JSONArray(known.keys.filter { key -> found.none { it.text("id") == key } && !kept(resolver, key) }),
+                "fresh" to !links.contains(armed(pair.calendar)),
             ),
             profile,
         )
         val prefix = "$profile.${pair.calendar}."
-        links.edit().apply { for ((key, link) in made.map("links")) putString(prefix + key, link) }.apply()
+        links.edit().apply {
+            for ((key, link) in made.map("links")) putString(prefix + key, link)
+            for (key in made.strings("dropped")) remove(prefix + key)
+        }.apply()
+        for (id in made.strings("removes")) {
+            if (removeEvent(resolver, pair.calendar, id)) links.edit().remove(prefix + id).apply()
+        }
         for (write in made.rows("writes")) {
             val id = write.text("id")
             if (id.isNotEmpty() && !alive(resolver, pair.calendar, id)) continue
@@ -379,6 +408,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
             val written = writeEvent(resolver, pair.calendar, write.obj("entry"), id, rings)
             if (written.isNotEmpty()) links.edit().putString(prefix + written, write.text("link")).apply()
         }
+        links.edit().putBoolean(armed(pair.calendar), true).apply()
         made
     }
 

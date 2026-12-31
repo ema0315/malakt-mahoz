@@ -177,6 +177,7 @@ private let settle: UInt64 = 1_500_000_000
     }
     private static func ties(_ profile: String, _ calendar: String) -> String { "calendar.\(profile).\(calendar)" }
     private static func held(_ profile: String, _ calendar: String) -> String { "held.\(profile).\(calendar)" }
+    private static func armed(_ profile: String, _ calendar: String) -> String { "armed.\(profile).\(calendar)" }
     private static func synced(_ m: Mobile, _ profile: String, _ kind: EKEntityType) -> [CalendarPair] {
         kept(m, profile, kind).filter { !$0.spaces.isEmpty && !m.prefs.bool(forKey: held(profile, $0.calendar)) }
     }
@@ -226,12 +227,14 @@ private let settle: UInt64 = 1_500_000_000
             if calendars.isEmpty { throw Failure(reminders ? tr("リマインダーのリストがありません") : tr("カレンダーがありません")) }
             guard let next = free.first(where: \.allowsContentModifications) ?? free.first else { return }
             m.prefs.set(true, forKey: Self.held(profile, next.calendarIdentifier))
+            m.prefs.removeObject(forKey: Self.armed(profile, next.calendarIdentifier))
             keep(pairs + [CalendarPair(calendar: next.calendarIdentifier, spaces: [everywhere], into: unfiled)])
         }
     }
 
     func put(_ pair: CalendarPair, calendar: String? = nil, spaces: [String]? = nil, into: String? = nil) {
         guard let at = pairs.firstIndex(of: pair) else { return }
+        if let calendar, calendar != pair.calendar { m.prefs.removeObject(forKey: Self.armed(profile, calendar)) }
         var next = pairs
         next[at] = CalendarPair(calendar: calendar ?? pair.calendar, spaces: spaces ?? pair.spaces, into: into ?? pair.into)
         keep(next)
@@ -265,13 +268,14 @@ private let settle: UInt64 = 1_500_000_000
         return store.calendarItem(withIdentifier: id) != nil
     }
 
-    private func items(_ calendar: EKCalendar, _ links: [String: String]) async -> [String: EKCalendarItem] {
+    private func items(_ calendar: EKCalendar, _ links: [String: String]) async throws -> [String: EKCalendarItem] {
         let store = store
         var made: [String: EKCalendarItem] = [:]
         if reminders {
-            let found: [EKReminder] = await withCheckedContinuation { done in
-                store.fetchReminders(matching: store.predicateForReminders(in: [calendar])) { found in done.resume(returning: found ?? []) }
+            let fetched: [EKReminder]? = await withCheckedContinuation { done in
+                store.fetchReminders(matching: store.predicateForReminders(in: [calendar])) { found in done.resume(returning: found) }
             }
+            guard let found = fetched else { throw Failure(tr("同期できませんでした")) }
             for item in found { made[item.linkKey] = item }
             return made
         }
@@ -321,26 +325,35 @@ private let settle: UInt64 = 1_500_000_000
         for pair in Self.synced(m, profile, kind) {
             guard let calendar = calendar(pair) else { continue }
             guard profile == m.profile, !m.locked else { break }
-            let made = try await sync(pair, calendar)
-            changed += made.added + made.updated
+            changed += try await sync(pair, calendar)
         }
         return changed
     }
 
-    private func sync(_ pair: CalendarPair, _ calendar: EKCalendar) async throws -> (added: Int, updated: Int) {
+    private func sync(_ pair: CalendarPair, _ calendar: EKCalendar) async throws -> Int {
+        guard allowed else { throw Failure(reminders ? tr("リマインダーへのアクセスを許可してください") : tr("カレンダーへのアクセスを許可してください")) }
         let asked = profile
         var links = links(pair.calendar)
         let claims = pairs.filter { $0.calendar != pair.calendar && self.calendar($0)?.allowsContentModifications == true }.map(\.spaces)
         let others = (kept(.event) + kept(.reminder)).map(\.calendar).filter { $0 != pair.calendar }
         let elsewhere = others.flatMap { self.links($0).filter { alive($0.key) }.map(\.value) }
-        let found = await items(calendar, links)
+        let found = try await items(calendar, links)
+        let gone = links.keys.filter { found[$0] == nil && !alive($0) }
         guard asked == m.profile, !m.locked else { throw CancellationError() }
         let made = try await m.send(native("agenda", [
             "kind": reminders ? "reminder" : "event", "workspaces": pair.spaces, "into": pair.into, "others": claims, "writable": calendar.allowsContentModifications,
             "items": found.values.map(\.entry).sorted { $0.text("start") < $1.text("start") }, "links": links, "elsewhere": elsewhere,
+            "gone": gone, "fresh": !m.prefs.bool(forKey: Self.armed(asked, pair.calendar)),
         ]), asked)
         links.merge(made.obj("links").compactMapValues { $0 as? String }) { _, new in new }
+        for key in made["dropped"] as? [String] ?? [] { links[key] = nil }
         m.prefs.set(links, forKey: ties(pair.calendar))
+        for id in made["removes"] as? [String] ?? [] {
+            if let event = found[id] as? EKEvent { try store.remove(event, span: .thisEvent, commit: true) }
+            if let reminder = found[id] as? EKReminder { try store.remove(reminder, commit: true) }
+            links[id] = nil
+            m.prefs.set(links, forKey: ties(pair.calendar))
+        }
         for write in made.rows("writes") {
             let entry = write.obj("entry")
             let rings = write["alarms"] as? [Int] ?? []
@@ -351,7 +364,8 @@ private let settle: UInt64 = 1_500_000_000
             if !write.selfID.isEmpty && key != write.selfID { links[write.selfID] = write.text("link") }
             m.prefs.set(links, forKey: ties(pair.calendar))
         }
-        return (made["added"] as? Int ?? 0, made["updated"] as? Int ?? 0)
+        m.prefs.set(true, forKey: Self.armed(asked, pair.calendar))
+        return ["added", "updated", "removed"].reduce(0) { $0 + (made[$1] as? Int ?? 0) }
     }
 
     private func remind(_ entry: Record, _ old: EKReminder?, _ place: EKCalendar, _ rings: [Int]) throws -> String {

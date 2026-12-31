@@ -20,6 +20,8 @@ struct Phone {
     items: Vec<Item>,
     links: BTreeMap<String, String>,
     elsewhere: Vec<String>,
+    gone: Vec<String>,
+    fresh: bool,
     made: usize,
 }
 
@@ -38,6 +40,8 @@ impl Phone {
             items: vec![],
             links: BTreeMap::new(),
             elsewhere: vec![],
+            gone: vec![],
+            fresh: false,
             made: 0,
         }
     }
@@ -72,12 +76,21 @@ impl Phone {
                 items: self.items.clone(),
                 links: self.links.clone(),
                 elsewhere: self.elsewhere.clone(),
+                gone: self.gone.clone(),
+                fresh: self.fresh,
             })
             .unwrap()
     }
 
     fn sync(&mut self) -> (usize, usize) {
         let made = self.plan();
+        for id in &made.removes {
+            self.items.retain(|item| item.id != *id);
+        }
+        for id in made.removes.iter().chain(&made.dropped) {
+            self.links.remove(id);
+            self.gone.retain(|gone| gone != id);
+        }
         self.links.extend(made.links);
         for write in made.writes {
             let id = if write.id.is_empty() {
@@ -90,6 +103,11 @@ impl Phone {
             self.links.insert(id, write.link);
         }
         (made.added, made.updated)
+    }
+
+    fn delete_item(&mut self, id: &str) {
+        self.items.retain(|item| item.id != id);
+        self.gone.push(id.to_owned());
     }
 
     fn item(&mut self, id: &str) -> &mut Item {
@@ -256,19 +274,82 @@ fn finishing_goes_both_ways_between_reminders_and_tasks() {
 }
 
 #[test]
-fn what_is_gone_on_one_side_stays_on_the_other_and_does_not_come_back() {
+fn what_is_deleted_on_one_side_is_deleted_on_the_other() {
+    for (kind, start, due) in [
+        (Kind::Reminder, String::new(), String::new()),
+        (Kind::Event, at(1, "14:00"), at(1, "15:00")),
+    ] {
+        let mut p = Phone::new(kind);
+        let first = p.put(CAT, &start, &due);
+        p.put(NAMELESS, &start, &due);
+        p.sync();
+        p.delete_item(&first);
+        let task = p.task(NAMELESS);
+        p.s.delete_task(&task.id).unwrap();
+        p.sync();
+        assert!(p.tasks().is_empty());
+        assert!(p.items.is_empty());
+        assert!(p.links.is_empty());
+        assert_eq!(p.sync(), (0, 0));
+    }
+}
+
+#[test]
+fn what_is_missing_without_being_deleted_is_kept() {
     let mut p = Phone::new(Kind::Reminder);
-    p.put(CAT, "", "");
+    let first = p.put(CAT, "", "");
+    let second = p.put(NAMELESS, "", "");
+    p.sync();
+    p.delete_item(&first);
+    p.delete_item(&second);
+    p.sync();
+    assert_eq!(p.tasks().len(), 2);
+
+    let mut p = Phone::new(Kind::Reminder);
+    let first = p.put(CAT, "", "");
     p.put(NAMELESS, "", "");
     p.sync();
-    p.items.retain(|item| item.entry.title != CAT);
+    p.items.retain(|item| item.id != first);
+    p.sync();
+    assert_eq!(p.tasks().len(), 2);
+    let home = std::mem::replace(&mut p.workspace, UNFILED.into());
+    p.delete_item(&first);
+    p.sync();
+    p.workspace = home;
+    p.sync();
+    assert_eq!(p.tasks().len(), 2);
+    assert_eq!(p.items.len(), 1);
+}
+
+#[test]
+fn what_was_deleted_before_the_calendar_was_linked_again_stays_on_the_other_side() {
+    let mut p = Phone::new(Kind::Reminder);
+    let first = p.put(CAT, "", "");
+    p.put(NAMELESS, "", "");
+    p.sync();
+    p.delete_item(&first);
     let task = p.task(NAMELESS);
     p.s.delete_task(&task.id).unwrap();
-    assert_eq!(p.sync(), (0, 0));
+    p.fresh = true;
+    p.sync();
+    p.fresh = false;
+    p.sync();
     assert_eq!(p.tasks().len(), 1);
     assert_eq!(p.task(CAT).status, Status::NeedsAction);
     assert_eq!(p.items.len(), 1);
-    assert_eq!(p.items[0].entry.title, NAMELESS);
+}
+
+#[test]
+fn an_item_that_got_a_new_id_keeps_its_task() {
+    let mut p = Phone::new(Kind::Reminder);
+    let first = p.put(CAT, "", "");
+    p.sync();
+    let task = p.task(CAT).id;
+    p.delete_item(&first);
+    p.put(CAT, "", "");
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!(p.task(CAT).id, task);
+    assert_eq!(p.items.len(), 1);
 }
 
 #[test]
