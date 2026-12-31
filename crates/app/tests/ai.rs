@@ -21260,9 +21260,9 @@ fn the_cancel_buttons_leave_the_saved_key_and_stop_the_sign_in(cx: &mut TestAppC
     pick_service(cx, window, Provider::ChatGpt);
     cx.run_until_parked();
     let stopped = Arc::new(AtomicBool::new(false));
-    let session = cx.update(|cx| pane.read(cx).session().clone());
+    let picked = cx.update(|cx| pane.read(cx).settings.read(cx).picked().clone());
     cx.update(|cx| {
-        session.update(cx, |s, cx| {
+        picked.update(cx, |s, cx| {
             s.chatgpt = ai::ChatGptSignIn::Waiting(stopped.clone());
             cx.notify();
         })
