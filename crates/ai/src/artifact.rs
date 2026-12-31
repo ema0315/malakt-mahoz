@@ -341,6 +341,10 @@ pub fn draft_answer(call: u64, back: Option<&malakt_core::direct::Back>) -> Stri
     format!("window.__malaktData({call}, {reply});")
 }
 
+pub fn not_a_reading_tool(name: &str) -> String {
+    say!("{name} は使えません。アーティファクトのページから使えるのは、list_ と get_ で始まる読むツールです", name)
+}
+
 pub fn answer(text: &str, from: &str, store: &mut Store, unlocked: bool) -> Option<Answer> {
     let asked: serde_json::Value = serde_json::from_str(text).ok()?;
     let id = asked.get("id")?.as_u64()?;
@@ -478,7 +482,7 @@ fn data_call(
     }
     if !(crate::api::is_data_only(name) && (name.starts_with("list_") || name.starts_with("get_")))
     {
-        return Err(say!("{name} は使えません。アーティファクトのページから使えるのは、list_ と get_ で始まる読むツールです", name));
+        return Err(not_a_reading_tool(name));
     }
     let text = store
         .read_only(|store| crate::tools::execute(store, None, name, &args))
@@ -1303,11 +1307,12 @@ mod tests {
             "# 吾輩は猫である\n\n名前は**まだ**無い。\n"
         );
         let (stale, _) = said(answer(&rewritten, &edit, &mut store, true).unwrap());
+        let title = store.artifact(&made.id).unwrap().title;
         assert!(
             stale["error"]
                 .as_str()
                 .unwrap()
-                .contains("書き換えられました"),
+                .contains(&core::rewritten_while_writing(&title)),
             "{stale}"
         );
         assert!(store.undo().unwrap());
@@ -1362,7 +1367,10 @@ mod tests {
                 true,
             );
             assert!(
-                refused["error"].as_str().unwrap().contains("list_ と get_"),
+                refused["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&not_a_reading_tool(name)),
                 "{name}: {refused}"
             );
         }
