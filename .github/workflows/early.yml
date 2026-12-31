@@ -20,6 +20,7 @@ permissions:
 jobs:
   open:
     name: ビルドの前にプレリリースを作る
+    if: inputs.os == 'windows-x86_64'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -131,6 +132,11 @@ jobs:
               echo "::error::Windows の msi を作れなかったので、msi なしで載せます。"
           fi
           sh scripts/early.sh pack "$MALAKT_BASE_VERSION" "$NAME"
+      - name: ビルドしたアプリを起動して確かめる
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/early-smoke.ps1 -Archive dist/malakt-mahoz-early-${{ inputs.os }}.zip
       - uses: actions/upload-artifact@v6
         if: steps.dist.outputs.yielded != 'true'
         with:
