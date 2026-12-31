@@ -3165,14 +3165,13 @@ mod tests {
         screen.draw(|frame| all(&mut app, frame)).unwrap();
         let cells = screen.backend().buffer();
         let row = |y: u16| -> Vec<&str> { (0..100).map(|x| cells[(x, y)].symbol()).collect() };
-        let (label, edge) = (0..40)
-            .find_map(|y| {
-                let row = row(y);
-                let label = row.windows(3).position(|w| w == ["q", "7", "x"])?;
-                let edge = row[..label].iter().rposition(|c| *c == "╰" || *c == "└")?;
-                Some((label, edge))
-            })
+        let line = (0..40)
+            .map(|y| row(y).concat())
+            .find(|line| line.contains(" q7xk2mvp "))
             .unwrap();
-        assert_eq!(label - edge, 3);
+        let (before, after) = line.split_once(" q7xk2mvp ").unwrap();
+        let corner = before.rfind(['╰', '└']).unwrap();
+        assert!(!before[corner..].contains(['╯', '┘']));
+        assert!(after.contains(['╯', '┘']));
     }
 }
