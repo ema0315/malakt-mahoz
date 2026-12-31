@@ -26126,6 +26126,256 @@ every_task_place!(
     counts_the_people_a_row_cannot_hold_here
 );
 
+fn shown_titles(cx: &mut TestAppContext, view: &Entity<MainView>) -> Vec<String> {
+    cx.update(|cx| {
+        let v = view.read(cx);
+        let mut titles = v
+            .visible
+            .iter()
+            .map(|&ix| v.tasks[ix].title.clone())
+            .collect::<Vec<_>>();
+        titles.sort();
+        titles
+    })
+}
+
+fn tab_counts(cx: &mut TestAppContext, view: &Entity<MainView>) -> (usize, usize) {
+    cx.update(|cx| {
+        let counts = view.read(cx).counts;
+        (counts.open, counts.closed)
+    })
+}
+
+fn row_titled(cx: &mut TestAppContext, view: &Entity<MainView>, title: &str) -> usize {
+    cx.update(|cx| {
+        let v = view.read(cx);
+        v.visible
+            .iter()
+            .position(|&ix| v.tasks[ix].title == title)
+            .unwrap()
+    })
+}
+
+fn titles(expected: &[&str]) -> Vec<String> {
+    let mut titles = expected.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    titles.sort();
+    titles
+}
+
+#[gpui_kit::test]
+fn tasks_finished_reopened_and_deleted_in_turn_stay_that_way_in_a_new_window(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    click(cx, window, "nav-all");
+    for title in [
+        "吾輩は猫",
+        "名前はまだ",
+        "どこで生れた",
+        "薄暗い所",
+        "泣いていた",
+    ] {
+        click_input_press(cx, window, "quick-add", title, "enter");
+    }
+    assert_eq!(tab_counts(cx, &view), (5, 0));
+
+    for title in ["吾輩は猫", "名前はまだ"] {
+        let row = row_titled(cx, &view, title);
+        click(cx, window, ("title", row));
+        click(cx, window, "to-completed");
+        click(cx, window, "close-panel");
+    }
+    assert_eq!(
+        shown_titles(cx, &view),
+        titles(&["どこで生れた", "薄暗い所", "泣いていた"])
+    );
+    assert_eq!(tab_counts(cx, &view), (3, 2));
+
+    click(cx, window, "tab-closed");
+    assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫", "名前はまだ"]));
+    let row = row_titled(cx, &view, "名前はまだ");
+    click(cx, window, ("title", row));
+    click(cx, window, "to-reopen");
+    click(cx, window, "close-panel");
+    assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫"]));
+    assert_eq!(tab_counts(cx, &view), (4, 1));
+
+    click(cx, window, "tab-open");
+    for title in ["どこで生れた", "薄暗い所"] {
+        let row = row_titled(cx, &view, title);
+        click(cx, window, ("select", row));
+    }
+    click(cx, window, "bulk-delete");
+    click(cx, window, "confirm-delete-tasks");
+    assert_eq!(
+        shown_titles(cx, &view),
+        titles(&["名前はまだ", "泣いていた"])
+    );
+    assert_eq!(tab_counts(cx, &view), (2, 1));
+
+    press(cx, window, "secondary-z");
+    assert_eq!(
+        shown_titles(cx, &view),
+        titles(&["名前はまだ", "どこで生れた", "薄暗い所", "泣いていた"])
+    );
+    assert_eq!(tab_counts(cx, &view), (4, 1));
+    press(cx, window, "secondary-shift-z");
+    assert_eq!(tab_counts(cx, &view), (2, 1));
+
+    let (again, view) = open(cx, win(1280., 2400.));
+    click(cx, again, "nav-all");
+    click(cx, again, "tab-open");
+    assert_eq!(
+        shown_titles(cx, &view),
+        titles(&["名前はまだ", "泣いていた"])
+    );
+    click(cx, again, "tab-closed");
+    assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫"]));
+}
+
+fn server_ics(server: &malakt_caldav::memory::Shared, title: &str) -> Option<String> {
+    let summary = format!("SUMMARY:{title}\r\n");
+    server
+        .lock()
+        .objects
+        .values()
+        .map(|(_, ics)| ics.clone())
+        .find(|ics| ics.contains(&summary))
+}
+
+fn let_the_sync_settle(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+}
+
+fn let_the_next_poll_run(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(61));
+    cx.run_until_parked();
+}
+
+fn synced_workspace(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+) -> String {
+    add_caldav_account(cx, window, view);
+    click(cx, window, "dialog-close");
+    let id = store(cx, |s| s.workspaces().unwrap())
+        .into_iter()
+        .find(|w| w.name == "という話である")
+        .unwrap()
+        .id;
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(id.clone()), cx)));
+    cx.run_until_parked();
+    id
+}
+
+#[gpui_kit::test]
+fn a_task_finished_reopened_deleted_and_undone_here_reaches_the_caldav_server(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (server, _secrets) = caldav(cx, None);
+    let (window, view) = open(cx, win(1280., 2400.));
+    cx.run_until_parked();
+    synced_workspace(cx, window, &view);
+
+    for title in ["吾輩は猫", "名前はまだ"] {
+        click_input_press(cx, window, "quick-add", title, "enter");
+    }
+    let_the_sync_settle(cx);
+    assert_eq!(server.lock().objects.len(), 2);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:NEEDS-ACTION"));
+
+    let row = row_titled(cx, &view, "吾輩は猫");
+    click(cx, window, ("title", row));
+    click(cx, window, "to-completed");
+    let_the_sync_settle(cx);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:COMPLETED"));
+    assert!(server_ics(&server, "名前はまだ")
+        .unwrap()
+        .contains("STATUS:NEEDS-ACTION"));
+
+    click(cx, window, "to-reopen");
+    let_the_sync_settle(cx);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:NEEDS-ACTION"));
+
+    click(cx, window, "delete-task");
+    click(cx, window, "confirm-delete-tasks");
+    let_the_sync_settle(cx);
+    assert_eq!(server.lock().objects.len(), 1);
+    assert!(server_ics(&server, "吾輩は猫").is_none());
+
+    press(cx, window, "secondary-z");
+    let_the_sync_settle(cx);
+    let_the_next_poll_run(cx);
+    assert_eq!(server.lock().objects.len(), 2);
+    assert!(server_ics(&server, "吾輩は猫").is_some());
+    assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫", "名前はまだ"]));
+    assert_eq!(all_tasks(cx).len(), 2);
+}
+
+#[gpui_kit::test]
+fn tasks_added_finished_and_removed_on_the_caldav_server_follow_on_the_open_screen(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (server, _secrets) = caldav(cx, None);
+    let (window, view) = open(cx, win(1280., 2400.));
+    cx.run_until_parked();
+    synced_workspace(cx, window, &view);
+
+    let todo = |uid: &str, title: &str, status: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//q7xk2mvp//EN\r\nBEGIN:VTODO\r\n\
+             UID:{uid}\r\nSUMMARY:{title}\r\nSTATUS:{status}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    server
+        .lock()
+        .edit("/dav/cal/r1.ics", &todo("r1", "吾輩は猫", "NEEDS-ACTION"));
+    server
+        .lock()
+        .edit("/dav/cal/r2.ics", &todo("r2", "名前はまだ", "NEEDS-ACTION"));
+    let_the_next_poll_run(cx);
+    assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫", "名前はまだ"]));
+
+    server
+        .lock()
+        .edit("/dav/cal/r1.ics", &todo("r1", "吾輩は猫", "COMPLETED"));
+    let_the_next_poll_run(cx);
+    assert_eq!(shown_titles(cx, &view), titles(&["名前はまだ"]));
+    assert_eq!(tab_counts(cx, &view), (1, 1));
+
+    let row = row_titled(cx, &view, "名前はまだ");
+    click(cx, window, ("title", row));
+    cx.update(|cx| assert!(view.read(cx).panel.is_some()));
+    server.lock().remove("/dav/cal/r2.ics");
+    let_the_next_poll_run(cx);
+    cx.update(|cx| assert_eq!(view.read(cx).panel, None));
+    assert!(shown_titles(cx, &view).is_empty());
+    assert_eq!(tab_counts(cx, &view), (0, 1));
+
+    server.lock().edit(
+        "/dav/cal/r1.ics",
+        &todo("r1", "どこで生れた", "NEEDS-ACTION"),
+    );
+    let_the_next_poll_run(cx);
+    assert_eq!(shown_titles(cx, &view), titles(&["どこで生れた"]));
+    assert_eq!(tab_counts(cx, &view), (1, 0));
+    assert_eq!(all_tasks(cx).len(), 1);
+    assert_eq!(server.lock().objects.len(), 1);
+}
+
 fn settings_switches() -> [(malakt_mahoz::state::CustomizeSection, &'static str); 11] {
     use malakt_mahoz::state::CustomizeSection as Section;
     [
