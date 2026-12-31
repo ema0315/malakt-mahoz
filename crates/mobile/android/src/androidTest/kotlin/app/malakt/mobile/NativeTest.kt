@@ -5012,17 +5012,13 @@ open class NativeTest : Screens() {
         return calendarTasks().single { it.text("title") == CAT }.text("id")
     }
 
-    @Test fun aCalendarIsPairedWithAWorkspace() = withCalendar { calendar ->
+    @Test fun aCalendarIsPairedWithAWorkspace() = withCalendar("malakt-mahoz") { calendar ->
         val space = aSpace()
         anEvent(calendar)
         open("Sync", "calendar")
         tap("calendar-start")
         until { ui.onAllNodes(hasTestTag("calendar-sync")).fetchSemanticsNodes().isNotEmpty() }
-        val first = ui.onAllNodes(SemanticsMatcher("calendar of a pair") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("calendar-list:") == true }).fetchSemanticsNodes().single().config[SemanticsProperties.TestTag]
-        if (first != "calendar-list:$calendar") {
-            tap(first)
-            tap("pick:$calendar")
-        }
+        await("calendar-list:$calendar")
         tap("calendar-space:$calendar")
         tap("pick:all")
         tap("pick:$space")
@@ -5040,7 +5036,7 @@ open class NativeTest : Screens() {
         assertEquals(listOf("$day 14:00", "$day 15:00", space), listOf("start", "due", "workspace").map(form::text))
     }
 
-    @Test fun aChangedTaskGoesToItsEvent() = withCalendar { calendar ->
+    @Test fun aChangedTaskGoesToItsEvent() = withCalendar("malakt-mahoz") { calendar ->
         val task = syncedTask(calendar)
         val event = events(app.contentResolver, calendar).single().text("id")
         val form = ask(native("edit", "kind" to "task", "id" to task)).obj("values")
@@ -5052,7 +5048,7 @@ open class NativeTest : Screens() {
         assertEquals(event, events(app.contentResolver, calendar).single().text("id"))
     }
 
-    @Test fun theTasksAndTheEventsStayWhenACalendarIsLetGo() = withCalendar { calendar ->
+    @Test fun theTasksAndTheEventsStayWhenACalendarIsLetGo() = withCalendar("malakt-mahoz") { calendar ->
         syncedTask(calendar)
         tap("calendar-remove:$calendar")
         capture("calendar-remove")
@@ -5061,6 +5057,46 @@ open class NativeTest : Screens() {
         assertFalse(shown("calendar-sync"))
         assertEquals(1, calendarTasks().size)
         assertEquals(1, events(app.contentResolver, calendar).size)
+    }
+
+    private fun calendarsOfTheApp(): List<String> =
+        app.contentResolver.query(Calendars.CONTENT_URI, arrayOf(Calendars._ID), "${Calendars.CALENDAR_DISPLAY_NAME}=?", arrayOf("malakt-mahoz"), null)!!
+            .use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } }
+
+    @Test fun connectingMakesOneCalendarOfTheAppAndMakesItAgainAfterItIsRemovedOnTheDevice() {
+        dropTheCalendarOfTheApp()
+        try {
+            open("Sync", "calendar")
+            tap("calendar-start")
+            until { calendarsOfTheApp().size == 1 && shown("calendar-sync") }
+            val made = calendarsOfTheApp().single()
+            tap("calendar-remove:$made")
+            tap("confirm")
+            until { shown("calendar-start") }
+            tap("calendar-start")
+            until { shown("calendar-sync") }
+            assertEquals(listOf(made), calendarsOfTheApp())
+            dropTheCalendarOfTheApp()
+            tap("calendar-sync")
+            until { calendarsOfTheApp().size == 1 }
+        } finally { dropTheCalendarOfTheApp() }
+    }
+
+    @Test fun aCalendarPickedBeforeIsLeftAsItIsAndItsTaskGoesToTheCalendarOfTheApp() = withCalendar { calendar ->
+        val day = LocalDate.now().plusDays(2)
+        val event = anEvent(calendar)
+        val task = write(CAT)
+        change("date", "id" to task, "field" to "due", "value" to "$day 15:00")
+        change("date", "id" to task, "field" to "start", "value" to "$day 14:00")
+        val links = app.getSharedPreferences("calendar", 0)
+        links.edit().putString("$mine.$calendar.$event", task).commit()
+        app.getSharedPreferences("agenda", 0).edit().putString(mine, JSONArray(listOf(json("calendar" to calendar, "spaces" to JSONArray(listOf("all")), "into" to "unfiled"))).toString()).commit()
+        open("Sync", "calendar")
+        tap("calendar-sync")
+        until { calendarsOfTheApp().singleOrNull()?.let { events(app.contentResolver, it).singleOrNull()?.text("title") } == CAT }
+        assertEquals(listOf(event), events(app.contentResolver, calendar).map { it.text("id") })
+        assertEquals(listOf(task), calendarTasks().map { it.text("id") })
+        assertFalse(links.all.keys.any { it.startsWith("$mine.$calendar.") })
     }
 
     private fun workspaceShown(name: String): String {
@@ -5187,17 +5223,13 @@ open class NativeTest : Screens() {
         until { idOf("b6wt2k").isEmpty() && idOf("n5rj8c").isEmpty() && m.window.picked.isEmpty() }
     }
 
-    @Test fun theCalendarAndTheTasksFollowEachOtherWithoutTheSyncButton() = withCalendar { calendar ->
+    @Test fun theCalendarAndTheTasksFollowEachOtherWithoutTheSyncButton() = withCalendar("malakt-mahoz") { calendar ->
         val resolver = app.contentResolver
         val space = workspaceShown("h3qd7m")
         open("Sync", "calendar")
         tap("calendar-start")
         until { shown("calendar-sync") }
-        val first = ui.onAllNodes(SemanticsMatcher("calendar of a pair") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("calendar-list:") == true }).fetchSemanticsNodes().single().config[SemanticsProperties.TestTag]
-        if (first != "calendar-list:$calendar") {
-            tap(first)
-            tap("pick:$calendar")
-        }
+        await("calendar-list:$calendar")
         tap("calendar-space:$calendar")
         tap("pick:all")
         tap("pick:$space")
@@ -5225,7 +5257,7 @@ open class NativeTest : Screens() {
         until { titles().isEmpty() }
     }
 
-    @Test fun aPairingLeftHeldFollowsAndKeepsItsTaskWhenTheWorkspacesArePickedAgain() = withCalendar { calendar ->
+    @Test fun aPairingLeftHeldFollowsAndKeepsItsTaskWhenTheWorkspacesArePickedAgain() = withCalendar("malakt-mahoz") { calendar ->
         val space = workspaceShown("h3qd7m")
         val links = app.getSharedPreferences("calendar", 0)
         val held = "held.$mine.$calendar"
@@ -5388,11 +5420,7 @@ open class NativeTest : Screens() {
         open("Sync", "calendar")
         tap("calendar-start")
         until { shown("calendar-sync") }
-        val first = ui.onAllNodes(SemanticsMatcher("calendar of a pair") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("calendar-list:") == true }).fetchSemanticsNodes().single().config[SemanticsProperties.TestTag]
-        if (first != "calendar-list:$calendar") {
-            tap(first)
-            tap("pick:$calendar")
-        }
+        await("calendar-list:$calendar")
         tap("calendar-space:$calendar")
         tap("pick:all")
         tap("pick:$space")
@@ -5403,7 +5431,7 @@ open class NativeTest : Screens() {
         until { app.getSharedPreferences("calendar", 0).contains("armed.$mine.$calendar") }
     }
 
-    @Test fun newTasksBecomeEventsAndARenamedEventRenamesItsTask() = withCalendar { calendar ->
+    @Test fun newTasksBecomeEventsAndARenamedEventRenamesItsTask() = withCalendar("malakt-mahoz") { calendar ->
         val resolver = app.contentResolver
         fun titles() = events(resolver, calendar).map { it.text("title") }.sorted()
         linkedToAWorkspace(calendar)
@@ -5422,7 +5450,7 @@ open class NativeTest : Screens() {
         assertEquals(listOf(names.first(), "t5nb8r"), titles())
     }
 
-    @Test fun anEventMadeWhileTheAppIsLockedBecomesATaskWhenItIsOpenedAgain() = withCalendar { calendar ->
+    @Test fun anEventMadeWhileTheAppIsLockedBecomesATaskWhenItIsOpenedAgain() = withCalendar("malakt-mahoz") { calendar ->
         linkedToAWorkspace(calendar)
         on {
             authentication = mine to true

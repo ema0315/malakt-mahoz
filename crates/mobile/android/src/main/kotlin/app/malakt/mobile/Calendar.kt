@@ -67,10 +67,11 @@ private fun moment(at: Long, day: Boolean): String {
 private const val EVERYWHERE = "all"
 private const val UNFILED = "unfiled"
 private const val GOOGLE = "com.google"
+private const val OWN = "malakt-mahoz"
+private const val OWN_COLOR = 0xff487ab1.toInt()
 
 private class Shelf(val id: String, val name: String, val writable: Boolean, val account: String, val type: String, val color: Int) {
-    val source get() = if (type == GOOGLE) "Google" else account
-    val heading get() = if (type == GOOGLE) "Google  $account" else account
+    val source get() = if (type == GOOGLE) "Google" else account.takeIf { it != OWN }.orEmpty()
 }
 
 internal data class CalendarPair(val calendar: String, val spaces: List<String>, val into: String)
@@ -86,11 +87,29 @@ private fun pairOf(saved: JSONObject): CalendarPair {
 
 private fun calendars(resolver: ContentResolver): List<Shelf> {
     val made = mutableListOf<Shelf>()
-    resolver.query(
+    checkNotNull(resolver.query(
         Calendars.CONTENT_URI, arrayOf(Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME, Calendars.CALENDAR_ACCESS_LEVEL, Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.CALENDAR_COLOR),
-        "${Calendars.VISIBLE}=1 AND ${Calendars.CALENDAR_ACCESS_LEVEL}>=?", arrayOf(Calendars.CAL_ACCESS_READ.toString()), null,
-    )?.use { rows -> while (rows.moveToNext()) made += Shelf(rows.getString(0), rows.getString(1).orEmpty(), rows.getInt(2) >= Calendars.CAL_ACCESS_CONTRIBUTOR, rows.getString(3).orEmpty(), rows.getString(4).orEmpty(), rows.getInt(5)) }
+        "${Calendars.CALENDAR_ACCESS_LEVEL}>=?", arrayOf(Calendars.CAL_ACCESS_READ.toString()), null,
+    )) { tr("同期できませんでした") }.use { rows -> while (rows.moveToNext()) made += Shelf(rows.getString(0), rows.getString(1).orEmpty(), rows.getInt(2) >= Calendars.CAL_ACCESS_CONTRIBUTOR, rows.getString(3).orEmpty(), rows.getString(4).orEmpty(), rows.getInt(5)) }
     return made
+}
+
+private fun newCalendar(resolver: ContentResolver): String {
+    val uri = Calendars.CONTENT_URI.buildUpon().appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+        .appendQueryParameter(Calendars.ACCOUNT_NAME, OWN).appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL).build()
+    val values = ContentValues().apply {
+        put(Calendars.ACCOUNT_NAME, OWN)
+        put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
+        put(Calendars.OWNER_ACCOUNT, OWN)
+        put(Calendars.NAME, OWN)
+        put(Calendars.CALENDAR_DISPLAY_NAME, OWN)
+        put(Calendars.CALENDAR_COLOR, OWN_COLOR)
+        put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER)
+        put(Calendars.CALENDAR_TIME_ZONE, whole.id)
+        put(Calendars.VISIBLE, 1)
+        put(Calendars.SYNC_EVENTS, 1)
+    }
+    return resolver.insert(uri, values)?.lastPathSegment ?: error(tr("専用のカレンダーを作れませんでした"))
 }
 
 private fun round(key: String): Pair<Long, String>? = key.split('.').takeIf { it.size == 3 && it[0] == "occurrence" }?.let { (it[1].toLongOrNull() ?: return null) to it[2] }
@@ -300,12 +319,12 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     var fault by mutableStateOf("")
         private set
 
-    val free get() = calendars.filter { place -> pairs.none { it.calendar == place.id } }
-    val ready get() = pairs.any { calendar(it) != null && it.spaces.isNotEmpty() }
+    val ready get() = pairs.any { it.spaces.isNotEmpty() }
     fun calendar(pair: CalendarPair) = calendars.firstOrNull { it.id == pair.calendar }
 
     private fun held(calendar: String) = "held.$profile.$calendar"
     private fun armed(calendar: String) = "armed.$profile.$calendar"
+    private val own get() = "own.$profile"
     private val due get() = pairs.filter { it.spaces.isNotEmpty() && !links.contains(held(it.calendar)) }
     val synced get() = due.isNotEmpty()
     fun checked(pair: CalendarPair, place: JSONObject) = pair.spaces.any { it == EVERYWHERE || it == place.text("id") || it in place.strings("within") }
@@ -338,15 +357,52 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
 
     fun add() = run {
         look()
-        check(calendars.isNotEmpty()) { tr("カレンダーがありません") }
-        (free.firstOrNull { it.writable } ?: free.firstOrNull())?.let {
-            links.edit().putBoolean(held(it.id), true).remove(armed(it.id)).apply()
-            keep(pairs + CalendarPair(it.id, listOf(EVERYWHERE), UNFILED))
+        m.agenda.take {
+            val place = offMain { dedicated(true) } ?: return@take
+            calendars = offMain { calendars(resolver) }
+            links.edit().putBoolean(held(place.id), true).remove(armed(place.id)).apply()
+            keep(listOf(CalendarPair(place.id, listOf(EVERYWHERE), UNFILED)))
         }
     }
 
+    private fun dedicated(create: Boolean): Shelf? {
+        val all = calendars(resolver)
+        val saved = shelf.getString(own, null)
+        all.firstOrNull { it.id == saved && (it.name == OWN || it.account == OWN) }?.let { return it }
+        all.firstOrNull { it.name == OWN && it.writable }?.let {
+            use(it.id)
+            return it
+        }
+        if (!create) return null
+        val made = newCalendar(resolver)
+        links.edit().apply { for (key in ties(made).keys) remove("$profile.$made.$key") }.apply()
+        use(made)
+        return calendars(resolver).first { it.id == made }
+    }
+
+    private fun use(calendar: String) {
+        shelf.edit().putString(own, calendar).apply()
+        links.edit().remove(armed(calendar)).apply()
+    }
+
+    private suspend fun settled(asked: Boolean): Shelf? {
+        if (pairs.isEmpty()) return null
+        val place = offMain { dedicated(asked || !shelf.contains(own)) } ?: return null
+        calendars = offMain { calendars(resolver) }
+        val old = pairs.filter { it.calendar != place.id }
+        if (old.isEmpty()) return place
+        val spaces = pairs.flatMap { it.spaces }.distinct()
+        links.edit().apply {
+            for (pair in old) for (key in ties(pair.calendar).keys) remove("$profile.${pair.calendar}.$key")
+            if (pairs.all { links.contains(held(it.calendar)) }) putBoolean(held(place.id), true)
+            remove(armed(place.id))
+        }.apply()
+        keep(listOf(CalendarPair(place.id, if (EVERYWHERE in spaces) listOf(EVERYWHERE) else spaces, pairs.first().into)))
+        return place
+    }
+
     fun put(pair: CalendarPair, next: CalendarPair) {
-        if (next.calendar != pair.calendar || next.spaces.isEmpty()) links.edit().remove(armed(next.calendar)).apply()
+        if (next.spaces.isEmpty()) links.edit().remove(armed(next.calendar)).apply()
         keep(pairs.map { if (it == pair) next else it })
     }
 
@@ -365,8 +421,9 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
         look()
         try {
             m.agenda.take {
+                val place = settled(true) ?: return@take
                 for (pair in pairs) {
-                    val calendar = calendar(pair) ?: continue
+                    val calendar = calendar(pair)?.takeIf { it.id == place.id } ?: continue
                     if (pair.spaces.isEmpty()) continue
                     sync(pair, calendar)
                 }
@@ -382,6 +439,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     suspend fun follow(): Int {
         calendars = offMain { calendars(resolver) }
         var changed = 0
+        if (settled(false) == null) return 0
         for (pair in due) {
             val calendar = calendar(pair) ?: continue
             if (m.locked || m.profile != profile) break
@@ -450,12 +508,10 @@ fun CalendarSetting(m: Mobile) {
     Stack(Modifier.fillMaxWidth().testTag("calendar"), s(3)) {
         for (pair in plan.pairs) key(pair.calendar) { Tie(m, plan, pair) }
         Wrap {
-            val none = plan.pairs.isEmpty()
-            if (!none) Btn(tr("同期する"), "refresh-cw", size = Big.S, tag = "calendar-sync", enabled = plan.ready, busy = plan.busy) { plan.sync() }
-            Btn(
-                if (none) tr("連携", "button") else tr("追加"), if (none) "calendar-sync" else "plus", fill = if (none) Fill.Framed else Fill.Ghost, size = Big.S, tag = "calendar-start",
-                enabled = !plan.busy && (plan.calendars.isEmpty() || plan.free.isNotEmpty()),
-            ) { if (allowed(context)) plan.add() else ask.launch(needs) }
+            if (plan.pairs.isNotEmpty()) Btn(tr("同期する"), "refresh-cw", size = Big.S, tag = "calendar-sync", enabled = plan.ready, busy = plan.busy) { plan.sync() }
+            else Btn(tr("連携", "button"), "calendar-sync", fill = Fill.Framed, size = Big.S, tag = "calendar-start", enabled = !plan.busy) {
+                if (allowed(context)) plan.add() else ask.launch(needs)
+            }
         }
         if (plan.fault.isNotEmpty()) Txt(plan.fault, Modifier.testTag("fault"), Size.XS, C.danger)
     }
@@ -465,19 +521,18 @@ fun CalendarSetting(m: Mobile) {
 private fun Tie(m: Mobile, plan: CalendarPlan, pair: CalendarPair) {
     val id = pair.calendar
     val place = plan.calendar(pair)
-    val name = place?.name ?: tr("未選択")
     fun pick(what: Picking) {
         val at = plan.pairs.indexOfFirst { it.calendar == id }
         if (at >= 0) m.layers.sheet(fit = true) { layer -> CalendarPick(plan, what, at) { m.layers.close(layer) } }
     }
     Stack(Modifier.fillMaxWidth().framedBox(glass(C.popover)).padding(s(3)), s(2)) {
         Line(Modifier.fillMaxWidth()) {
-            Box(Modifier.weight(1f)) {
-                Select(name, tag = "calendar-list:$id", tip = tr("カレンダー"), small = true, enabled = !plan.busy, dot = place?.let { Color(it.color) }, note = place?.source.orEmpty()) { pick(Picking.Calendar) }
-            }
+            place?.let { Box(Modifier.size(s(2.5f)).clip(RoundedCornerShape(50)).background(Color(it.color))) }
+            Txt(OWN, Modifier.testTag("calendar-list:$id"), lines = 1)
+            Quiet(place?.source.orEmpty(), Modifier.weight(1f), Size.SM, lines = 1)
             Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("連携を外す"), tag = "calendar-remove:$id", enabled = !plan.busy) {
                 m.layers.dialog(tr("連携を外す")) { layer ->
-                    Quiet(tr("「{name}」の連携を外していいですか？タスクと予定は残ります。", "name" to name), size = Size.SM)
+                    Quiet(tr("「{name}」の連携を外していいですか？タスクと予定は残ります。", "name" to OWN), size = Size.SM)
                     Foot {
                         Btn(tr("キャンセル"), fill = Fill.Ghost) { m.layers.close(layer) }
                         Btn(tr("外す"), fill = Fill.Danger, tag = "confirm") {
@@ -521,13 +576,12 @@ private fun Apart(gap: Dp, lead: @Composable () -> Unit, tail: @Composable () ->
         }
     }
 
-private enum class Picking { Calendar, Spaces, Into }
+private enum class Picking { Spaces, Into }
 
 @Composable
 private fun ColumnScope.CalendarPick(plan: CalendarPlan, what: Picking, at: Int, close: () -> Unit) {
     Line(Modifier.fillMaxWidth().padding(horizontal = s(4))) {
         val title = when (what) {
-            Picking.Calendar -> tr("カレンダー")
             Picking.Spaces -> tr("ワークスペース")
             Picking.Into -> tr("追加先")
         }
@@ -537,21 +591,6 @@ private fun ColumnScope.CalendarPick(plan: CalendarPlan, what: Picking, at: Int,
     val pair = plan.pairs.getOrNull(at) ?: return
     Stack(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = s(4)).padding(bottom = s(6)), s(2)) {
         when (what) {
-            Picking.Calendar -> for ((heading, found) in plan.calendars.groupBy { it.heading }) {
-                Quiet(heading, Modifier.padding(horizontal = s(3)))
-                Block {
-                    for (one in found) {
-                        val mine = one.id == pair.calendar
-                        Pick("pick:${one.id}", one.name, mine, mine || one in plan.free, { Box(Modifier.size(s(2.5f)).clip(RoundedCornerShape(50)).background(Color(one.color))) }, {
-                            if (mine) Icon("check", size = rem(1f), tint = C.primary)
-                            else if (!one.writable) Icon("lock", size = rem(.875f), tint = C.mutedText)
-                        }) {
-                            plan.put(pair, pair.copy(calendar = one.id))
-                            close()
-                        }
-                    }
-                }
-            }
             Picking.Spaces -> {
                 Block { Check("pick:$EVERYWHERE", tr("すべて"), "layers", EVERYWHERE in pair.spaces, !plan.busy) { plan.toggle(pair, EVERYWHERE) } }
                 Block {
