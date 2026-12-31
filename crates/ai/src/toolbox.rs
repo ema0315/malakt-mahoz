@@ -546,6 +546,22 @@ pub fn read(all: &[ToolDef], args: &Value) -> Result<String, String> {
     Ok(Value::Array(found).to_string())
 }
 
+pub fn without_told(output: String, system: &str) -> String {
+    let Ok(Value::Array(mut found)) = serde_json::from_str(&output) else {
+        return output;
+    };
+    let before = found.len();
+    found.retain(|one| {
+        !one["guide"]
+            .as_str()
+            .is_some_and(|guide| system.contains(guide))
+    });
+    match found.len() == before {
+        true => output,
+        false => Value::Array(found).to_string(),
+    }
+}
+
 fn schema_of(name: &str) -> Option<&'static Value> {
     let found = crate::api::tools()
         .iter()
@@ -868,6 +884,17 @@ mod tests {
                 .find(|t| t.name == "get_task")
                 .unwrap()
                 .description
+        );
+    }
+
+    #[test]
+    fn a_read_tool_does_not_repeat_the_rules_already_told() {
+        let guide = crate::tools::guides_for(&["create_artifact"]).remove(0).1;
+        let read = json!([{"name": "create_artifact"}, {"guide": guide}]).to_string();
+        assert_eq!(without_told(read.clone(), "q7xk2mvp"), read);
+        assert_eq!(
+            without_told(read, &format!("q7xk2mvp\n\n{guide}")),
+            json!([{"name": "create_artifact"}]).to_string()
         );
     }
 
