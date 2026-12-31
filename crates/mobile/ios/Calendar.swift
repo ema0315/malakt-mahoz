@@ -178,7 +178,7 @@ private let settle: UInt64 = 1_500_000_000
     private static func ties(_ profile: String, _ calendar: String) -> String { "calendar.\(profile).\(calendar)" }
     private static func held(_ profile: String, _ calendar: String) -> String { "held.\(profile).\(calendar)" }
     private static func synced(_ m: Mobile, _ profile: String, _ kind: EKEntityType) -> [CalendarPair] {
-        kept(m, profile, kind).filter { !$0.spaces.isEmpty && !m.prefs.bool(forKey: held(profile, $0.calendar)) && m.prefs.object(forKey: ties(profile, $0.calendar)) != nil }
+        kept(m, profile, kind).filter { !$0.spaces.isEmpty && !m.prefs.bool(forKey: held(profile, $0.calendar)) }
     }
     private static func allowed(_ kind: EKEntityType) -> Bool {
         let state = EKEventStore.authorizationStatus(for: kind)
@@ -205,6 +205,11 @@ private let settle: UInt64 = 1_500_000_000
         pairs = kept(kind)
         fault = ""
         if allowed && !pairs.isEmpty { run { [self] in try await look() } }
+    }
+
+    func unhold() {
+        for pair in pairs { m.prefs.removeObject(forKey: Self.held(profile, pair.calendar)) }
+        m.agenda.soon()
     }
 
     func add() {
@@ -303,7 +308,6 @@ private let settle: UInt64 = 1_500_000_000
                     guard let calendar = calendar(pair), !pair.spaces.isEmpty else { continue }
                     guard profile == m.profile, !m.locked else { return }
                     _ = try await sync(pair, calendar)
-                    m.prefs.removeObject(forKey: Self.held(profile, pair.calendar))
                 }
             }
         }
@@ -419,6 +423,7 @@ struct CalendarSetting: View {
             if !plan.fault.isEmpty { Txt(plan.fault, size: Size.XS, color: C.danger).accessibilityIdentifier("fault") }
         }
         .task { plan.turn() }
+        .onDisappear { plan.unhold() }
         .onChange(of: m.profile) { _ in plan.turn() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(tag)
