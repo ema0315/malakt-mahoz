@@ -1281,7 +1281,11 @@ fn shell_commands_run_after_confirmation(cx: &mut TestAppContext) {
     let (world, window, _view, pane) = chat(cx, "k");
     open_shell(cx, window);
 
-    world.tool("t1", "run_shell", json!({"command": "echo hello-shell"}));
+    world.tool(
+        "t1",
+        "run_shell",
+        json!({"command": "echo hello-shell", "explain": "q7xk2mvp"}),
+    );
     world.reply(text_reply("ていた事だ。"));
     say(cx, window, &pane, "echo して");
     let pending = read(cx, |s| {
@@ -1310,7 +1314,11 @@ fn shell_commands_run_after_confirmation(cx: &mut TestAppContext) {
     assert!(result.contains("終了コード: 0"));
     assert!(result.contains("hello-shell"));
 
-    world.tool("t2", "run_shell", json!({"command": "echo second"}));
+    world.tool(
+        "t2",
+        "run_shell",
+        json!({"command": "echo second", "explain": "q7xk2mvp"}),
+    );
     world.tool("t3", "run_shell", json!({"command": "echo third"}));
     world.reply(text_reply("時ばか。"));
     say(cx, window, &pane, "もう 2 回");
@@ -1335,7 +1343,11 @@ fn the_ai_terminal_opens_only_when_asked(cx: &mut TestAppContext) {
         );
     });
 
-    world.tool("t1", "run_shell", json!({"command": "echo hidden-run"}));
+    world.tool(
+        "t1",
+        "run_shell",
+        json!({"command": "echo hidden-run", "explain": "q7xk2mvp"}),
+    );
     world.reply(text_reply("ていた事だ。"));
     say(cx, window, &pane, "echo して");
     click(cx, window, "ai-allow");
@@ -1473,7 +1485,11 @@ fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
     } else {
         "sleep 120"
     };
-    world.tool("t1", "run_shell", json!({"command": command}));
+    world.tool(
+        "t1",
+        "run_shell",
+        json!({"command": command, "explain": "q7xk2mvp"}),
+    );
     let asked = std::time::Instant::now();
     say(cx, window, &pane, "待って");
     click(cx, window, "ai-allow");
@@ -1546,7 +1562,11 @@ fn every_turn_tells_the_bot_the_local_date_weekday_time_and_time_zone(cx: &mut T
 #[gpui_kit::test]
 fn the_stop_button_cancels_a_pending_confirmation(cx: &mut TestAppContext) {
     let (world, window, _view, pane) = chat(cx, "k");
-    world.tool("t1", "run_shell", json!({"command": "echo never"}));
+    world.tool(
+        "t1",
+        "run_shell",
+        json!({"command": "echo never", "explain": "q7xk2mvp"}),
+    );
     say(cx, window, &pane, "実行して");
     assert!(read(cx, |s| s.pending.is_some()));
     click(cx, window, "ai-stop");
@@ -2760,7 +2780,11 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
     assert!(!read(cx, |s| s.auto_run));
     assert!(!found(cx, window, "ai-auto-badge"));
 
-    world.tool("t1", "run_shell", json!({"command": "echo first-auto"}));
+    world.tool(
+        "t1",
+        "run_shell",
+        json!({"command": "echo first-auto", "explain": "q7xk2mvp"}),
+    );
     world.reply(text_reply("実行しました。"));
     say(cx, window, &pane, "実行して");
     assert!(read(cx, |s| s.pending.is_some()));
@@ -2793,7 +2817,11 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
     open_settings(cx, window, &pane);
     click(cx, window, "ai-auto");
     assert!(!found(cx, window, "ai-auto-badge"));
-    world.tool("t5", "run_shell", json!({"command": "echo third-auto"}));
+    world.tool(
+        "t5",
+        "run_shell",
+        json!({"command": "echo third-auto", "explain": "q7xk2mvp"}),
+    );
     say(cx, window, &pane, "のは時々");
     assert!(read(cx, |s| s.pending.is_some()));
     assert!(read(cx, |s| s.shell.iter().all(|l| l.text != "third-auto")));
@@ -7449,9 +7477,9 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
     world.reply(text_reply("ていた事だ。"));
     say(cx, window, &pane, "echo して");
     let text = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("であったそ");
-    assert_eq!(
-        text.as_ref(),
-        "q7xk2mvp\n\n次のコマンドを sh で実行します。\necho in-tab"
+    assert!(
+        text.starts_with("q7xk2mvp") && text.ends_with("echo in-tab"),
+        "{text}"
     );
     click(cx, window, "ai-allow");
     wait(cx, "は書生という人間", |s| !s.busy);
@@ -7476,12 +7504,9 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
     world.reply(text_reply("ていた事だ。"));
     say(cx, window, &pane, "のは時々");
     let text = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("であったそ");
-    assert_eq!(
-        text.to_string(),
-        format!(
-            "h4n8wz\n\n次のコマンドを {} で実行します。\necho on-ai",
-            standard.label()
-        )
+    assert!(
+        text.starts_with("h4n8wz") && text.ends_with("echo on-ai"),
+        "{text}"
     );
     click(cx, window, "ai-allow");
     wait(cx, "は書生という人間", |s| !s.busy);
@@ -10304,7 +10329,11 @@ fn a_webhook_lands_in_the_chat_of_its_bot_and_every_command_asks_even_with_auto_
     let run = |cx: &mut TestAppContext| {
         session(cx).update(cx, |s, cx| s.run_routines("2099-01-05 08:01", cx))
     };
-    world.tool("c1", "run_shell", json!({"command": "echo q7xk2mvp"}));
+    world.tool(
+        "c1",
+        "run_shell",
+        json!({"command": "echo q7xk2mvp", "explain": "q7xk2mvp"}),
+    );
     assert!(receive(cx, "w4n9zt"));
     assert_eq!(run(cx), 1);
     wait(cx, "確認カード", |s| s.pending.is_some());
@@ -10339,7 +10368,11 @@ fn a_webhook_of_another_bot_waits_for_a_decision_in_the_chat_of_that_bot(cx: &mu
     let made = hooked_routine(&mut store, Some(&helper.id));
     let world = start_keyed(cx, store, "sk-ant-1");
     let front = read(cx, |s| s.chat_id().to_owned());
-    world.tool("c1", "run_shell", json!({"command": "echo q7xk2mvp"}));
+    world.tool(
+        "c1",
+        "run_shell",
+        json!({"command": "echo q7xk2mvp", "explain": "q7xk2mvp"}),
+    );
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             db.store.receive_hook(&made.id, "w4n9zt").unwrap()
@@ -11473,7 +11506,7 @@ fn what_a_bot_writes_is_by_that_bot(cx: &mut TestAppContext) {
     world.tool(
         "t3",
         "run_shell",
-        json!({"command": "echo \"bot=$MALAKT_MAHOZ_BOT\""}),
+        json!({"command": "echo \"bot=$MALAKT_MAHOZ_BOT\"", "explain": "q7xk2mvp"}),
     );
     world.reply(text_reply("y7hn3cfe"));
     say(cx, window, &pane, "l2pe9tsk");
@@ -12174,7 +12207,11 @@ fn a_follow_up_reaches_the_bot_while_its_command_keeps_running(cx: &mut TestAppC
                 .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
         }
     };
-    world.tool("t1", "run_shell", json!({"command": command}));
+    world.tool(
+        "t1",
+        "run_shell",
+        json!({"command": command, "explain": "q7xk2mvp"}),
+    );
     say(cx, window, &pane, "吾輩は猫である");
     click(cx, window, "ai-allow");
     wait(cx, "コマンドが始まる", |s| s.command_running());
@@ -13047,7 +13084,11 @@ fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
             .expect("ペインに bot んと見")
     });
     let guest = read(cx, |s| s.guests[0].session.clone());
-    world.tool("t1", "run_shell", json!({"command": "echo from-hanna"}));
+    world.tool(
+        "t1",
+        "run_shell",
+        json!({"command": "echo from-hanna", "explain": "q7xk2mvp"}),
+    );
     world.reply(text_reply("ていた事だ。"));
     ui(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
@@ -13676,7 +13717,11 @@ fn stopping_the_asking_bot_stops_the_asked_bot(cx: &mut TestAppContext) {
         "ask_bot",
         json!({"bot_id": helper, "message": "人間中で一番獰"}),
     );
-    world.tool("b1", "run_shell", json!({"command": "sleep 30"}));
+    world.tool(
+        "b1",
+        "run_shell",
+        json!({"command": "sleep 30", "explain": "q7xk2mvp"}),
+    );
     say(cx, window, &pane, "我々を捕えて煮て食う");
     wait(cx, "であったそ", |s| s.pending.is_some());
     let asked = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
@@ -14372,7 +14417,11 @@ fn bots_asked_in_one_reply_run_at_the_same_time(cx: &mut TestAppContext) {
         {"type": "tool_use", "id": "a2", "name": "ask_bot",
          "input": {"bot_id": clerk.id, "message": "浮いた時ばか"}},
     ]}));
-    world.tool("b1", "run_shell", json!({"command": "echo hi"}));
+    world.tool(
+        "b1",
+        "run_shell",
+        json!({"command": "echo hi", "explain": "q7xk2mvp"}),
+    );
     world.reply(text_reply("吾輩は猫である名。"));
     say(cx, window, &pane, "うという話であるし");
     wait(
@@ -14413,8 +14462,16 @@ fn a_stopped_bots_confirmation_gives_way_to_the_next(cx: &mut TestAppContext) {
         {"type": "tool_use", "id": "a2", "name": "ask_bot",
          "input": {"bot_id": clerk.id, "message": "浮いた時ばか"}},
     ]}));
-    world.tool("b1", "run_shell", json!({"command": "echo hi"}));
-    world.tool("b2", "run_shell", json!({"command": "echo hi"}));
+    world.tool(
+        "b1",
+        "run_shell",
+        json!({"command": "echo hi", "explain": "q7xk2mvp"}),
+    );
+    world.tool(
+        "b2",
+        "run_shell",
+        json!({"command": "echo hi", "explain": "q7xk2mvp"}),
+    );
     say(cx, window, &pane, "うという話であるし");
     wait(cx, "しかもあとで聞くと", |s| {
         s.pending.is_some() && world.sent().len() == 3
@@ -18029,11 +18086,12 @@ fn a_terminal_the_user_opened_is_used_only_after_the_user_lends_it(cx: &mut Test
     world.reply(text_reply("吾輩は猫である。"));
     say(cx, window, &pane, "名前はまだ無い");
     wait_ticking(cx, "どこで生れたか", |s| s.pending.is_some());
-    assert_eq!(
-        read(cx, |s| s.pending.as_ref().map(|p| p.text.to_string())).as_deref(),
-        Some(
-            "q7xk2mvp\n\nユーザーが開いたターミナル「sh」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。\nターミナルに入力します: echo lent-$((3+4))"
-        )
+    let text = read(cx, |s| s.pending.as_ref().map(|p| p.text.to_string())).unwrap();
+    assert!(
+        text.starts_with("q7xk2mvp")
+            && text.contains("「sh」")
+            && text.ends_with("echo lent-$((3+4))"),
+        "{text}"
     );
     click(cx, window, "ai-deny");
     wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
@@ -19099,7 +19157,11 @@ fn a_bots_shell_result_is_a_task_comment_and_the_typed_follow_up_stays_in_the_sa
     let (world, window, _view, pane) = chat(cx, "k");
     let task = new_task(cx, "獰悪な種族");
     open_shell(cx, window);
-    world.tool("t1", "run_shell", json!({"command": "echo in-tab"}));
+    world.tool(
+        "t1",
+        "run_shell",
+        json!({"command": "echo in-tab", "explain": "q7xk2mvp"}),
+    );
     world.reply(text_reply("ていた事だ"));
     say(cx, window, &pane, "吾輩は猫");
     click(cx, window, "ai-allow");

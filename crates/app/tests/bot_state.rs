@@ -10611,7 +10611,7 @@ fn bot_opens_two_terminals(cx: &mut TestAppContext, spot: Spot) -> (World, Here,
     world.reply(tool_reply(
         "t1",
         "terminal",
-        json!({"action": "open", "name": "q7xk2mvp", "command": "echo one-$((1+1))", "idle": SETTLED}),
+        json!({"action": "open", "name": "q7xk2mvp", "command": "echo one-$((1+1))", "idle": SETTLED, "explain": "q7xk2mvp"}),
     ));
     world.reply(tool_reply(
         "t2",

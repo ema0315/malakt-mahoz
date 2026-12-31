@@ -278,7 +278,7 @@ op terminal(
   dir?: string,
   command?: string,
 
-  @doc("Required with command or text. Shown before it: 1-2 plain sentences on what it does and changes, for a non-programmer")
+  @doc("Required with command, text or keys. Shown before it: 1-2 plain sentences on what it does and changes, for a non-programmer")
   explain?: string,
 
   @doc("同じ CLI の会話では共有済みの経緯を繰り返さず、新しい指示や変更点だけを送る。")
@@ -448,6 +448,7 @@ op set_auto_rules(
   operation?: string,
   command?: string,
   level: string,
+  @doc("Required with command: 1-2 plain sentences on what the command does, for a non-programmer") explain?: string,
 ): void;
 
 @doc("AI bot の設定を返す。サービス、モデル、effort、振り分けのモデル、新しいタスクを整える設定、コメントから進捗を更新する設定、定期チェック、オート実行、自動の範囲（auto_rules）。AI のスキルは list_ai_skills で読む。")
