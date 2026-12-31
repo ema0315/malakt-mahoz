@@ -428,7 +428,32 @@ fn question_built_in(store: &Store, name: &str, args: &Value, shell: &str) -> St
             }
             Err(_) => say!("いくつかの作業を、エージェントに並列で頼みます。").to_owned(),
         },
-        other => app_question(other, args),
+        other => {
+            let asked = app_question(other, args);
+            match target(store, other, args) {
+                Some(target) => format!("{asked}\n{target}"),
+                None => asked,
+            }
+        }
+    }
+}
+
+fn target(store: &Store, name: &str, args: &Value) -> Option<String> {
+    let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    let id = arg("id");
+    match name {
+        "delete_ai_bot" => store.ai_bot(id).map(|bot| bot.name).ok(),
+        "delete_ai_skill" => store.ai_skill(id).map(|skill| skill.name).ok(),
+        "delete_artifact" => store.artifact(id).map(|artifact| artifact.title).ok(),
+        "delete_schedule" => store.schedule(id).map(|schedule| schedule.title).ok(),
+        "delete_schedule_attachment" => store.schedule_file(id).map(|file| file.name).ok(),
+        "delete_routine" => store.routine(id).map(|routine| routine.name).ok(),
+        "delete_catch_rule" => store.catch_rule(id).map(|rule| rule.name).ok(),
+        "forget_for_bot" => {
+            let bot = store.ai_bot(arg("bot_id")).ok()?;
+            Some(format!("{}: {}", bot.name, arg("fact")))
+        }
+        _ => None,
     }
 }
 
@@ -994,6 +1019,18 @@ mod tests {
         let args = json!({"action": "send"});
         let lent = terminal_question(&args, "y9fz3wqd", Some("q7xk2mvp"), None);
         assert!(lent.contains("「q7xk2mvp」") && lent.ends_with("入力します: y9fz3wqd"));
+    }
+
+    #[test]
+    fn a_removal_named_only_by_id_shows_what_it_removes() {
+        let mut store = Store::open_in_memory().unwrap();
+        let bot = store.create_ai_bot("q7xk2mvp", "").unwrap().id;
+        let skill = store.create_ai_skill(None, "y9fz3wqd", "k27bz").unwrap().id;
+        let text = |name: &str, args: Value| question(&store, name, &args, "p9w6");
+        assert!(text("delete_ai_bot", json!({ "id": bot })).ends_with("\nq7xk2mvp"));
+        assert!(text("delete_ai_skill", json!({ "id": skill })).ends_with("\ny9fz3wqd"));
+        let forgotten = json!({"bot_id": bot, "fact": "h4n8wz"});
+        assert!(text("forget_for_bot", forgotten).ends_with("\nq7xk2mvp: h4n8wz"));
     }
 
     #[test]

@@ -26,6 +26,7 @@ struct World {
     holds: bool,
     unrouted: bool,
     slow_route: bool,
+    silent: bool,
     printed: Option<String>,
     made: Vec<Value>,
     offers: Vec<ToolDef>,
@@ -95,8 +96,13 @@ impl Line for Mock {
         let messages = body["messages"].as_array().unwrap();
         let last = messages.iter().rev().find(|one| one["role"] == "user");
         let last = last.unwrap().to_string();
-        self.with(|world| world.sent.push(body.clone()));
-        write("m9z4q");
+        let silent = self.with(|world| {
+            world.sent.push(body.clone());
+            world.silent
+        });
+        if !silent {
+            write("m9z4q");
+        }
         let mut world = open(&self.0 .0);
         loop {
             if self.1.rung() {
@@ -1834,6 +1840,7 @@ fn an_interrupted_work_goes_on_counting_from_where_it_began() {
 fn the_same_failure_after_waiting_for_agents_is_shown_once() {
     let (rooms, mock, _store) = rooms();
     mock.with(|world| {
+        world.silent = true;
         world.awaits = true;
         world.report = Some("w8k3n".into());
     });
