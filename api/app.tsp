@@ -477,7 +477,7 @@ op set_ai_settings(
   watch_minutes?: int32,
   watch_instruction?: string,
 
-  @doc("コマンドの実行を確認なしで行う。削除は確認する")
+  @doc("コマンドの実行を確認なしで行う")
   auto_run?: boolean,
 
   @doc("外部通知で、ほかのアプリの OS の通知を受け取る。macOS では受け取れない")

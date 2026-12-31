@@ -1049,13 +1049,13 @@ fn a_message_does_not_wait_for_its_judgement_after_the_answer_ends() {
 #[test]
 fn a_tool_waits_for_the_answer_and_always_is_not_asked_again() {
     let (rooms, mock, _) = rooms();
-    let delete = || reply("", &[("delete_task", json!({"id": "x5"}))]);
+    let delete = || reply("", &[("import_data", json!({"id": "x5"}))]);
     mock.answers(FIRST, delete());
     say(&rooms, FIRST);
     let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
     assert_eq!(
         (ask.tool.as_str(), ask.pc.as_deref()),
-        ("delete_task", Some("p4r6t"))
+        ("import_data", Some("p4r6t"))
     );
     rooms.decide(CHAT, ask.id, Decision::Deny).unwrap();
     assert!(rooms.decide(CHAT, ask.id, Decision::Allow).is_err());
@@ -1139,10 +1139,10 @@ fn a_parallel_request_asks_on_the_chat_it_came_from() {
     let id = say(&rooms, SECOND).id.unwrap();
     let state = waits(&rooms, id, WaitState::Parallel);
     let branch = wait_of(&state, id).unwrap().chat.clone().unwrap();
-    let delete = || reply("", &[("delete_task", json!({"id": "x5"}))]);
+    let delete = || reply("", &[("import_data", json!({"id": "x5"}))]);
     mock.answers(SECOND, delete());
     let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
-    assert_eq!(ask.text, "b7m2q-name: delete_task");
+    assert_eq!(ask.text, "b7m2q-name: import_data");
     assert_eq!(rooms.state(&branch).unwrap().ask, None);
     mock.answers(FIRST, reply(REPLY, &[]));
     let state = until(&rooms, |state| !state.running);
@@ -1164,7 +1164,7 @@ fn a_parallel_request_put_back_takes_away_its_question() {
     thinking(&rooms);
     let id = say(&rooms, SECOND).id.unwrap();
     waits(&rooms, id, WaitState::Parallel);
-    mock.answers(SECOND, reply("", &[("delete_task", json!({"id": "x5"}))]));
+    mock.answers(SECOND, reply("", &[("import_data", json!({"id": "x5"}))]));
     until(&rooms, |state| state.ask.is_some());
     rooms.waiting(CHAT, id, WaitingAct::Back).unwrap();
     until(&rooms, |state| state.ask.is_none());
@@ -1201,7 +1201,7 @@ fn the_next_answer_begins_with_the_size_of_the_context() {
 #[test]
 fn stopping_takes_away_the_question() {
     let (rooms, mock, _) = rooms();
-    mock.answers(FIRST, reply("", &[("delete_task", json!({"id": "x5"}))]));
+    mock.answers(FIRST, reply("", &[("import_data", json!({"id": "x5"}))]));
     say(&rooms, FIRST);
     until(&rooms, |state| state.ask.is_some());
     rooms.stop(CHAT);
@@ -1561,11 +1561,11 @@ fn a_chat_asked_by_a_bot_is_told_by_whom_and_asks_on_the_chat_of_that_bot() {
         }),
         ..message(SECOND)
     };
-    mock.answers(SECOND, reply("", &[("delete_task", json!({}))]));
+    mock.answers(SECOND, reply("", &[("import_data", json!({}))]));
     rooms.say(own, BOT, sent, None).unwrap();
     let state = until(&rooms, |state| state.ask.is_some());
     let ask = state.ask.unwrap();
-    assert_eq!(ask.text, format!("{BOT}-name: delete_task"));
+    assert_eq!(ask.text, format!("{BOT}-name: import_data"));
     let items = rooms.items(own).unwrap();
     assert_eq!(
         (&items[0]["t"], &items[0]["from"]),
@@ -1596,7 +1596,7 @@ fn a_chat_asked_by_a_bot_goes_on_asking_on_the_chat_of_that_bot_while_it_runs() 
     mock.answers(SECOND, reply(REPLY, &[]));
     rooms.say(own, BOT, sent, None).unwrap();
     until_in(&rooms, own, |state| !state.running);
-    let delete = || reply("", &[("delete_task", json!({}))]);
+    let delete = || reply("", &[("import_data", json!({}))]);
     mock.answers(SECOND, delete());
     rooms.say(own, BOT, message(SECOND), None).unwrap();
     let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
@@ -1729,7 +1729,7 @@ fn a_question_is_answered_only_from_the_chat_that_shows_it() {
     let (rooms, mock, _) = rooms();
     let own = "n6gx4d";
     rooms.say(own, BOT, message(THIRD), None).unwrap();
-    mock.answers(FIRST, reply("", &[("delete_task", json!({}))]));
+    mock.answers(FIRST, reply("", &[("import_data", json!({}))]));
     say(&rooms, FIRST);
     let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
     assert!(rooms.decide(own, ask.id, Decision::Allow).is_err());

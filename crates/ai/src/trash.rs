@@ -56,6 +56,12 @@ pub fn count(args: &Value) -> usize {
     kept(args).iter().map(|path| files_in(path)).sum()
 }
 
+pub fn bulk(args: &Value) -> bool {
+    let found = count(args);
+    let expected = args["expected"].as_u64().unwrap_or_default();
+    found >= MANY && found as u64 > expected.saturating_mul(2)
+}
+
 pub fn harm(args: &Value, home: Option<&str>) -> Harm {
     let guarded = named(args)
         .iter()
@@ -72,9 +78,8 @@ pub fn harm(args: &Value, home: Option<&str>) -> Harm {
 pub fn question(args: &Value) -> String {
     let paths = kept(args);
     let mut lines = vec![say!(
-        "{n} 個のファイルをごみ箱へ移します。1 つの作業で {many} 個以上になるときは確認します。",
-        n = count(args),
-        many = MANY
+        "想定より多い {n} 個のファイルをごみ箱へ移します。",
+        n = count(args)
     )];
     lines.extend(
         paths
@@ -156,6 +161,19 @@ pub fn run(args: &Value, recycle: &dyn Fn(&Path) -> Result<(), String>) -> Resul
     Ok(json!({"trashed": trashed, "removed": removed}).to_string())
 }
 
+pub fn run_for_phone(
+    args: &Value,
+    recycle: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<Value, String> {
+    let home = dirs::home_dir().map(|home| home.to_string_lossy().into_owned());
+    let guarded = harm(args, home.as_deref()) == Harm::System;
+    if !guarded && args["confirmed"] != true && bulk(args) {
+        return Ok(json!({"ask": question(args)}));
+    }
+    let done = run(args, recycle)?;
+    serde_json::from_str(&done).map_err(|why| why.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +190,35 @@ mod tests {
 
     fn args(path: &Path) -> Value {
         json!({"paths": [path.to_string_lossy()]})
+    }
+
+    #[test]
+    fn only_ten_or_more_files_far_beyond_the_expected_number_are_bulk() {
+        for (files, expected, asks) in [
+            (9, 0, false),
+            (10, 0, true),
+            (10, 4, true),
+            (10, 5, false),
+            (40, 40, false),
+        ] {
+            let dir = folder("q7xk2mvp", files);
+            let asked = json!({"paths": [dir.to_string_lossy()], "expected": expected});
+            assert_eq!(bulk(&asked), asks, "{files} {expected}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_phone_is_asked_back_before_a_bulk_delete() {
+        let dir = folder("q7xk2mvp", 10);
+        let keep = |_: &Path| Ok(());
+        let asked = |confirmed: bool| {
+            let args = json!({"paths": [dir.to_string_lossy()], "confirmed": confirmed});
+            run_for_phone(&args, &keep).unwrap()
+        };
+        assert!(asked(false)["ask"].is_string());
+        assert!(asked(true)["trashed"].is_array());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
