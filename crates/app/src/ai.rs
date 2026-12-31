@@ -13167,15 +13167,11 @@ impl Session {
             return Ok(done.map_err(ToolError::Failed));
         }
         if name == crate::browser::READ_TOOL {
-            let asked = crate::browser::read_page(&call.args, cx).await;
-            return match asked {
-                Ok(answer) => match answer.recv().await {
-                    Ok(text) => {
-                        Self::note_page(this, call, &text, cx)?;
-                        Ok(Ok(text))
-                    }
-                    Err(_) => failed(say!("ページを読む前に、タブが閉じられました").into()),
-                },
+            return match crate::browser::read_page(&call.args, cx).await {
+                Ok(text) => {
+                    Self::note_page(this, call, &text, cx)?;
+                    Ok(Ok(text))
+                }
                 Err(e) => failed(e),
             };
         }
