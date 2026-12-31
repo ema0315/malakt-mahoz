@@ -3336,7 +3336,8 @@ impl Terms {
                     .on_screen()
                     .is_some_and(|bounds| areas.iter().any(|area| area.intersects(&bounds)));
             let mut visible = wanted && !covered;
-            if wanted && covered && page.shown && page.shot.is_none() && !page.shot_failed {
+            if wanted && covered && !under && page.shown && page.shot.is_none() && !page.shot_failed
+            {
                 if let Err(e) = page.shoot(&events) {
                     failed.push(say!(
                         "メニューの後ろに出すページの画像を作れませんでした: {e}",
