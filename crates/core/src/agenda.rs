@@ -51,6 +51,10 @@ pub struct Outside {
     pub links: BTreeMap<String, String>,
     #[serde(default)]
     pub elsewhere: Vec<String>,
+    #[serde(default)]
+    pub gone: Vec<String>,
+    #[serde(default)]
+    pub fresh: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -65,14 +69,19 @@ pub struct Write {
 pub struct Synced {
     pub links: BTreeMap<String, String>,
     pub writes: Vec<Write>,
+    pub removes: Vec<String>,
+    pub dropped: Vec<String>,
     pub added: usize,
     pub updated: usize,
+    pub removed: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Link {
     task: String,
     base: Option<Entry>,
+    #[serde(default)]
+    cut: bool,
 }
 
 impl Link {
@@ -80,6 +89,7 @@ impl Link {
         serde_json::from_str(raw).unwrap_or_else(|_| Self {
             task: raw.to_owned(),
             base: None,
+            cut: false,
         })
     }
 
@@ -87,6 +97,14 @@ impl Link {
         Ok(serde_json::to_string(&Self {
             task: task.to_owned(),
             base: Some(base.clone()),
+            cut: false,
+        })?)
+    }
+
+    fn severed(&self) -> Result<String> {
+        Ok(serde_json::to_string(&Self {
+            cut: true,
+            ..self.clone()
         })?)
     }
 }
@@ -355,7 +373,7 @@ impl Store {
             .map(|t| (t.id.as_str(), t))
             .collect();
         let tasks: Vec<&Task> = every.iter().filter(|task| rank(task).is_some()).collect();
-        let links: BTreeMap<&str, Link> = outside
+        let mut links: BTreeMap<&str, Link> = outside
             .links
             .iter()
             .map(|(key, raw)| (key.as_str(), Link::read(raw)))
@@ -367,6 +385,33 @@ impl Store {
             .map(|raw| Link::read(raw).task)
             .collect();
         let mut made = Synced::default();
+        let exists: HashMap<&str, &Task> =
+            every.iter().map(|task| (task.id.as_str(), task)).collect();
+        let present: HashSet<&str> = outside.items.iter().map(|item| item.id.as_str()).collect();
+        let gone: Vec<&str> = outside
+            .gone
+            .iter()
+            .map(String::as_str)
+            .filter(|key| links.contains_key(key) && !present.contains(key))
+            .collect();
+        for &old in &gone {
+            let Some(task) = links.get(old).and_then(|l| by_id.get(l.task.as_str())) else {
+                continue;
+            };
+            let ours = face(kind, task);
+            let moved = outside.items.iter().find(|item| {
+                !links.contains_key(item.id.as_str()) && seen(kind, &item.entry) == ours
+            });
+            if let Some((item, link)) = moved.and_then(|item| Some((item, links.remove(old)?))) {
+                links.insert(item.id.as_str(), link);
+                made.dropped.push(old.to_owned());
+            }
+        }
+        let lost = links
+            .values()
+            .filter(|link| !exists.contains_key(link.task.as_str()))
+            .count();
+        let emptied = every.is_empty() && lost > 1;
         let mut ids = HashSet::new();
         for item in &outside.items {
             if item.id.is_empty() || !ids.insert(item.id.as_str()) {
@@ -379,7 +424,18 @@ impl Store {
             let task = match link {
                 Some(link) => match by_id.get(link.task.as_str()) {
                     Some(task) => *task,
-                    None => continue,
+                    None => {
+                        let own = links.contains_key(item.id.as_str());
+                        if own && !link.cut && !exists.contains_key(link.task.as_str()) {
+                            if outside.fresh {
+                                made.links.insert(item.id.clone(), link.severed()?);
+                            } else if outside.writable && !emptied {
+                                made.removes.push(item.id.clone());
+                                made.removed += 1;
+                            }
+                        }
+                        continue;
+                    }
                 },
                 None if entry.done => continue,
                 None => {
@@ -431,10 +487,53 @@ impl Store {
                 });
             }
         }
+        let today = view::today();
+        let unread = outside.items.is_empty() && gone.len() > 1;
+        let mut deleted = HashSet::new();
+        for &key in &gone {
+            let Some(link) = links.get(key).filter(|link| !link.cut) else {
+                continue;
+            };
+            if outside.fresh {
+                made.links.insert(key.to_owned(), link.severed()?);
+                continue;
+            }
+            let Some(task) = exists
+                .get(link.task.as_str())
+                .filter(|task| !deleted.contains(&task.id))
+            else {
+                made.dropped.push(key.to_owned());
+                continue;
+            };
+            if unread || !outside.writable {
+                continue;
+            }
+            let tied = away.contains(&task.id)
+                || links.iter().any(|(other, l)| {
+                    l.task == link.task
+                        && (present.contains(other) || !gone.contains(other))
+                        && *other != key
+                });
+            let past = kind == Kind::Event
+                && task
+                    .due
+                    .as_deref()
+                    .or(task.start.as_deref())
+                    .is_none_or(|day| date_of(day) < &*today);
+            if tied {
+                made.dropped.push(key.to_owned());
+            } else if !past && by_id.contains_key(task.id.as_str()) {
+                self.delete_task(&task.id)?;
+                deleted.insert(task.id.clone());
+                made.dropped.push(key.to_owned());
+                made.removed += 1;
+            } else {
+                made.links.insert(key.to_owned(), link.severed()?);
+            }
+        }
         if !outside.writable {
             return Ok(made);
         }
-        let today = view::today();
         for task in &tasks {
             let fits = match kind {
                 Kind::Event => task.start.is_some() && date_of(&face(kind, task).due) >= &*today,
