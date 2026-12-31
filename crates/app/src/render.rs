@@ -5350,6 +5350,7 @@ impl MainView {
                 )
         };
         row_el
+            .test_support()
             .right_menu(move |menu, window, cx| {
                 let item = |label: &'static str,
                             run: fn(&mut MainView, Id, &mut Window, &mut Context<MainView>)| {

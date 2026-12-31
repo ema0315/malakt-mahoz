@@ -1097,16 +1097,19 @@ impl MainView {
                         )),
                         Source::Setting => {
                             let view = cx.entity().downgrade();
-                            d.child(remove_x(
-                                ("plugin-folder-remove", ix),
-                                say!("外す"),
-                                move |_, _, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.remove_plugin_folder(&remove, cx)
-                                    });
-                                },
-                                cx,
-                            ))
+                            d.child(
+                                remove_x(
+                                    ("plugin-folder-remove", ix),
+                                    say!("外す"),
+                                    move |_, _, cx| {
+                                        let _ = view.update(cx, |this, cx| {
+                                            this.remove_plugin_folder(&remove, cx)
+                                        });
+                                    },
+                                    cx,
+                                )
+                                .test_support(),
+                            )
                         }
                         Source::Env => d,
                     }),
