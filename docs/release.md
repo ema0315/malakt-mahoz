@@ -75,7 +75,7 @@ Linux 版は Ubuntu 24.04 でビルドします。glibc 2.39 以降で動きま�
 
 ## アーリー版
 
-main のコミットで、その OS のテストジョブ（clippy と `mise run test`。Linux と Windows は 2 つ）がすべて通ると、`ci.yml` がその OS の分だけ `.github/workflows/early.yml` を起動します。書式の確認やベンチマークやほかの OS の結果は条件にしません。iPhone は `ios.yml` が main で通ると起動します。通常版と同じ設定でビルドし、コミットと OS ごとのプレリリースに載せます。「アーリーアップデート」をオンにしたアプリが読みます。
+main のコミットで、その OS のテストジョブ（clippy と `mise run test`。Linux と Windows は 2 つ）がすべて通ると、`ci.yml` がその OS の分だけ `.github/workflows/early.yml` を起動します。書式の確認やベンチマークやほかの OS の結果は条件にしません。iPhone は `ios.yml` が main で通ると起動し、未署名の IPA を載せます。入れる前に署名します。通常版と同じ設定でビルドし、コミットと OS ごとのプレリリースに載せます。「アーリーアップデート」をオンにしたアプリが読みます。
 
 | 項目 | 形 |
 | --- | --- |
@@ -85,7 +85,6 @@ main のコミットで、その OS のテストジョブ（clippy と `mise run
 | ハッシュ | ファイル名に `.sha256` を足した `sha256sum` の形式 |
 | 下限 | `minimum-os` |
 
-- 公開するのは Windows だけです。ビルドした zip を `scripts/early-smoke.ps1` で起動し、ウィンドウが開く、タスクを作って一覧に出る、20 秒後も応答する、を通ったときだけ載せます。ほかの OS の実行は、プレリリースを作らずに終わります
 - ビルドには `MALAKT_COMMIT`（40 桁）と `MALAKT_BASE_VERSION`（公開中の番号）を渡します
 - IPA の番号は、`scripts/ipa.sh` がアプリの中の `version` にも書きます。iPhone はこの番号を表示して、新旧の判定に使います
 - コミットはプレリリースの `target_commitish` で読みます
