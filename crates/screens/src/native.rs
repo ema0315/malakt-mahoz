@@ -1423,6 +1423,7 @@ mod tests {
     fn a_held_timer_is_paused() {
         let mut s = Store::open_in_memory().unwrap();
         super::clock(&mut s, Some("start"), None, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
         super::clock(&mut s, Some("hold"), None, None).unwrap();
         assert!(matches!(
             s.timer_state().unwrap().run(),
