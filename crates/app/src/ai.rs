@@ -10363,7 +10363,7 @@ impl Session {
         }) {
             return;
         }
-        self.error = Some(file_missing(&name).into());
+        self.error = Some(file_missing(name).into());
         cx.notify();
     }
 

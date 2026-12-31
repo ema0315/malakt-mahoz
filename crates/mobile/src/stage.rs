@@ -389,7 +389,8 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
         }
         "react" => json!({"tool": "react_to_message", "args": {"emoji": "👍"}}).to_string(),
         "shell" => {
-            json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()
+            let args = json!({"command": "吾輩は猫である。", "explain": "q7xk2mvp"});
+            json!({"tool": "run_shell", "args": args}).to_string()
         }
         "offer" => {
             let moves = said["content"].as_str()?.contains("ニャーニャー泣いて");
