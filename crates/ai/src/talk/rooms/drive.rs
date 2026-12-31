@@ -953,7 +953,7 @@ impl Tools for Seat {
         let screen = self.screen(&rooms).and_then(|chat| rooms.get(&chat));
         asked.always |= screen.is_some_and(|room| room.allowed.contains(&call.name));
         let hooked = |room: &Room| room.errand.as_ref().is_some_and(|errand| errand.hooked);
-        run.confirms |= room.into_iter().chain(screen).any(hooked);
+        run.hooked |= room.into_iter().chain(screen).any(hooked);
         (run, asked)
     }
 
@@ -969,14 +969,14 @@ impl Tools for Seat {
                 text = format!("{name}: {text}");
             }
         }
-        let (run, asked) = self.permit(call);
+        let (_, asked) = self.permit(call);
         let question = Question {
             shown_in: screen.as_ref().unwrap_or(&self.chat),
             by: screen.is_some().then_some(&*self.chat),
             tool: &call.name,
             text: &text,
             pc: pc.as_deref(),
-            once: permit::must_ask(&run, &asked),
+            once: permit::must_ask(&asked),
         };
         self.inner.asked(&question, &|rooms| {
             let run = rooms.get(&self.chat).and_then(|room| room.run.as_ref());
