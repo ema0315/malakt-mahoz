@@ -160,6 +160,10 @@ fn delegate(tools: &[&str]) -> Value {
     json!({"tool": "delegate", "args": {"tools": tools}})
 }
 
+fn unexplained(command: &str) -> String {
+    format!("解説がありません。コマンドの内容が分からないときは拒否してください。\n\n{command}")
+}
+
 fn shell(command: &str) -> Value {
     json!({"tool": "run_shell", "args": {"command": command}})
 }
@@ -244,10 +248,10 @@ fn a_bot_runs_commands_on_the_pc_one_after_another_once_they_are_allowed() {
         ],
     );
     let asked = user.join().unwrap();
-    assert_eq!(asked[0]["text"], "git status");
+    assert_eq!(asked[0]["text"], unexplained("git status"));
     assert_eq!(asked[0]["pc"], "p7a2b4");
-    assert_eq!(asked[1]["text"], "gh pr list");
-    assert_eq!(asked[2]["text"], "ターミナルを開く: claude");
+    assert_eq!(asked[1]["text"], unexplained("gh pr list"));
+    assert_eq!(asked[2]["text"], unexplained("ターミナルを開く: claude"));
     let ran: Vec<Value> = room.ran().iter().map(|ask| ask["args"].clone()).collect();
     assert_eq!(
         ran,

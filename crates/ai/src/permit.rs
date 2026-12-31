@@ -13,6 +13,7 @@ use crate::tools::{
 
 pub const GH: &str = "gh";
 pub const AUTO_RULES: &str = "set_auto_rules";
+pub const EXPLAIN: &str = "explain";
 pub const PAGE_TOOL: &str = "call_page_tool";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -379,11 +380,12 @@ fn question_built_in(store: &Store, name: &str, args: &Value, shell: &str) -> St
                 .get("command")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            say!(
+            let asked = say!(
                 "次のコマンドを {shell} で実行します。\n{command}",
                 shell,
                 command
-            )
+            );
+            explained(args, &asked)
         }
         #[cfg(feature = "desktop")]
         RUN_AGENT => {
@@ -533,7 +535,34 @@ pub fn terminal_question(
     lent: Option<&str>,
     named: Option<&str>,
 ) -> String {
-    malakt_words::built_in(|| terminal_question_built_in(args, typed, lent, named))
+    malakt_words::built_in(|| {
+        let asked = terminal_question_built_in(args, typed, lent, named);
+        let command = args.get("command").and_then(Value::as_str);
+        let runs = match action(args) {
+            "open" => command.is_some_and(|command| !command.is_empty()),
+            "send" => true,
+            _ => false,
+        };
+        match runs {
+            true => explained(args, &asked),
+            false => asked,
+        }
+    })
+}
+
+pub fn explained(args: &Value, asked: &str) -> String {
+    let given = args
+        .get(EXPLAIN)
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let given = given.split_whitespace().collect::<Vec<_>>().join(" ");
+    let explanation = match given.is_empty() {
+        true => {
+            say!("解説がありません。コマンドの内容が分からないときは拒否してください。").to_owned()
+        }
+        false => given,
+    };
+    format!("{explanation}\n\n{asked}")
 }
 
 fn terminal_question_built_in(
@@ -1001,11 +1030,14 @@ mod tests {
     fn the_question_names_what_is_removed() {
         let mut store = Store::open_in_memory().unwrap();
         let w = store.create_workspace(None, "q7xk2mvp").unwrap();
-        let args = json!({"id": w.id, "name": "y9fz3wqd", "command": "k27bz"});
+        let args = json!({"id": w.id, "name": "y9fz3wqd", "command": "k27bz", "explain": "h4n8wz"});
         let text = |name: &str| question(&store, name, &args, "p9w6");
         assert!(text("delete_workspace").contains("「q7xk2mvp」"));
         assert!(text("delete_theme").contains("「y9fz3wqd」"));
-        assert_eq!(text(RUN_SHELL), "次のコマンドを p9w6 で実行します。\nk27bz");
+        assert_eq!(
+            text(RUN_SHELL),
+            "h4n8wz\n\n次のコマンドを p9w6 で実行します。\nk27bz"
+        );
         assert!(
             text("delete_ai_bot").contains("削除"),
             "{}",
@@ -1014,7 +1046,7 @@ mod tests {
         let args = json!({"action": "open", "command": "k27bz"});
         assert_eq!(
             terminal_question(&args, "", None, None),
-            "ターミナルを開いて実行します: k27bz"
+            "解説がありません。コマンドの内容が分からないときは拒否してください。\n\nターミナルを開いて実行します: k27bz"
         );
         let args = json!({"action": "send"});
         let lent = terminal_question(&args, "y9fz3wqd", Some("q7xk2mvp"), None);

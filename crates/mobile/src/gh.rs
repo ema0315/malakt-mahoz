@@ -424,6 +424,10 @@ fn signed_in(told: Told) -> Result<Value> {
 }
 
 pub(crate) fn definition() -> Value {
+    let explain = format!(
+        "Required for changes. 1-2 plain sentences on what it does and changes, in language {}",
+        malakt_words::shown().code()
+    );
     json!({
         "name": "gh",
         "description": "GitHub CLI の gh を実行する。args は gh に続く引数を 1 つずつ並べた配列、input は標準入力。リポジトリは -R 所有者/リポジトリ で指定する。一覧と表示はすぐに実行し、ほかの操作は利用者の確認を待つ。",
@@ -431,7 +435,8 @@ pub(crate) fn definition() -> Value {
             "type": "object",
             "properties": {
                 "args": {"type": "array", "items": {"type": "string"}},
-                "input": {"type": "string"}
+                "input": {"type": "string"},
+                "explain": {"type": "string", "description": explain}
             },
             "required": ["args"]
         }

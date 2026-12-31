@@ -4588,6 +4588,10 @@ fn cli_guide() -> String {
             ));
         }
     }
+    lines.push(format!(
+        "- Write every explain in the app display language ({}).",
+        malakt_words::shown().code()
+    ));
     lines.push(format!("- tmux や herdr は {TERMINAL} 内で操作します。opened_by が user の端末は、ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ使います。初回はアプリが確認します。"));
     if cfg!(feature = "desktop") {
         lines.extend([
@@ -8400,8 +8404,12 @@ mod tests {
         let wsl = Shell::Wsl {
             distro: "Ubuntu".into(),
         };
-        let text = confirmation_text(&store, RUN_SHELL, &json!({"command": "ls -la"}), &wsl);
-        assert_eq!(text, "次のコマンドを WSL の Ubuntu で実行します。\nls -la");
+        let args = json!({"command": "ls -la", "explain": "q7xk2mvp"});
+        let text = confirmation_text(&store, RUN_SHELL, &args, &wsl);
+        assert_eq!(
+            text,
+            "q7xk2mvp\n\n次のコマンドを WSL の Ubuntu で実行します。\nls -la"
+        );
         assert!(confirmation_text(&store, "delete_task", &json!({"id": "x"}), &wsl).contains("x"));
     }
 

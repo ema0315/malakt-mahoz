@@ -7440,13 +7440,14 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
         })
     });
 
-    world.tool("t1", "run_shell", json!({"command": "echo in-tab"}));
+    let in_tab = json!({"command": "echo in-tab", "explain": "q7xk2mvp"});
+    world.tool("t1", "run_shell", in_tab);
     world.reply(text_reply("ていた事だ。"));
     say(cx, window, &pane, "echo して");
     let text = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("であったそ");
     assert_eq!(
         text.as_ref(),
-        "次のコマンドを sh で実行します。\necho in-tab"
+        "q7xk2mvp\n\n次のコマンドを sh で実行します。\necho in-tab"
     );
     click(cx, window, "ai-allow");
     wait(cx, "は書生という人間", |s| !s.busy);
@@ -7466,14 +7467,15 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
     assert!(lines.iter().any(|l| l == "in-tab"));
 
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.activate(None, cx)));
-    world.tool("t2", "run_shell", json!({"command": "echo on-ai"}));
+    let on_ai = json!({"command": "echo on-ai", "explain": "h4n8wz"});
+    world.tool("t2", "run_shell", on_ai);
     world.reply(text_reply("ていた事だ。"));
     say(cx, window, &pane, "のは時々");
     let text = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("であったそ");
     assert_eq!(
         text.to_string(),
         format!(
-            "次のコマンドを {} で実行します。\necho on-ai",
+            "h4n8wz\n\n次のコマンドを {} で実行します。\necho on-ai",
             standard.label()
         )
     );
@@ -18016,7 +18018,8 @@ fn a_terminal_the_user_opened_is_used_only_after_the_user_lends_it(cx: &mut Test
         })
         .expect("ターミナルを開く");
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
-    let send = json!({"action": "send", "id": id, "text": "echo lent-$((3+4))"});
+    let send =
+        json!({"action": "send", "id": id, "text": "echo lent-$((3+4))", "explain": "q7xk2mvp"});
 
     world.tool("t1", "terminal", send.clone());
     world.reply(text_reply("吾輩は猫である。"));
@@ -18025,7 +18028,7 @@ fn a_terminal_the_user_opened_is_used_only_after_the_user_lends_it(cx: &mut Test
     assert_eq!(
         read(cx, |s| s.pending.as_ref().map(|p| p.text.to_string())).as_deref(),
         Some(
-            "ユーザーが開いたターミナル「sh」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。\nターミナルに入力します: echo lent-$((3+4))"
+            "q7xk2mvp\n\nユーザーが開いたターミナル「sh」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。\nターミナルに入力します: echo lent-$((3+4))"
         )
     );
     click(cx, window, "ai-deny");

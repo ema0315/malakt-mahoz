@@ -10,6 +10,7 @@ use malakt_ai::peers::ASK_BOT;
 use malakt_ai::permit::{self, GH};
 use malakt_ai::provider::{Effort, Endpoint, Wire};
 use malakt_ai::talk::{asked_to_see, Line, Step, ToolState, Tools, CHOICE, COMPACT, REACT};
+use malakt_ai::tools::{RUN_SHELL, TERMINAL};
 use malakt_ai::upkeep::Shown;
 use malakt_ai::usage::Tokens;
 use malakt_ai::wire::{ToolCall, Turn};
@@ -241,8 +242,14 @@ impl<'a, 's> Hands<'a, 's> {
             .filter(|_| work::Runner::takes(name))
             .map(work::Runner::place);
         let text = match (on_pc, name) {
+            (Some(_), _) if matches!(name, RUN_SHELL | TERMINAL) => {
+                work::visible(&permit::explained(args, &work::words(name, args)))
+            }
             (Some(_), _) => work::words(name, args),
-            (None, GH) => work::visible(&gh::line(args).unwrap_or_default()),
+            (None, GH) => {
+                let line = gh::line(args).unwrap_or_default();
+                work::visible(&permit::explained(args, &line))
+            }
             _ => permit::question(&held(self.store), name, args, ""),
         };
         (text, on_pc.unwrap_or_default())
