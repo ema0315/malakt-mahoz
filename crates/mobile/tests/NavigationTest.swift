@@ -176,7 +176,7 @@ private let turnLimit = 120
         await seek(tag)
         let found = touches(tag).last { $0.hold != nil && reachable($0) } ?? button(tag)
         meter.begin("hold \(sort(tag))")
-        found?.fireHold()
+        found.map { finger($0, tag) }?.fireHold()
         await settle()
     }
 
@@ -309,6 +309,16 @@ private let turnLimit = 120
             guard view is TouchView, let words = hit as? ProseView, words.hold != nil else { return false }
             return view.convert(view.bounds, to: window).contains(words.convert(words.bounds, to: window))
         }
+    }
+
+    private func finger(_ view: TouchView, _ tag: String) -> TouchView {
+        let frame = view.convert(view.bounds, to: window)
+        for part in [0.5, 0.25, 0.75] {
+            let point = view.convert(CGPoint(x: view.bounds.width * part, y: view.bounds.midY), to: window)
+            guard let hit = window.hitTest(point, with: nil) as? TouchView, hit.hold != nil else { continue }
+            if hit === view || tagged(hit.accessibilityIdentifier, tag) || hit is ProseView && frame.contains(hit.convert(hit.bounds, to: window)) { return hit }
+        }
+        return view
     }
 
     private func reveal(_ view: UIView) {
