@@ -5928,7 +5928,7 @@ mod tests {
     #[test]
     fn a_worker_is_told_the_rules_of_tools_it_reads_later_and_the_instructions_of_the_bot() {
         use crate::toolbox;
-        let mut store = Store::open_in_memory().unwrap();
+        let store = Store::open_in_memory().unwrap();
         let mut bot = store.main_ai_bot().unwrap();
         bot.instructions = "q7xk2mvp".into();
         let system = system_prompt_as(Some(&bot), "w4n9zt");
