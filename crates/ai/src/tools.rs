@@ -5708,6 +5708,13 @@ mod tests {
     }
 
     #[test]
+    fn the_rules_of_the_tools_count_within_the_share_of_the_window() {
+        let system = system_prompt("");
+        let window = (crate::compact::tokens_of(&system) - 1) * 100 / 15;
+        assert!(crate::compact::fit_rules(&system, window).is_some());
+    }
+
+    #[test]
     fn the_prompt_splits_into_the_work_and_the_way_of_replying() {
         let store = Store::open_in_memory().unwrap();
         let bot = store.main_ai_bot().unwrap();
