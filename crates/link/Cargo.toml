@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-host = ["dep:polling"]
+host = ["dep:polling", "dep:socket2"]
 
 [dependencies]
 malakt-words.workspace = true
@@ -21,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.10"
 snow = "0.10.2"
+socket2 = { version = "0.6", optional = true }
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 polling = "3"
+socket2 = "0.6"

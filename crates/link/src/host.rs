@@ -433,6 +433,7 @@ fn listen(shared: &Arc<Shared>, poller: &Arc<Poller>, mut doors: Doors) {
     }
     for (_, _, listener) in &doors.open {
         let _ = poller.delete(listener);
+        let _ = socket2::SockRef::from(listener).shutdown(Shutdown::Both);
     }
 }
 
