@@ -1278,6 +1278,11 @@ impl Rooms {
                     room.marks.insert(room.items.len() - 1, mark);
                 }
                 room.cease();
+                if room.queue.is_routing() {
+                    room.queue.release_all();
+                    room.queue.leave_unread();
+                    self.0.host.drop_routes(chat);
+                }
                 gone = Some(chat.to_owned());
                 SentAs::Stopped.with(None)
             }

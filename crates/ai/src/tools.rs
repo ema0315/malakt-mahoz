@@ -4131,7 +4131,7 @@ pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
 pub const SAVE_FOLDER: &str = "malakt-mahoz";
 
 pub fn save_rule(folder: &str) -> String {
-    format!("表・グラフ・図・長い文書はファイルでなくアーティファクトで渡し、スクリプトと実行の手順は成果にしません。ユーザーに渡すために作る・書き出す・コピーするファイルは、場所の指定がなければ {folder} の中の、依頼が分かる名前のフォルダーに入れます。デスクトップやダウンロードを勝手に選びません。WSL の中や CLI の出力先にできた成果物は、そこへコピーして場所を伝えます。同じ名前のファイルは上書きしません。")
+    format!("表・グラフ・図・長い文書はファイルでなくアーティファクトで渡し、頼まれていないスクリプトと実行の手順は成果にしません。ユーザーに渡すために作る・書き出す・コピーするファイルは、場所の指定がなければ {folder} の中の、依頼が分かる名前のフォルダーに入れます。デスクトップやダウンロードを勝手に選びません。WSL の中や CLI の出力先にできた成果物は、そこへコピーして場所を伝えます。同じ名前のファイルは上書きしません。")
 }
 
 pub fn save_dir() -> Option<std::path::PathBuf> {
@@ -5952,7 +5952,9 @@ mod tests {
         ] {
             assert!(ARTIFACT_FIRST.contains(rule), "{rule}");
         }
-        assert!(save_rule("q7xk2mvp").contains("スクリプトと実行の手順は成果にしません"));
+        assert!(
+            save_rule("q7xk2mvp").contains("頼まれていないスクリプトと実行の手順は成果にしません")
+        );
     }
 
     #[test]
