@@ -232,6 +232,29 @@ pub fn joined_dir(base: &str, moved: &str) -> String {
     format!("{}{slash}{moved}", base.trim_end_matches(['/', '\\']))
 }
 
+pub fn starts_claude(command: &str) -> bool {
+    let line = command.trim();
+    if line.contains('\n') {
+        return false;
+    }
+    let start = ["&&", ";"]
+        .iter()
+        .filter_map(|mark| line.rfind(mark).map(|at| at + mark.len()))
+        .max()
+        .unwrap_or(0);
+    let last = &line[start..];
+    if last.contains('|') {
+        return false;
+    }
+    let mut words = last.split_whitespace().skip_while(|word| {
+        !word.starts_with('-') && word.contains('=') && !word.contains(['/', '\\'])
+    });
+    words.next().and_then(program_of) == Some(Cli::Claude)
+        && words
+            .next()
+            .is_none_or(|word| word.starts_with(['-', '"', '\'']))
+}
+
 pub fn launch(shell: &Shell, command: &str) -> Option<Launch> {
     let line = command.trim();
     if line.contains('\n') {
@@ -382,7 +405,7 @@ fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-fn quote(shell: &Shell, text: &str) -> String {
+pub(crate) fn quote(shell: &Shell, text: &str) -> String {
     match shell {
         Shell::Cmd => format!("\"{text}\""),
         Shell::PowerShell { .. } => format!("'{}'", text.replace('\'', "''")),
@@ -682,6 +705,26 @@ pub fn outcome(cli: Cli, stdout: &str, all: &str) -> Outcome {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_that_starts_claude_is_told_from_one_that_does_not() {
+        for line in [
+            "claude",
+            "cd q7x && claude -p",
+            "claude --resume k3vb8wza",
+            "claude 'q7x'",
+        ] {
+            assert!(super::starts_claude(line), "{line}");
+        }
+        for line in [
+            "claude auth login",
+            "codex",
+            "echo claude",
+            "claude | tee q7x",
+        ] {
+            assert!(!super::starts_claude(line), "{line}");
+        }
+    }
+
     #[test]
     fn the_brief_carries_the_bot_instructions_and_the_rules() {
         assert_eq!(super::brief("rwxwacxl", " ", "\n"), "");
