@@ -3925,7 +3925,10 @@ fn a_message_rewritten_on_the_phone_is_answered_again_by_the_bot_of_the_pc(
     assert!(cx.update(|cx| db::locked(cx)));
     let heard = said.lock().unwrap().last().unwrap().clone();
     assert!(heard.contains("どこで生れたか"), "{heard}");
-    assert!(heard.contains("前の発言: 「吾輩は猫である」"), "{heard}");
+    assert!(
+        heard.contains(&malakt_ai::tools::previous_message("吾輩は猫である")),
+        "{heard}"
+    );
     let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
     let rows = phone.ask(cx, talk).unwrap()["rows"].clone();
     let rows = rows.as_array().unwrap();
@@ -3965,8 +3968,14 @@ fn a_thread_started_on_the_phone_is_kept_and_continued_by_the_pc(cx: &mut TestAp
         .ask(cx, ask(&id, of.clone(), "どこで生れたか"))
         .unwrap();
     let heard = said.lock().unwrap().last().unwrap().clone();
-    assert!(heard.contains("スレッドの元の発言:"), "{heard}");
-    assert!(heard.contains("ユーザー: 吾輩は猫である"), "{heard}");
+    assert!(
+        heard.contains(malakt_ai::tools::THREAD_ROOT_HEAD),
+        "{heard}"
+    );
+    assert!(
+        heard.contains(&format!("{}吾輩は猫である", malakt_ai::tools::SAID_BY_USER)),
+        "{heard}"
+    );
     phone.ask(cx, ask(&id, of, "名前はまだ無い")).unwrap();
     let kept = phone.ask(cx, open).unwrap();
     assert_eq!(kept["id"], id);

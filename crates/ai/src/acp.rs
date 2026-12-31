@@ -11,10 +11,11 @@ use crate::acp_options::{
     current, effort_option, is_boolean, legacy_models, model_option, settings, values, AgentModel,
 };
 use crate::acp_tools::{Call, Desk, SERVER, STIRRED};
+use crate::acp_trouble::Snag;
 use crate::files;
 use crate::handing::Handing;
 use crate::provider::CatalogModel;
-use crate::provider::{signed_out_text, Compat};
+use crate::provider::Compat;
 use crate::shell::{self, Event, Follow, Shell, Spec, Voice};
 
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -428,7 +429,7 @@ impl Turn {
     fn failed_call(&self, error: &Value, headline: &str) -> String {
         if error.get("code").and_then(Value::as_i64) == Some(AUTH_REQUIRED) {
             refused_sign_in().insert(self.name.to_owned());
-            return signed_out_text(&self.name);
+            return Snag::SignedOut.headline(&self.name);
         }
         let message = error
             .get("message")
@@ -445,11 +446,7 @@ impl Turn {
     }
 
     fn no_such_model(&mut self, model: &str) {
-        self.fail(say!(
-            "{name} に {model} というモデルがありません。モデルを選び直してください",
-            name = self.name,
-            model
-        ));
+        self.fail(Snag::NoSuchModel(model).headline(&self.name));
     }
 
     fn set_model(&mut self, model: &str, must: bool) {
@@ -646,23 +643,13 @@ impl Turn {
             self.next_piece();
             return self.prompt(&ask);
         }
-        let name = &self.name;
         let why = match self.refused.last().or(self.denied.as_ref()) {
-            Some(Refused { what, operation }) if operation.is_empty() => say!(
-                "{name} は{what}を許可されなかったため、返事を途中でやめました",
-                name,
-                what
-            ),
-            Some(Refused { what, operation }) => say!(
-                "{name} は{what}を許可されなかったため、返事を途中でやめました（{operation}）",
-                name,
+            Some(Refused { what, operation }) => Snag::NotAllowed {
                 what,
-                operation = shortened(operation)
-            ),
-            None => say!(
-                "{name} が理由を知らせずに返事を途中でやめました。もう一度送ってください",
-                name
-            ),
+                operation: &shortened(operation),
+            }
+            .headline(&self.name),
+            None => Snag::NoReason.headline(&self.name),
         };
         self.fail(why);
     }
@@ -708,12 +695,9 @@ impl Turn {
                 }
                 let version = result["protocolVersion"].as_u64();
                 if version != Some(PROTOCOL_VERSION) {
-                    return self.fail(say!(
-                        "{name} の ACP のバージョン {version} には対応していません",
-                        name = self.name,
-                        version = version
-                            .map_or_else(|| say!("不明"; "version").to_owned(), |v| v.to_string())
-                    ));
+                    let version = version
+                        .map_or_else(|| say!("不明"; "version").to_owned(), |v| v.to_string());
+                    return self.fail(Snag::Version(&version).headline(&self.name));
                 }
                 self.sign_in = sign_in_already_done(&result);
                 self.sees_images = result["agentCapabilities"]["promptCapabilities"]["image"]
@@ -808,15 +792,11 @@ impl Turn {
                     return self.fail(text);
                 }
                 match result["stopReason"].as_str() {
-                    Some("refusal") => {
-                        self.fail(say!("{name} が返事を断りました", name = self.name))
-                    }
+                    Some("refusal") => self.fail(Snag::Declined.headline(&self.name)),
                     Some("cancelled") => self.cancelled(),
-                    Some("max_tokens" | "max_turn_requests") if self.text.trim().is_empty() => self
-                        .fail(say!(
-                            "{name} が、答えを書く前に 1 回の長さの上限に達しました",
-                            name = self.name
-                        )),
+                    Some("max_tokens" | "max_turn_requests") if self.text.trim().is_empty() => {
+                        self.fail(Snag::OutputLimit.headline(&self.name))
+                    }
                     _ => {
                         self.step = Step::Done;
                         refused_sign_in().remove(self.name.as_str());
@@ -1116,12 +1096,7 @@ impl Follow for Turn {
         {
             self.fail(why);
         } else {
-            let text = say!(
-                "{name} から {minutes} 分たっても返事が届きません。もう一度送ってください",
-                name = self.name,
-                minutes = SILENT_PATIENCE.as_secs() / 60
-            );
-            self.fail(text);
+            self.fail(Snag::Silent.headline(&self.name));
         }
     }
 }
@@ -1702,35 +1677,39 @@ mod tests {
         );
     }
 
+    fn refused_command() -> Snag<'static> {
+        Snag::NotAllowed {
+            what: say!("コマンドの実行"; "refused"),
+            operation: "q7xk2mvp",
+        }
+    }
+
     #[test]
     fn a_failed_prompt_names_why_the_reply_did_not_come() {
-        for (error, told) in [
+        for (error, snag) in [
             (
                 json!({"code": -32603, "data": {"errorName": "provider.go-limit"}}),
-                "k3vn8rtc の Go の利用上限に達しました。枠が戻るまで待つか、モデルを選び直してください",
+                Snag::GoLimit,
             ),
-            (
-                json!({"code": -32003}),
-                "k3vn8rtc の利用枠を使い切りました。枠が戻るまで待つか、モデルを選び直してください",
-            ),
+            (json!({"code": -32003}), Snag::Quota),
             (
                 json!({"code": -32603, "data": {"errorName": "empty-response"}}),
-                "k3vn8rtc のモデルが空の返事を返しました。もう一度送ってください",
+                Snag::EmptyReply,
             ),
             (
                 json!({"code": -32603, "data": {"errorName": "APIError"}}),
-                "k3vn8rtc から返事を受け取れませんでした（APIError）。",
+                Snag::Unanswered(Some("APIError")),
             ),
             (
                 json!({"code": -32603, "data": {"errorName": "provider.invalid-request", "status": 400}}),
-                "k3vn8rtc のモデルが依頼を受け付けませんでした（400）。会話を新しくするか、モデルを選び直してください",
+                Snag::Invalid("400"),
             ),
         ] {
             let mut turn = Turn::reply("k3vn8rtc", &cwd(), "q7xk2mvp".into(), "", None, Vec::new());
             started(&mut turn);
             turn.line(&json!({"jsonrpc": "2.0", "id": 2, "error": error}).to_string());
             let failed = turn.outcome().unwrap().clone().unwrap_err();
-            assert_eq!(crate::brief(&failed), told);
+            assert!(snag.shows("k3vn8rtc", &failed), "{failed}");
         }
     }
 
@@ -1746,17 +1725,16 @@ mod tests {
         turn.line(&update(
             json!({"sessionUpdate": "session_info_update", "_meta": {"opencode/retry": null}}),
         ));
-        assert_eq!(turn.doing(), Some("再試行中: 送る回数の制限"));
+        let limited = Some(crate::acp_trouble::retrying("provider.rate-limit"));
+        assert_eq!(turn.doing(), limited);
         turn.line(&chunk("h3nd8wzr"));
-        assert_ne!(turn.doing(), Some("再試行中: 送る回数の制限"));
+        assert_ne!(turn.doing(), limited);
         let mut silent = Turn::reply("k3vn8rtc", &cwd(), "q7xk2mvp".into(), "", None, Vec::new());
         started(&mut silent);
         silent.line(&update(retry));
         silent.give_up();
-        assert_eq!(
-            silent.outcome().unwrap().clone().unwrap_err(),
-            "k3vn8rtc の送る回数の制限に当たりました。少し待ってもう一度送ってください"
-        );
+        let failed = silent.outcome().unwrap().clone().unwrap_err();
+        assert!(Snag::RateLimit.shows("k3vn8rtc", &failed), "{failed}");
     }
 
     #[test]
@@ -2177,7 +2155,7 @@ mod tests {
         assert!(sent(&mut turn).is_empty());
         assert_eq!(
             turn.outcome(),
-            Some(&Err("k3vn8rtc にサインインしていません。ターミナルで k3vn8rtc を開いてサインインしてください".to_owned()))
+            Some(&Err(Snag::SignedOut.headline("k3vn8rtc")))
         );
     }
 
@@ -2314,9 +2292,7 @@ mod tests {
         turn.give_up();
         assert_eq!(
             turn.outcome(),
-            Some(&Err(
-                "k3vn8rtc から 15 分たっても返事が届きません。もう一度送ってください".to_owned()
-            ))
+            Some(&Err(Snag::Silent.headline("k3vn8rtc")))
         );
     }
 
@@ -2529,10 +2505,7 @@ mod tests {
         assert_eq!(turn.shown(), "名前は");
         assert_eq!(
             turn.outcome(),
-            Some(&Err(
-                "k3vn8rtc はコマンドの実行を許可されなかったため、返事を途中でやめました（q7xk2mvp）"
-                    .to_owned()
-            ))
+            Some(&Err(refused_command().headline("k3vn8rtc")))
         );
     }
 
@@ -2546,10 +2519,7 @@ mod tests {
         turn.line(&reply(4, json!({"stopReason": "cancelled"})));
         assert_eq!(
             turn.outcome(),
-            Some(&Err(
-                "k3vn8rtc はコマンドの実行を許可されなかったため、返事を途中でやめました（q7xk2mvp）"
-                    .to_owned()
-            ))
+            Some(&Err(refused_command().headline("k3vn8rtc")))
         );
     }
 
@@ -2561,10 +2531,7 @@ mod tests {
         turn.line(&reply(3, json!({"stopReason": "cancelled"})));
         assert_eq!(
             turn.outcome(),
-            Some(&Err(
-                "k3vn8rtc が理由を知らせずに返事を途中でやめました。もう一度送ってください"
-                    .to_owned()
-            ))
+            Some(&Err(Snag::NoReason.headline("k3vn8rtc")))
         );
     }
 
@@ -2585,9 +2552,7 @@ mod tests {
         empty.line(&reply(2, json!({"stopReason": "max_turn_requests"})));
         assert_eq!(
             empty.outcome(),
-            Some(&Err(
-                "k3vn8rtc が、答えを書く前に 1 回の長さの上限に達しました".to_owned()
-            ))
+            Some(&Err(Snag::OutputLimit.headline("k3vn8rtc")))
         );
     }
 
@@ -2599,7 +2564,7 @@ mod tests {
         auth.line(&json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "Authentication required"}}).to_string());
         assert_eq!(
             auth.outcome(),
-            Some(&Err("k3vn8rtc にサインインしていません。ターミナルで k3vn8rtc を開いてサインインしてください".to_owned()))
+            Some(&Err(Snag::SignedOut.headline("k3vn8rtc")))
         );
 
         let mut missing = Turn::reply(
@@ -2611,18 +2576,17 @@ mod tests {
             Vec::new(),
         );
         started(&mut missing);
+        let failed = missing.outcome().unwrap().as_ref().unwrap_err();
         assert!(
-            crate::brief(missing.outcome().unwrap().as_ref().unwrap_err())
-                .contains("p2wd7ksn というモデルがありません")
+            Snag::NoSuchModel("p2wd7ksn").shows("k3vn8rtc", failed),
+            "{failed}"
         );
 
         let mut old = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
         old.line(&reply(0, json!({"protocolVersion": 2})));
         assert_eq!(
             old.outcome(),
-            Some(&Err(
-                "k3vn8rtc の ACP のバージョン 2 には対応していません".to_owned()
-            ))
+            Some(&Err(Snag::Version("2").headline("k3vn8rtc")))
         );
 
         let mut refused = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
@@ -2630,7 +2594,7 @@ mod tests {
         refused.line(&reply(2, json!({"stopReason": "refusal"})));
         assert_eq!(
             refused.outcome(),
-            Some(&Err("k3vn8rtc が返事を断りました".to_owned()))
+            Some(&Err(Snag::Declined.headline("k3vn8rtc")))
         );
     }
 

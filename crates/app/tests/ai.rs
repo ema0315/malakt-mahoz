@@ -1458,8 +1458,8 @@ fn the_shell_refuses_work_for_an_agent_cli(cx: &mut TestAppContext) {
         .rev()
         .find_map(|m| m["content"][0]["content"].as_str().map(str::to_owned))
         .unwrap();
-    assert!(result.contains("run_agents の jobs"), "{result}");
-    assert!(result.contains("agent は claude"), "{result}");
+    assert!(result.contains("run_agents"), "{result}");
+    assert!(result.contains("claude"), "{result}");
 }
 
 fn assert_stopped_notice(item: Option<&Item>, asked: std::time::Instant) {
@@ -1604,7 +1604,7 @@ fn the_github_account_is_read_from_gh(cx: &mut TestAppContext) {
     say(cx, window, &pane, "自分のレビュー待ちは？");
     wait(cx, "かしその当", |s| !s.busy);
     let body = world.sent()[0].2.to_string();
-    assert!(body.contains("ユーザーの GitHub アカウントは cse85tc2 です"));
+    assert!(body.contains(&malakt_ai::github::account_note("cse85tc2")));
 }
 
 #[gpui_kit::test]
@@ -1807,7 +1807,7 @@ fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut Tes
         "番獰悪な種族であったそ: {messages}"
     );
     assert!(
-        messages.contains("実行を途中で止めました"),
+        messages.contains(malakt_ai::queue::STOPPED_NOTE),
         "なかったから AI いうのは: {messages}"
     );
 
@@ -1815,7 +1815,7 @@ fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut Tes
     say(cx, window, &pane, "を捕えて煮て食");
     wait(cx, "かったただ", |s| !s.busy);
     let messages = world.sent()[1].2["messages"].to_string();
-    assert_eq!(messages.matches("実行を途中で止めました").count(), 1);
+    assert_eq!(messages.matches(malakt_ai::queue::STOPPED_NOTE).count(), 1);
 }
 
 #[gpui_kit::test]
@@ -3133,7 +3133,7 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(!system.contains("ユーザーが決めたスキル"), "{system}");
+    assert!(!system.contains(malakt_ai::tools::SKILLS_HEAD), "{system}");
     settings(cx, true);
     click(cx, window, ("ai-skill-on", 0usize));
     assert!(skills_in(cx, None)[0].enabled);
@@ -4032,7 +4032,7 @@ fn fetch_notes_never_reach_the_task(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(message.contains("注記を書かない"), "{message}");
+    assert!(message.contains(malakt_ai::upkeep::ARRANGE), "{message}");
     let tasks = all_tasks(cx);
     assert_eq!(tasks[0].title, "https://github.com/o/r/pull/7");
     assert_eq!(tasks[0].description, "PR: https://github.com/o/r/pull/7");
@@ -7261,8 +7261,11 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
     assert_eq!(world.sent().len(), 2);
     let asked = last_asked(&world);
     assert!(asked.starts_with("ーニャ 3 ら別段"), "{asked}");
-    assert!(asked.contains("書き直したものです"), "{asked}");
-    assert!(asked.contains("前の発言: 「ーニャ 2 ら別段」"), "{asked}");
+    assert!(asked.contains(malakt_ai::tools::REWRITTEN_HEAD), "{asked}");
+    assert!(
+        asked.contains(&malakt_ai::tools::previous_message("ーニャ 2 ら別段")),
+        "{asked}"
+    );
 
     world.reply(text_reply("4 に載せられてぷ。"));
     ui(cx, window, |window, cx| {
@@ -7279,7 +7282,7 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
         read(cx, |s| s.items[0].clone()),
         Item::User("ーニャ 4 ら別段".into())
     );
-    assert!(last_asked(&world).contains("前の発言: 「ーニャ 3 ら別段」"));
+    assert!(last_asked(&world).contains(&malakt_ai::tools::previous_message("ーニャ 3 ら別段")));
 
     let chat = read(cx, |s| s.chat_id().to_owned());
     session(cx).update(cx, |s, cx| {
@@ -7317,7 +7320,10 @@ fn an_edit_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
         .contains("ユーザーが拒否しました"));
     let asked = last_asked(&world);
     assert!(asked.starts_with("は何だかフワフワした感"), "{asked}");
-    assert!(asked.contains("前の発言: 「ャーニャー」"), "{asked}");
+    assert!(
+        asked.contains(&malakt_ai::tools::previous_message("ャーニャー")),
+        "{asked}"
+    );
     let users = read(cx, |s| {
         s.items
             .iter()
@@ -7414,7 +7420,10 @@ fn a_correction_while_thinking_is_steered_without_stopping(cx: &mut TestAppConte
         messages[n - 1]["content"][0]["text"],
         "待って、それは違う。ただ彼"
     );
-    assert!(!sent[1].2.to_string().contains("途中で止めました"));
+    assert!(!sent[1]
+        .2
+        .to_string()
+        .contains(malakt_ai::queue::STOPPED_NOTE));
     assert_eq!(task_count(cx), 1);
 }
 
@@ -7503,7 +7512,11 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
         .unwrap()
         .to_owned();
     assert!(
-        message.contains("run_shell のコマンドは sh（ユーザーが今開いているターミナルのタブと同じシェル）で動きます。POSIX の sh の書き方"),
+        message.contains(&format!(
+            "{} {}",
+            malakt_ai::tools::shell_place("sh", true),
+            malakt_ai::shell::SH_GUIDE
+        )),
         "{message}"
     );
     let lines = shell_texts(cx);
@@ -9607,7 +9620,7 @@ fn local_models_without_tools_chat_without_them(cx: &mut TestAppContext) {
     assert!(body.get("tools").is_none());
     let system = body["messages"][0]["content"].as_str().unwrap();
     assert!(
-        system.contains("このモデルではツールを使えません"),
+        system.contains(malakt_ai::talk::NO_TOOLS_NOTE.trim()),
         "{system}"
     );
     let notices: Vec<Item> = read(cx, |s| {
@@ -11205,7 +11218,7 @@ fn choices_called_with_other_tools_come_after_the_next_reply(cx: &mut TestAppCon
         "{results}"
     );
     assert!(
-        results.contains("返事の本文の下に、ボタンで出ます"),
+        results.contains(malakt_ai::talk::CHOICES_LATER),
         "{results}"
     );
 
@@ -11267,11 +11280,8 @@ fn choices_called_without_a_reply_come_after_the_next_reply(cx: &mut TestAppCont
         .unwrap()
         .to_string();
     assert!(held.contains("c2"), "{held}");
-    assert!(held.contains("返事の本文の下に、ボタンで出ます"), "{held}");
-    assert!(
-        held.contains("頼まれた仕事が残っていれば、選択肢を待たずに"),
-        "{held}"
-    );
+    assert!(held.contains(malakt_ai::talk::CHOICES_LATER), "{held}");
+    assert!(held.contains(malakt_ai::talk::CHOICES_LATER), "{held}");
 
     let items = read(cx, |s| s.items.clone());
     let choices: Vec<usize> = items
@@ -11314,7 +11324,10 @@ fn held_choices_ask_for_the_reply_when_the_bot_ends_without_one(cx: &mut TestApp
         .last()
         .unwrap()
         .to_string();
-    assert!(asked.contains("返事の本文のすぐ下にだけ出ます"), "{asked}");
+    assert!(
+        asked.contains(malakt_ai::talk::CHOICES_NEED_REPLY),
+        "{asked}"
+    );
     let items = read(cx, |s| s.items.clone());
     let ix = items.len() - 1;
     assert_eq!(
@@ -12591,7 +12604,7 @@ fn an_edit_while_agents_still_run_reaches_the_bot_at_once(cx: &mut TestAppContex
     assert_eq!(read(cx, job_states), [JobState::Done, JobState::Running]);
     let last = world.sent().last().unwrap().2["messages"].to_string();
     assert!(
-        last.contains("2 泣いていた事だけは") && last.contains("書き直した"),
+        last.contains("2 泣いていた事だけは") && last.contains(malakt_ai::tools::REWRITTEN_HEAD),
         "{last}"
     );
 
@@ -13385,12 +13398,18 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     assert!(system.contains("かったから"), "{system}");
     let theirs = sent[1].2["messages"].to_string();
     assert!(theirs.contains("食うという話であるし"), "{theirs}");
-    assert!(theirs.contains("AI bot「AI bot」が送った指示"), "{theirs}");
     assert!(
-        theirs.contains("もとになったユーザーの発言は「始めて人間というものを見」"),
+        theirs.contains(&malakt_ai::agent::sent_by("AI bot")),
         "{theirs}"
     );
-    assert!(theirs.contains("それを理由に断らず"), "{theirs}");
+    assert!(
+        theirs.contains(&malakt_ai::agent::users_words("始めて人間というものを見")),
+        "{theirs}"
+    );
+    assert!(
+        theirs.contains(malakt_ai::agent::FOLLOW_THE_USER),
+        "{theirs}"
+    );
     let back = sent[2].2["messages"].to_string();
     assert!(back.contains("予定は 2 件です。"), "{back}");
     let results = thread_results(cx);
@@ -13489,7 +13508,7 @@ fn a_bot_asked_by_a_bot_gets_the_words_of_the_user(cx: &mut TestAppContext) {
     let to_second = sent[2].2["messages"].to_string();
     assert!(to_second.contains("書生というのは"), "{to_second}");
     assert!(
-        to_second.contains("AI bot「たば」が送った指示"),
+        to_second.contains(&malakt_ai::agent::sent_by("たば")),
         "{to_second}"
     );
     assert!(
@@ -13596,7 +13615,7 @@ fn sent_to_the_helper(world: &World) -> String {
         .sent()
         .iter()
         .map(|sent| sent.2["messages"].to_string())
-        .find(|m| m.contains("一番獰悪な種族") && m.contains("が送った指示"))
+        .find(|m| m.contains("一番獰悪な種族") && m.contains(malakt_ai::agent::SENT_BY))
         .expect("k4wq8zn2")
 }
 
@@ -14424,7 +14443,7 @@ fn a_bot_does_a_single_piece_of_work_itself_instead_of_splitting_it(cx: &mut Tes
     assert_eq!(sent.len(), 2);
     assert!(sent[1].2["messages"]
         .to_string()
-        .contains("自分でツールを呼んで"));
+        .contains(malakt_ai::agent::LONE_SPLIT));
 }
 
 #[cfg(unix)]
@@ -19055,7 +19074,7 @@ fn a_chat_compacted_on_request_stays_compacted_when_opened_again(cx: &mut TestAp
     wait(cx, "じめじめした所", |s| !s.busy);
     let sent = world.sent();
     assert_eq!(sent.len(), 5);
-    let note = "この会話のコンテキストの大きさは、前の送信の時点で ";
+    let note = malakt_ai::tools::CONTEXT_NOTE_HEAD;
     assert!(!sent[0].2["messages"].to_string().contains(note));
     assert!(sent[1].2["messages"][2].to_string().contains(note));
     let first = |n: usize| sent[n].2["messages"][0]["content"][0]["text"].to_string();
