@@ -251,6 +251,7 @@ extension Mobile {
     @Published var held: StopLook?
     @Published var lifted = false
     @Published var roll: Stop?
+    @Published var glide: Stop?
     let finger = LiftPoint()
     var slots: [Int: CGRect] = [:]
     private var grab: CGFloat = 0
@@ -356,6 +357,7 @@ final class DockHoldView: UIView, UIGestureRecognizerDelegate {
     var lift: Lift?
     var shown = true
     private(set) var press: UILongPressGestureRecognizer?
+    private(set) var slide: UIPanGestureRecognizer?
     private var waiting: DispatchWorkItem?
 
     override init(frame: CGRect) {
@@ -373,11 +375,44 @@ final class DockHoldView: UIView, UIGestureRecognizerDelegate {
         waiting = nil
         if let press { press.view?.removeGestureRecognizer(press) }
         press = nil
+        if let slide { slide.view?.removeGestureRecognizer(slide) }
+        slide = nil
+        if lift?.glide != nil { lift?.glide = nil }
         guard let next else { return }
         let made = UILongPressGestureRecognizer(target: self, action: #selector(moved))
         made.delegate = self
         next.addGestureRecognizer(made)
         press = made
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(slid))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        next.addGestureRecognizer(pan)
+        slide = pan
+    }
+
+    @objc private func slid(_ pan: UIPanGestureRecognizer) {
+        guard let m, let lift else { return }
+        let point = pan.location(in: nil)
+        switch pan.state {
+        case .began, .changed:
+            let under = bar.insetBy(dx: -24, dy: -24).contains(point) ? lift.slot(m, point.x, bar).map { m.stops[$0].stop } : nil
+            if under != lift.glide { lift.glide = under }
+        case .ended, .cancelled, .failed:
+            let next = lift.glide
+            lift.glide = nil
+            if pan.state == .ended, let next, next != m.stop(of: m.window) { m.stop(next, m.window) }
+        default: break
+        }
+    }
+
+    override func gestureRecognizerShouldBegin(_ first: UIGestureRecognizer) -> Bool {
+        guard let slide, first === slide else { return super.gestureRecognizerShouldBegin(first) }
+        let speed = slide.velocity(in: nil)
+        return abs(speed.x) > abs(speed.y)
+    }
+
+    func gestureRecognizer(_ first: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        first === slide && other.delegate is PullView
     }
 
     @objc private func moved(_ press: UILongPressGestureRecognizer) {
@@ -411,9 +446,11 @@ final class DockHoldView: UIView, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ first: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard shown, let m, let lift, let press, m.layers.stack.isEmpty else { return false }
+        guard shown, let m, let lift, m.layers.stack.isEmpty else { return false }
         let point = touch.location(in: nil)
-        guard bar.contains(point), !lift.onBadge(m, point, bar) else { return false }
+        guard bar.contains(point) else { return false }
+        if first === slide { return !m.rolls && !m.sorting && lift.held == nil && Dock.cramped(m.stops, bar.width) }
+        guard let press, !lift.onBadge(m, point, bar) else { return false }
         let middle = m.rolls && lift.slot(m, point.x, bar).map { $0 > 0 && $0 < m.stops.count - 1 } == true
         press.minimumPressDuration = !m.sorting ? 0.5 : middle ? 0.15 : 0
         return true
@@ -598,7 +635,7 @@ struct Dock: View {
         }
     }
 
-    private func cramped(_ all: [StopLook], _ width: CGFloat) -> Bool {
+    static func cramped(_ all: [StopLook], _ width: CGFloat) -> Bool {
         let room = (width - 8) / CGFloat(max(1, all.count)) - 2
         let font = UIFont.systemFont(ofSize: 10, weight: .medium)
         return all.contains { ($0.name as NSString).size(withAttributes: [.font: font]).width > room }
@@ -608,7 +645,7 @@ struct Dock: View {
         let on = m.stop(of: window)
         let all = m.stops
         let rolls = m.rolls
-        let drawing = rolls || m.sorting || lift.held != nil || cramped(all, width)
+        let drawing = rolls || m.sorting || lift.held != nil || Dock.cramped(all, width)
         if #available(iOS 26.0, *) {
             ZStack {
                 SystemStops(stops: rolls ? all.filter { $0.face == nil } : all, on: on, hidden: drawing, tint: C.primary, ink: C.foreground, deep: C.deep, now: { m.stop(of: window) }) { next in
@@ -699,7 +736,7 @@ private struct DrawnStops: View {
             } else { ForEach(stops, id: \.stop) { stop($0) } }
         }
         .padding(4)
-        .animation(Look.still ? nil : .spring(response: 0.35, dampingFraction: 0.75), value: on)
+        .animation(Look.still ? nil : .spring(response: 0.35, dampingFraction: 0.75), value: lift.glide ?? on)
         .onDisappear { lift.slots = [:] }
     }
 
@@ -735,7 +772,7 @@ private struct DrawnStops: View {
     }
 
     private func stop(_ look: StopLook) -> some View {
-        let chosen = look.stop == on && !sorting
+        let chosen = look.stop == (lift.glide ?? on) && !sorting
         let index = stops.firstIndex { $0.stop == look.stop } ?? 0
         return StopFace(look: look, color: chosen ? C.primary : C.foreground)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

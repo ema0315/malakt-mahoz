@@ -825,6 +825,36 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
+    func testTheChoiceFollowsTheFingerOverALongName() {
+        continueAfterFailure = true
+        launch()
+        guard wait("dock", 40, { dock.exists && pressable(dock) }) else { return }
+        choose("bot")
+        wait("bot") { thing("message").exists }
+        let name = "q7xk2mvp9dr4w8nz"
+        touch("fab")
+        wait("keyboard for the name") { keyboard.exists }
+        app.typeText(name + "\n")
+        wait("named bot") { !keyboard.exists && pressable(thing("fab")) }
+        touch("bot-pill")
+        touch("menu:下のタブに表示")
+        wait("closed menu") { !thing("menu:下のタブに表示").exists }
+        let stops = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dock:'"))
+        let long = stops.matching(NSPredicate(format: "label == %@", name)).firstMatch
+        guard wait("long name in the dock", 12, { long.exists && pressable(long) }) else { return }
+        let frames = stops.allElementsBoundByIndex.map(\.frame).sorted { $0.minX < $1.minX }
+        for (left, right) in zip(frames, frames.dropFirst()) { XCTAssertLessThanOrEqual(left.maxX, right.minX + 1, "stops overlap") }
+
+        let middle = CGVector(dx: 0.5, dy: 0.5)
+        let tasks = thing("dock:tasks").coordinate(withNormalizedOffset: middle)
+        long.coordinate(withNormalizedOffset: middle).press(forDuration: 0.02, thenDragTo: tasks, withVelocity: .default, thenHoldForDuration: 0)
+        wait("tasks by the slide") { thing("dock:tasks").isSelected && !thing("message").exists }
+        tasks.press(forDuration: 0.02, thenDragTo: long.coordinate(withNormalizedOffset: middle), withVelocity: .default, thenHoldForDuration: 0)
+        wait("bot by the slide") { long.isSelected && thing("message").exists }
+        XCTAssertFalse(thing("dock-done").exists, "a slide started the sorting")
+    }
+
+    @MainActor
     func testTheRowOfBotsRolls() {
         continueAfterFailure = true
         launch()
