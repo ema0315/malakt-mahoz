@@ -2729,7 +2729,7 @@ private let turnLimit = 120
     }
 
     private func press(_ section: String) async throws {
-        let leaving: Set<String> = ["lock-now", "lock:on"]
+        let leaving: Set<String> = ["lock-now", "lock:on", "app-version"]
         let below = Set(controls().compactMap(\.accessibilityIdentifier))
         func inside() -> [String] { controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) } }
         m.settings(section)
