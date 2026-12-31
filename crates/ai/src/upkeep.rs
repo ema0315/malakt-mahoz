@@ -16,14 +16,14 @@ const MAX_TRACK_CHARS: usize = 4000;
 pub const ARRANGE_PLACE: &str = "新しいタスクの整理（アプリが自動で始めました）";
 pub const TRACK_PLACE: &str = "コメントからの更新（アプリが自動で始めました）";
 
-const ARRANGE: &str = "（アプリからの自動のメッセージです）\n\
-    次のタスクが新しく作られたか、新しいリンクが書かれました。それぞれのタスクを update_task で整えてください。\n\
-    - タイトルは、中身が一目で分かる短い言葉にする。URL が入っているタイトルは、リンク先の題を元に付け直す（「〜のレビュー」のようにユーザーが書いた目的は残す）。\n\
-    - 説明には、リンクの URL と要点を書く。タスクの URL の欄にあるリンクは、説明に URL を書き写さず、要点だけを書く。ユーザーが書いた文は消さない。\n\
-    - 中身から分かる範囲で、優先度や期限を入れる。期限の時刻が分かるときは、時刻も入れる。\n\
-    - 直すところがなければ、何も変えない。\n\
-    - タスクを新しく作らない。消さない。\n\
-    - タイトルと説明には、タスクの中身だけを書く。読めなかったリンクや、確認できなかったことについての注記を書かない。\n";
+const ARRANGE: &str = "(Automatic message from the app)\n\
+    The following tasks were newly created or had a new link written. Tidy each with update_task.\n\
+    - Make the title a short phrase that shows the content at a glance. Retitle a title containing a URL from the title of the link target (keep the purpose the user wrote, such as 「〜のレビュー」).\n\
+    - Write the link URL and key points in the description. For links in the URL field of the task, do not copy the URL into the description; write only the key points. Do not erase text the user wrote.\n\
+    - Add priority and due date as far as the content shows. When the due time is known, add the time too.\n\
+    - If there is nothing to fix, change nothing.\n\
+    - Do not create new tasks. Do not delete.\n\
+    - Write only the content of the task in title and description, in the language of the user, normally Japanese. Do not add notes about links you could not read or things you could not confirm.\n";
 
 const TRACK: &str = "(Automatic message from the app)\nComments were written on the following tasks. Apply what can be read from the comments to each task with update_task.\n\
     - Estimate percent (progress, 0-100) from the flow of the description and comments. Change it only when you can tell how much of the work is done.\n\

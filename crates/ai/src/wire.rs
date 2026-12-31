@@ -1313,7 +1313,7 @@ pub fn failed_the_same_before(turns: &[Turn], call: &ToolCall, error: &str) -> b
 
 pub fn repeated_failure_note(name: &str) -> String {
     format!(
-        "\n\n同じ引数の {name} が、前にも同じエラーで失敗しています。同じ呼び出しを繰り返さず、エラーの文に合わせて引数を直してください。直せないときは、ツールを呼ぶのをやめて、できなかったことをユーザーに伝えてください。"
+        "\n\n{name} with the same arguments has already failed with the same error. Do not repeat the same call: fix the arguments according to the error message. If you cannot, stop calling the tool and tell the user what could not be done."
     )
 }
 
@@ -2428,6 +2428,6 @@ mod tests {
         assert!(!failed_the_same_before(&turns, &again, "h3nd8wzr"));
         let other = call("c", json!({"title": "名前は"}));
         assert!(!failed_the_same_before(&turns, &other, "q7xk2mvp"));
-        assert!(repeated_failure_note("create_task").contains("同じ引数の create_task"));
+        assert!(repeated_failure_note("create_task").contains("create_task"));
     }
 }

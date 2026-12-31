@@ -10148,7 +10148,10 @@ fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
     assert_eq!(items_here(cx, &here), before, "{spot:?}: 元の会話");
     assert_eq!(items_here(cx, &thread), 2, "{spot:?}");
     let sent = world.sent.lock().unwrap()[asked].to_string();
-    assert!(sent.contains("スレッドの元の発言"), "{spot:?}");
+    assert!(
+        sent.contains(malakt_ai::tools::THREAD_ROOT_HEAD),
+        "{spot:?}"
+    );
     assert!(sent.contains("名前はまだ無い"), "{spot:?}");
     let (thread_chat, bot) = shown_here(cx, &thread);
     assert_eq!(bot.as_ref(), Some(&world.a.id), "{spot:?}");
@@ -13041,7 +13044,8 @@ fn tells_the_bot_its_tool_failed_the_same_way_again_here(cx: &mut TestAppContext
             })
             .collect()
     };
-    let note = "同じ引数の create_task が、前にも同じエラーで失敗しています";
+    let note = malakt_ai::wire::repeated_failure_note("create_task");
+    let note = note.trim();
     assert_eq!(results.len(), 2, "{spot:?}: {results:?}");
     assert!(results[0].1 && results[1].1, "{spot:?}: {results:?}");
     assert!(!results[0].0.contains(note), "{spot:?}: {}", results[0].0);

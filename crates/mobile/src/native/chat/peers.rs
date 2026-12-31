@@ -376,7 +376,7 @@ mod tests {
             &talks,
             vec![call(wrong), call(args), "書生という人間".into()],
         );
-        assert!(last(&seen[1]).contains("「t6wy8k」との会話です"));
+        assert!(last(&seen[1]).contains(&peers::talk_with("t6wy8k")));
         let again = heard.recv().unwrap().1.to_string();
         assert!(again.contains("薄暗いじめじめ") && again.contains("ニャーニャー"));
         assert_eq!(done["history"][3]["chat"], chat);

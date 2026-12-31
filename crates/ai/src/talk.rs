@@ -31,12 +31,14 @@ pub use rooms::{
 };
 #[cfg(feature = "desktop")]
 pub use service::Service;
-pub use using::{interrupted, options, ToolState, Tools, CHOICE, REACT};
+pub use using::{
+    interrupted, options, ToolState, Tools, CHOICE, CHOICES_LATER, CHOICES_NEED_REPLY, REACT,
+};
 pub use work::is_worker_prompt;
 
 pub use seeing::asked_to_see;
 
-pub const NO_TOOLS_NOTE: &str = "\n\nこのモデルではツールを使えません。アプリの操作を頼まれたら、ユーザーが画面で操作する手順を短く伝えてください。";
+pub const NO_TOOLS_NOTE: &str = "\n\nThis model cannot use tools. When asked to operate the app, briefly tell the user the steps to do it on screen.";
 
 pub trait Line {
     fn endpoint(&self) -> Result<Endpoint, String>;

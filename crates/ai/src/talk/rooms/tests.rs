@@ -993,7 +993,7 @@ fn a_parallel_request_of_a_thread_tells_its_result_to_the_thread() {
     let thread = "t4hz9w";
     rooms.say(thread, BOT, message(SECOND), Some(of)).unwrap();
     until_in(&rooms, thread, |state| !state.writing.is_empty());
-    assert!(mock.sent()[1].contains("スレッドの元の発言"));
+    assert!(mock.sent()[1].contains(crate::tools::THREAD_ROOT_HEAD));
     mock.with(|world| world.route = Some(Ok("NEW")));
     rooms.say(thread, BOT, message(THIRD), None).unwrap();
     mock.answers(THIRD, reply("薄暗いじめじめした所", &[]));
