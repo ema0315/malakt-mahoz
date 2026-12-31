@@ -629,6 +629,8 @@ pub struct PartFrame {
     pub narrow: bool,
     pub menu_only: bool,
     pub panel_width: Option<Pixels>,
+    pub preview_fits: bool,
+    pub under_chat: Pixels,
 }
 
 pub struct MainView {

@@ -14635,6 +14635,20 @@ impl Render for MainView {
             self.detail.is_some() && !crate::theme::overlay(cx) && !self.artifacts_shown()
         });
         let list_width = own_width - beside.unwrap_or(px(0.));
+        let chat_width = self.ai_session.read(cx).chat_width;
+        let chat_over = px(chat_width.min(crate::ai::CHAT_MIN_WIDTH + 60.));
+        let own_right = self
+            .layout
+            .visible()
+            .into_iter()
+            .find(|(id, _)| *id == self.primary)
+            .map_or(1., |(_, rect)| rect.x + rect.w);
+        let under_chat = match ai_width {
+            None if ai.is_some() => (chat_over - main_width * (1. - own_right))
+                .max(px(0.))
+                .min(own_width),
+            _ => px(0.),
+        };
         let table = list_width >= px(880.) && !crate::theme::cards(cx);
         self.list_width = f32::from(list_width) / crate::UI_SCALE;
         self.ensure_plugin_views(table, cx);
@@ -14648,6 +14662,8 @@ impl Render for MainView {
             narrow: list_width < NARROW,
             menu_only: !side && sidebar,
             panel_width,
+            preview_fits: list_width - under_chat >= NARROW,
+            under_chat,
         };
         let main = self
             .parts
@@ -14673,7 +14689,6 @@ impl Render for MainView {
             self.parts.watch(&pane, cx);
         }
         self.watch_children(cx);
-        let chat_width = self.ai_session.read(cx).chat_width;
         let ai = ai.map(|ai| self.parts.view(ai, crate::part::full()));
         let (ai_beside, ai_over) = match ai_width {
             Some(w) => (ai.map(|ai| div().flex_none().h_full().w(w).child(ai)), None),
@@ -14685,7 +14700,7 @@ impl Render for MainView {
                         .top_0()
                         .bottom_0()
                         .right_0()
-                        .w(px(chat_width.min(crate::ai::CHAT_MIN_WIDTH + 60.)))
+                        .w(chat_over)
                         .max_w_full()
                         .child(ai)
                 }),

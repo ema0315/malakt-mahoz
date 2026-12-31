@@ -410,7 +410,7 @@ impl MainView {
 
     pub(crate) fn artifacts_page(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme().clone();
-        let beside = !self.frame.narrow;
+        let beside = self.frame.preview_fits;
         let listed = self.listed(cx);
         let selected = self.selected_in(&listed);
         let preview = match selected.filter(|_| beside) {
@@ -423,6 +423,7 @@ impl MainView {
         row()
             .id("artifacts-page")
             .size_full()
+            .when(beside, |d| d.pr(self.frame.under_chat))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.modal != Modal::Artifacts || event.keystroke.modifiers.modified() {
                     return;
