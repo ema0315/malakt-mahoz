@@ -4028,7 +4028,8 @@ fn keeps_the_counts_of_a_refused_wsl_beside_the_short_error_here(
     }
     let (error, kept) = told(cx);
     let error = error.unwrap_or_default();
-    assert!(error.ends_with("を起動できません"), "{spot:?} {error}");
+    let unstartable = malakt_ai::usage::Gap::Unstartable("").headline();
+    assert!(error.ends_with(&unstartable), "{spot:?} {error}");
     assert_eq!(kept.as_deref(), Some(note.as_str()), "{spot:?}");
     click_here(cx, &here, "ai-usage");
     wait_label_here(cx, &here, &error, false, spot);

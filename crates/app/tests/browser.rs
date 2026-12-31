@@ -20,6 +20,7 @@ use malakt_ai::shell::Spec;
 use malakt_ai::Provider;
 use malakt_core::{Store, TaskDraft};
 use malakt_mahoz::ai::{self, ShellPlace};
+use malakt_mahoz::artifact_list;
 use malakt_mahoz::browser::{self, Engine, Event, Factory, Setup, Shot, WindowHint, Zoom};
 use malakt_mahoz::download_rules::{self, Rules};
 use malakt_mahoz::downloads::{self, Note};
@@ -3708,8 +3709,10 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::ArtifactEdit);
         let error = v.error.clone().expect("前はまだ");
-        assert!(error.contains("中身"), "{error}");
-        assert!(error.contains("考もなかっ"), "{error}");
+        assert_eq!(
+            error.to_string(),
+            artifact_list::clashed_edit("考もなかっ", &[artifact_list::Field::Body])
+        );
     });
     assert_eq!(artifact_body(cx, &id).as_deref(), Some("<p>3</p>"));
     click(cx, window, "artifact-reload");
@@ -3736,7 +3739,10 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
     click(cx, window, "artifact-save");
     cx.update(|cx| {
         let error = view.read(cx).error.clone().expect("前はまだ");
-        assert!(error.contains("削除"), "{error}");
+        assert_eq!(
+            error.to_string(),
+            artifact_list::deleted_elsewhere("考もなかっ")
+        );
     });
     assert!(artifact_now(cx, &id).is_none());
 }
@@ -3802,7 +3808,8 @@ fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
     });
     ask(cx, &url, json!({"id": 4, "name": "list_tasks"}));
     let got = answers(&fake);
-    assert_eq!(got[2], "4, {\"error\":\"アプリがロックされています\"});");
+    let locked = malakt_ai::artifact::Barred::Locked.headline();
+    assert_eq!(got[2], format!("4, {{\"error\":\"{locked}\"}});"));
 }
 
 #[gpui_kit::test]
@@ -4510,7 +4517,7 @@ fn a_page_rewrites_what_is_wired_into_it_here(cx: &mut TestAppContext, spot: She
     assert!(
         refused["error"]
             .as_str()
-            .is_some_and(|e| e.contains("ほかの場所で書き換えられました")),
+            .is_some_and(|e| malakt_ai::artifact::Barred::Rewritten("w3n8c5rd").shows(e)),
         "{spot:?}: {refused}"
     );
     assert_eq!(reloads(&fake), 0, "{spot:?}");
@@ -8905,8 +8912,10 @@ fn the_artifact_title_changed_elsewhere_is_reported_and_read_again_on_save(
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::ArtifactEdit);
         let error = v.error.clone().expect("title conflict error");
-        assert!(error.contains("題名"), "{error}");
-        assert!(error.contains("w3n8c5rd"), "{error}");
+        assert_eq!(
+            error.to_string(),
+            artifact_list::clashed_edit("w3n8c5rd", &[artifact_list::Field::Title])
+        );
     });
     let kept = artifact_now(cx, &id).unwrap();
     assert_eq!(

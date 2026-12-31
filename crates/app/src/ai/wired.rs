@@ -754,7 +754,7 @@ impl Line for Wired {
                 live.read_with(cx, |s, _| s.model_label(&model))
                     .map_err(gone)
             })?;
-            return Err(say!("{label} はツールを使えないモデルなので、タスクを読み書きできません。ツールを使えるモデルを「設定」で選んでください", label));
+            return Err(super::no_tools(&label));
         }
         let ticket = match crate::warm::key(&endpoint.url, body) {
             Some(key) => self.ask(async move |_, config, cx| {
