@@ -13,6 +13,7 @@ const CHAT: &str = "ai.routine.chat.";
 const EXPECT: &str = "ai.expect.";
 const EXPECT_CHAT: &str = "ai.expect.chat.";
 const NOTHING: &str = "none";
+pub const ROUTING_SKILL: &str = "タスクの入れ先";
 
 fn found_work(mut expects: Vec<String>) -> Vec<String> {
     if expects.is_empty() {
@@ -342,13 +343,19 @@ impl Store {
     }
 
     pub fn expected_in(&self, chat: &str) -> Result<Vec<String>> {
-        match self.hooked_in(chat)? {
-            Some(routine) => self.expected(&routine),
+        let mut expected = match self.hooked_in(chat)? {
+            Some(routine) => self.expected(&routine)?,
             None => match self.expecting_in(chat)? {
-                Some((trigger, instruction)) => self.expected_for(trigger, &instruction),
-                None => Ok(Vec::new()),
+                Some((trigger, instruction)) => self.expected_for(trigger, &instruction)?,
+                None => Vec::new(),
             },
+        };
+        if expected.iter().any(|work| work == "tool:create_task") {
+            let skills = self.ai_skills(None)?.into_iter();
+            let routing = skills.filter(|skill| skill.name == ROUTING_SKILL);
+            expected.extend(routing.map(|skill| format!("skill:{}", skill.id)));
         }
+        Ok(expected)
     }
 
     pub fn learn_in(&mut self, chat: &str, operations: &[String]) -> Result<()> {
