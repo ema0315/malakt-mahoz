@@ -26125,3 +26125,79 @@ every_task_place!(
     every_task_place_counts_the_people_a_row_cannot_hold_here,
     counts_the_people_a_row_cannot_hold_here
 );
+
+#[gpui_kit::test]
+fn attachments_added_one_after_another_stay_after_reopening_and_go_one_at_a_time(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let task = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| s.add_task_in(None, "吾輩は猫である"))
+                .unwrap()
+        })
+    });
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["q7xk2mvp.zip", "w3nq8tdz.zip", "h6pv9sne.zip"];
+    let files = names.map(|name| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        path
+    });
+    let add = |cx: &mut TestAppContext, chosen: Vec<std::path::PathBuf>| {
+        click(cx, window, "att-add");
+        cx.simulate_path_prompt_response(move |_| Some(chosen));
+        cx.run_until_parked();
+    };
+    let attached = |cx: &mut TestAppContext| -> Vec<String> {
+        store(cx, |s| s.attachments(&task.id).unwrap())
+            .into_iter()
+            .map(|a| a.name)
+            .collect()
+    };
+    let opens = |cx: &mut TestAppContext, at: usize, name: &str| {
+        click(cx, window, ("att-open", at));
+        let opened = cx.opened_paths().pop().expect("吾輩は猫である");
+        assert_eq!(opened.file_name().unwrap(), name);
+        assert_eq!(std::fs::read_to_string(opened).unwrap(), name);
+    };
+    let reopen = |cx: &mut TestAppContext| {
+        click(cx, window, "close-panel");
+        click(cx, window, ("title", 0usize));
+    };
+
+    add(cx, files[..2].to_vec());
+    add(cx, files[2..].to_vec());
+    assert_eq!(attached(cx), names);
+    reopen(cx);
+    for (at, name) in names.iter().enumerate() {
+        opens(cx, at, name);
+    }
+    opens(cx, 0, names[0]);
+
+    let saved = dir.path().join("m2vx8rjd.zip");
+    click(cx, window, ("att-save", 2usize));
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert!(!saved.exists());
+    for (at, name) in [(2usize, names[2]), (0, names[0])] {
+        click(cx, window, ("att-save", at));
+        let to = saved.clone();
+        cx.simulate_new_path_selection(move |_| Some(to));
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), name);
+    }
+
+    click(cx, window, ("att-del", 1usize));
+    assert_eq!(attached(cx), [names[0], names[2]]);
+    opens(cx, 1, names[2]);
+    reopen(cx);
+    add(cx, files[1..2].to_vec());
+    assert_eq!(attached(cx), [names[0], names[2], names[1]]);
+    opens(cx, 2, names[1]);
+    assert!(files.iter().all(|f| f.is_file()));
+    cx.update(|cx| assert!(view.read(cx).error.is_none()));
+}
