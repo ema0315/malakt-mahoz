@@ -2913,12 +2913,15 @@ impl Session {
         let behind = self
             .background
             .iter()
+            .filter(|conv| conv.busy)
             .map(|conv| conv.bot.clone().filter(|_| conv.auto_mark.is_none()));
         let parallel = self
             .parallel
             .iter()
             .filter(|p| !p.done)
-            .map(|p| p.session.read(cx).bot.clone());
+            .map(|p| p.session.read(cx))
+            .filter(|p| p.busy)
+            .map(|p| p.bot.clone());
         let panes = self
             .guests
             .iter()
@@ -9808,6 +9811,12 @@ impl Session {
 
     pub fn chat_running(&self, id: &str) -> bool {
         self.background.iter().any(|conv| conv.conversation == id)
+    }
+
+    pub fn chat_working(&self, id: &str) -> bool {
+        self.background
+            .iter()
+            .any(|conv| conv.conversation == id && conv.busy)
     }
 
     pub fn running_behind(&self) -> usize {

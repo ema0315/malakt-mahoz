@@ -3648,7 +3648,7 @@ impl AiPane {
         for (ix, chat) in chats.into_iter().enumerate() {
             let (open, delete) = (chat.id.clone(), chat.id.clone());
             let active = session.chat_id() == chat.id;
-            let running = shared.chat_running(&chat.id)
+            let running = shared.chat_working(&chat.id)
                 || shared.pane_chat_busy(&chat.id, cx)
                 || (active && session.talking());
             list = list.child(
