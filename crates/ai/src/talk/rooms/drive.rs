@@ -969,6 +969,10 @@ impl Tools for Seat {
                 text = format!("{name}: {text}");
             }
         }
+        let new = self.surprise(call);
+        if !new.is_empty() {
+            text = format!("{}\n{text}", crate::advice::told(&new));
+        }
         let (_, asked) = self.permit(call);
         let question = Question {
             shown_in: screen.as_ref().unwrap_or(&self.chat),
@@ -976,12 +980,33 @@ impl Tools for Seat {
             tool: &call.name,
             text: &text,
             pc: pc.as_deref(),
-            once: permit::must_ask(&asked),
+            once: permit::must_ask(&asked) || !new.is_empty(),
         };
         self.inner.asked(&question, &|rooms| {
             let run = rooms.get(&self.chat).and_then(|room| room.run.as_ref());
             run.is_some_and(|run| run.serial == self.serial) && !self.stop.rung()
         })
+    }
+
+    fn surprise(&self, call: &ToolCall) -> Vec<String> {
+        let (run, asked) = self.permit(call);
+        if !run.hooked {
+            return Vec::new();
+        }
+        let screen = self.screen(&open(&self.inner.rooms));
+        let chats = std::iter::once(self.chat.clone()).chain(screen);
+        let expected = chats
+            .map(|chat| self.inner.host.expected(&chat))
+            .find(|expected| !expected.is_empty())
+            .unwrap_or_default();
+        crate::advice::surprise(&expected, &call.name, &call.args, asked.plugin_reads)
+    }
+
+    fn learn(&self, operations: &[String]) {
+        let screen = self.screen(&open(&self.inner.rooms));
+        for chat in std::iter::once(self.chat.clone()).chain(screen) {
+            self.inner.host.learn(&chat, operations);
+        }
     }
 
     fn run(&self, call: &ToolCall) -> Result<String, String> {

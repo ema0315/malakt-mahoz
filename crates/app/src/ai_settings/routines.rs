@@ -118,6 +118,7 @@ impl AiSettings {
 
     fn open_routine_now(&mut self, r: &Routine, window: &mut Window, cx: &mut Context<Self>) {
         self.routine_open = Some(r.id.clone());
+        self.write_routines(cx, |s| s.retry_advice(&r.id));
         self.session.update(cx, |s, cx| s.want_saved_models(cx));
         let (name, prompt) = (r.name.clone(), r.prompt.clone());
         self.routine_loaded = (name.clone(), prompt.clone());

@@ -552,9 +552,6 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             daily(s, &view::now(), v, &reach)
         }
         "routine" => {
-            if advise(s, &v, &agent) {
-                return Ok(json!({"changed":true}));
-            }
             crate::plugins::hand_task_events(s)?;
             watch_branches(s, &v)?;
             let now = view::now();
@@ -562,6 +559,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             let (r, asked) = match next {
                 Some(Next::Asked(r)) => (r, true),
                 Some(Next::Due(r)) => (r, false),
+                None if advise(s, &v, &agent) => return Ok(json!({"changed":true})),
                 None => return Ok(json!({})),
             };
             as_bot(&mut v, &r.bot_id)?;
@@ -575,6 +573,8 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
                     let workspace = r.workspace_id.as_deref();
                     let mut draft = open(s, &r.bot_id, chat, workspace, None)?;
                     draft["routine"] = json!(r.id);
+                    let chat = draft["id"].as_str().context(say!("会話を開けません"))?;
+                    lock::write_while_unlocked(s, |s| s.start_hooked(chat, &r.id))?;
                     draft["from"] = json!(r.title());
                     v.insert(HOOKED.into(), "true".into());
                     (draft, r.hooked_message(s)?)
