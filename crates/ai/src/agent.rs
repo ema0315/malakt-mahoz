@@ -295,6 +295,10 @@ pub fn shell_work_refusal(cli: Cli) -> String {
 
 pub const SKILLS_BRIEF_HEAD: &str = "[Skills set by the user]";
 
+pub fn handed_by(bot: &str) -> String {
+    format!("AI bot 「{bot}」")
+}
+
 pub fn instructions_head(bot: &str) -> String {
     format!("[Instructions of the user for the bot 「{bot}」]")
 }
@@ -305,8 +309,9 @@ pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {
         return String::new();
     }
     let mut text = format!(
-        "\n\n---\n(From the app) This job was handed over by the AI bot 「{bot}」 at the request of the user. \
-         Always follow what is below, both in how you work and in how you write the result. Write the result in the language of the user, normally Japanese."
+        "\n\n---\n(From the app) This job was handed over by the {} at the request of the user. \
+         Always follow what is below, both in how you work and in how you write the result. Write the result in the language of the user, normally Japanese.",
+        handed_by(bot)
     );
     if !instructions.is_empty() {
         text.push_str(&format!("\n\n{}\n{instructions}", instructions_head(bot)));
@@ -686,7 +691,7 @@ mod tests {
             "## Slack\nSlack CLI 輩はここで",
         );
         assert!(both.starts_with("\n\n---\n"), "{both}");
-        assert!(both.contains("AI bot「rwxwacxl」"), "{both}");
+        assert!(both.contains(&super::handed_by("rwxwacxl")), "{both}");
         assert!(
             both.contains(&format!(
                 "{}\n一番獰「に載せ」",

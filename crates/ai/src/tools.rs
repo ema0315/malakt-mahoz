@@ -4157,10 +4157,15 @@ pub fn save_dir() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(feature = "desktop")]
+fn with_wsl_form(folder: &str, wsl: &str) -> String {
+    format!("{folder} (from WSL: {wsl})")
+}
+
+#[cfg(feature = "desktop")]
 pub fn save_note(shell: &Shell, folder: &str) -> String {
     let place = match (shell, crate::stage::wsl_form(folder)) {
         (Shell::Wsl { .. }, Some(wsl)) => wsl,
-        (_, Some(wsl)) => format!("{folder} (from WSL: {wsl})"),
+        (_, Some(wsl)) => with_wsl_form(folder, &wsl),
         (_, None) => folder.to_owned(),
     };
     save_rule(&place)
@@ -4663,6 +4668,8 @@ pub fn app_prompt_with(known: impl Fn(&str) -> bool) -> String {
 
 const CLI_HEAD: &str = "How to use CLIs and bots";
 const BOT_HEAD: &str = "Rules for requests to other bots";
+pub const FRAME_RULE: &str =
+    "Pass a title or none in frame only when a skill or the user specifies it.";
 const ARTIFACT_HEAD: &str = "How to use artifacts";
 
 fn cli_guide() -> String {
@@ -4715,7 +4722,7 @@ fn artifact_guide() -> String {
         "{ARTIFACT_HEAD}\n\
          - {ARTIFACT_MAKE}\n\
          - Make things with different roles separately and connect them with frame and parts. Scripts can read and write with window.malakt.parts() and window.malakt.save().\n\
-         - For mostly text, write it into content with kind=markdown and leave the framework to automatic selection. Pass a title or none in frame only when a skill or the user specifies it. Tell the title of the resulting frame, ask options with ask_choice and follow next after the choice. Fix only the markdown of the part. Build a framework itself as html containing <malakt-slot name=\"main\"></malakt-slot>.\n\
+         - For mostly text, write it into content with kind=markdown and leave the framework to automatic selection. {FRAME_RULE} Tell the title of the resulting frame, ask options with ask_choice and follow next after the choice. Fix only the markdown of the part. Build a framework itself as html containing <malakt-slot name=\"main\"></malakt-slot>.\n\
          - {DIRECT_EDIT}"
     )
 }
@@ -7134,7 +7141,7 @@ mod tests {
             assert!(p["frame"]["description"].is_string(), "{}", tool.name);
             assert_eq!(p["parts"]["type"], "array", "{}", tool.name);
         }
-        assert!(told().contains("frame に"));
+        assert!(told().contains(super::FRAME_RULE));
     }
 
     #[test]
@@ -7266,7 +7273,10 @@ mod tests {
         let count = store.artifacts().unwrap().len();
         let missing = text("n4tb7xsc", json!("y9fz3wqd"));
         let refused = execute(&mut store, None, "create_artifact", &missing).unwrap_err();
-        assert_eq!(refused, super::no_framework("y9fz3wqd", "「q7xk2mvp」"));
+        assert_eq!(
+            refused,
+            super::no_framework("y9fz3wqd", &format!("「{long}」「q7xk2mvp」「h3nd8wzr」"))
+        );
         assert_eq!(store.artifacts().unwrap().len(), count);
         run(
             &mut store,
@@ -8532,8 +8542,9 @@ mod tests {
         );
         assert_eq!(
             save_note(&Shell::Cmd, folder),
-            save_rule(&format!(
-                "{folder}（WSL からは /mnt/c/q7xk2mvp/malakt-mahoz）"
+            save_rule(&super::with_wsl_form(
+                folder,
+                "/mnt/c/q7xk2mvp/malakt-mahoz"
             ))
         );
         assert_eq!(
