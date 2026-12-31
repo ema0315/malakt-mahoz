@@ -575,6 +575,8 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
                     let workspace = r.workspace_id.as_deref();
                     let mut draft = open(s, &r.bot_id, chat, workspace, None)?;
                     draft["routine"] = json!(r.id);
+                    let chat = draft["id"].as_str().context(say!("会話を開けません"))?;
+                    lock::write_while_unlocked(s, |s| s.start_hooked(chat, &r.id))?;
                     draft["from"] = json!(r.title());
                     v.insert(HOOKED.into(), "true".into());
                     (draft, r.hooked_message(s)?)

@@ -90,6 +90,21 @@ fn first_program(words: &[String]) -> Option<usize> {
     })
 }
 
+pub struct Started {
+    pub program: String,
+    pub words: Vec<String>,
+}
+
+pub fn started(line: &str) -> Vec<Started> {
+    let parts = parts(line).into_iter();
+    parts
+        .filter_map(|words| {
+            let program = program(&words[first_program(&words)?]);
+            Some(Started { program, words })
+        })
+        .collect()
+}
+
 pub fn deletes_files(line: &str) -> bool {
     parts(line).iter().any(|words| {
         let Some(start) = first_program(words) else {

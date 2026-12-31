@@ -7662,6 +7662,9 @@ impl Session {
             }),
             ..Default::default()
         };
+        self.db
+            .update(cx, |db, _| db.store.start_hooked(&chat, &routine.id))
+            .map_err(|e| e.to_string())?;
         let say =
             |s: &mut Session, cx: &mut Context<Session>| s.say_hooked(bot, message, choice, cx);
         let sent = if holder == cx.entity() {

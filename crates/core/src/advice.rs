@@ -4,6 +4,7 @@ use crate::routine::Routine;
 use crate::{Id, Result, Store};
 
 const KEY: &str = "ai.routine.advice.";
+const CHAT: &str = "ai.routine.chat.";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Kept {
@@ -124,6 +125,34 @@ impl Store {
             .unwrap_or_default())
     }
 
+    pub fn start_hooked(&mut self, chat: &str, routine: &str) -> Result<()> {
+        self.set_setting(&format!("{CHAT}{chat}"), Some(routine))
+    }
+
+    fn hooked_in(&self, chat: &str) -> Result<Option<Routine>> {
+        let id = self.setting(&format!("{CHAT}{chat}"))?;
+        Ok(id.and_then(|id| self.routine(&id).ok()))
+    }
+
+    pub fn expected_in(&self, chat: &str) -> Result<Vec<String>> {
+        match self.hooked_in(chat)? {
+            Some(routine) => self.expected(&routine),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn learn_in(&mut self, chat: &str, operations: &[String]) -> Result<()> {
+        let Some(routine) = self.hooked_in(chat)? else {
+            return Ok(());
+        };
+        let of = basis(&routine)?;
+        let Some(mut kept) = self.kept_advice(&routine.id)?.filter(|kept| kept.of == of) else {
+            return Ok(());
+        };
+        kept.expects.extend_from_slice(operations);
+        self.keep_advice(&routine.id, &kept)
+    }
+
     pub fn advice(&self, r: &Routine) -> Result<Option<Advice>> {
         if !r.hook {
             return Ok(None);
@@ -240,6 +269,22 @@ mod tests {
         assert_eq!(s.expected(&now).unwrap(), ["tool:create_task"]);
         assert!(s.advice(&now).unwrap().is_none());
         assert!(s.claim_advice().unwrap().is_none());
+    }
+
+    #[test]
+    fn what_a_person_allows_in_a_webhook_chat_joins_the_expected_work() {
+        let mut s = Store::open_in_memory().unwrap();
+        let r = hooked(&mut s);
+        s.claim_advice().unwrap();
+        s.advised(&r, found()).unwrap();
+        assert!(s.expected_in("t4hz9w").unwrap().is_empty());
+        s.start_hooked("t4hz9w", &r.id).unwrap();
+        assert_eq!(s.expected_in("t4hz9w").unwrap(), ["tool:create_task"]);
+        s.learn_in("t4hz9w", &["program:gh".into()]).unwrap();
+        assert_eq!(
+            s.expected_in("t4hz9w").unwrap(),
+            ["tool:create_task", "program:gh"]
+        );
     }
 
     #[test]

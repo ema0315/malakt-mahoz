@@ -478,6 +478,25 @@ impl Host for Desk {
         Ok(Coordinator { model, line })
     }
 
+    fn expected(&self, chat: &str) -> Vec<String> {
+        let chat = chat.to_owned();
+        let told = self.of_session(move |s, cx| s.db.read(cx).store.expected_in(&chat).ok());
+        told.ok().flatten().unwrap_or_default()
+    }
+
+    fn learn(&self, chat: &str, operations: &[String]) {
+        let (chat, operations) = (chat.to_owned(), operations.to_vec());
+        let learnt = self.of_session(move |s, cx| {
+            let learnt =
+                s.db.update(cx, |db, _| db.store.learn_in(&chat, &operations));
+            if let Err(e) = learnt {
+                s.error = Some(e.to_string().into());
+                cx.notify();
+            }
+        });
+        drop(learnt);
+    }
+
     fn splits(&self, chat: &str, _: &str) -> bool {
         !open(&self.whole).contains(chat)
     }
