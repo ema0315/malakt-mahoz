@@ -14359,7 +14359,7 @@ impl MainView {
         })
     }
 
-    fn frame_open(&self) -> bool {
+    pub(crate) fn frame_open(&self) -> bool {
         self.modal != Modal::None
             || self.sub_modal.is_some()
             || self.detail.is_some()

@@ -1680,8 +1680,17 @@ impl MainView {
         Self::start_timing_clock(cx);
         this._subscriptions
             .push(cx.on_focus_lost(window, |this, window, cx| {
-                if !this.embedded {
-                    this.focus.focus(window, cx);
+                if this.embedded {
+                    return;
+                }
+                let chat = this.hosted.clone().filter(|pane| {
+                    pane.read(cx).mode == PaneMode::ChatWindow
+                        && !this.frame_open()
+                        && this.unlocked(cx)
+                });
+                match chat {
+                    Some(chat) => chat.update(cx, |chat, cx| chat.focus_shown_pane(window, cx)),
+                    None => this.focus.focus(window, cx),
                 }
             }));
         this.load_sidebar_width(cx);
