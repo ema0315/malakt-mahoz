@@ -1120,7 +1120,15 @@ fn a_call_that_widens_what_runs_alone_is_asked_even_after_always() {
 #[test]
 fn a_terminal_the_user_opened_is_asked_even_after_always() {
     let (rooms, mock, _) = rooms();
-    let send = || reply("", &[(tools::TERMINAL, json!({"action": "send", "id": 7}))]);
+    let send = || {
+        reply(
+            "",
+            &[(
+                tools::TERMINAL,
+                json!({"action": "send", "id": 7, "explain": "h4n8wz"}),
+            )],
+        )
+    };
     mock.answers(FIRST, send());
     say(&rooms, FIRST);
     let first = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
@@ -1650,7 +1658,7 @@ fn a_hooked_request_asks_its_commands_every_time_and_is_saved_while_it_waits() {
         }),
         ..message(FIRST)
     };
-    let command = json!({"command": "h3nq8w"});
+    let command = json!({"command": "h3nq8w", "explain": "h4n8wz"});
     mock.answers(FIRST, reply("", &[(tools::RUN_SHELL, command)]));
     rooms.say(CHAT, BOT, sent, None).unwrap();
     let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();

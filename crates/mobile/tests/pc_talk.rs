@@ -160,12 +160,8 @@ fn delegate(tools: &[&str]) -> Value {
     json!({"tool": "delegate", "args": {"tools": tools}})
 }
 
-fn unexplained(command: &str) -> String {
-    format!("解説がありません。コマンドの内容が分からないときは拒否してください。\n\n{command}")
-}
-
 fn shell(command: &str) -> Value {
-    json!({"tool": "run_shell", "args": {"command": command}})
+    json!({"tool": "run_shell", "args": {"command": command, "explain": "q7xk2mvp"}})
 }
 
 fn terminal(args: Value) -> Value {
@@ -242,23 +238,35 @@ fn a_bot_runs_commands_on_the_pc_one_after_another_once_they_are_allowed() {
             shell("git status"),
             json!(["薄暗いじめじめ", shell("gh pr list")]),
             json!(["ニャーニャー", shell("git log")]),
-            terminal(json!({"action": "open", "command": "claude"})),
+            terminal(json!({"action": "open", "command": "claude", "explain": "q7xk2mvp"})),
             terminal(json!({"action": "list"})),
             json!("書生という人間"),
         ],
     );
     let asked = user.join().unwrap();
-    assert_eq!(asked[0]["text"], unexplained("git status"));
+    let text = asked[0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("q7xk2mvp") && text.ends_with("git status"),
+        "{text}"
+    );
     assert_eq!(asked[0]["pc"], "p7a2b4");
-    assert_eq!(asked[1]["text"], unexplained("gh pr list"));
-    assert_eq!(asked[2]["text"], unexplained("ターミナルを開く: claude"));
+    let text = asked[1]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("q7xk2mvp") && text.ends_with("gh pr list"),
+        "{text}"
+    );
+    let text = asked[2]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("q7xk2mvp") && text.ends_with("ターミナルを開く: claude"),
+        "{text}"
+    );
     let ran: Vec<Value> = room.ran().iter().map(|ask| ask["args"].clone()).collect();
     assert_eq!(
         ran,
         [
-            json!({"command": "git status"}),
-            json!({"command": "gh pr list"}),
-            json!({"command": "git log"}),
+            json!({"command": "git status", "explain": "q7xk2mvp"}),
+            json!({"command": "gh pr list", "explain": "q7xk2mvp"}),
+            json!({"command": "git log", "explain": "q7xk2mvp"}),
             json!({"action": "list"}),
         ]
     );
