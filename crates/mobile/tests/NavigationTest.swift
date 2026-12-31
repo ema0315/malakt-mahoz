@@ -755,7 +755,7 @@ private let turnLimit = 120
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
             ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft),
-            ("task from start to end", taskFromStartToEnd), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow),
+            ("task from start to end", taskFromStartToEnd), ("parts of a task", partsOfATask), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
             ("hidden column", hiddenColumn), ("resolved review", resolvedReview), ("list search", listSearch), ("stats", statsPage),
             ("pane in this window", paneHere), ("pane of the chats", paneChats), ("picture of a shake", shaken),
@@ -5935,6 +5935,80 @@ private let turnLimit = 120
                 let other = await idOf(names[1])
                 check(other == ids[1] && shows("task:" + ids[1]), "other task kept")
             }
+        }
+    }
+
+    private func commented(_ id: String, _ body: String) async -> String {
+        await sheet(id).rows("timeline").first { $0.text("body") == body }?.selfID ?? ""
+    }
+
+    private func workspaceOf(_ id: String) async -> String { (try? await m.send(native("edit", ["kind": "task", "id": id])))?.obj("values").text("workspace") ?? "" }
+
+    private func partsOfATask() async throws {
+        let other = try await act("new_workspace").selfID
+        try await act("rename_workspace", ["id": other, "text": "s6pj2w"])
+        _ = try await workspaceShown("h3qd7m")
+        let ids = [await writtenInTheList("b6wt2k"), await writtenInTheList("n5rj8c")]
+        let id = ids[0]
+        m.window.go(Place("list", "all"))
+        await wait("every task") { shows("task:" + id) }
+        await openTask(id)
+        await enter("composer", "w8kd3n")
+        await tap("comment-send")
+        await wait("comment") { await !commented(id, "w8kd3n").isEmpty }
+        let comment = await commented(id, "w8kd3n")
+        await tap("bubble:" + comment)
+        await tap("編集")
+        func editor() -> UITextView? {
+            views(window).compactMap { $0 as? UITextView }.first { $0.text == "w8kd3n" && tagged($0.accessibilityIdentifier, "composer") }
+        }
+        await wait("editor of the comment") { editor() != nil }
+        if let view = editor() {
+            view.becomeFirstResponder()
+            view.text = "j2vc9t"
+            view.delegate?.textViewDidChange?(view)
+            await settle()
+        }
+        await tap("edit-save")
+        await wait("edited comment") { await commented(id, "j2vc9t") == comment }
+        await tap("bubble:" + comment)
+        await tap("削除")
+        await wait("deleted comment") { await commented(id, "j2vc9t").isEmpty }
+
+        await enter("subtask-input", "r4mz7q", done: true)
+        await wait("subtask") { await sheet(id).obj("subtasks").rows("rows").first?.text("title") == "r4mz7q" }
+        let sub = await sheet(id).obj("subtasks").rows("rows").first?.selfID ?? ""
+        await tap("subtask:" + sub)
+        await wait("page of the subtask") { m.window.task == sub }
+        await tap("detail-close")
+        await openTask(id)
+
+        await enter("label-input", "k9tq4z", done: true)
+        await wait("label") { button("unlabel:k9tq4z") != nil }
+        await tap("unlabel:k9tq4z")
+        await wait("label taken off") { button("unlabel:k9tq4z") == nil }
+
+        await tap("URL を追加")
+        await enter("url-input", "https://q7xk2mvp.example/x2hv7c", done: true)
+        await wait("URL") { await !sheet(id).rows("urls").isEmpty }
+        let label = await sheet(id).rows("urls").first?.text("label") ?? ""
+        await tap("unlink:" + label)
+        await wait("URL taken off") { await sheet(id).rows("urls").isEmpty }
+        await tap("detail-close")
+
+        for one in ids { await tap("pick:" + one) }
+        await tap("移動")
+        await tap("place:" + other)
+        await wait("both moved") {
+            let places = [await workspaceOf(ids[0]), await workspaceOf(ids[1])]
+            return places == [other, other] && m.window.picked.isEmpty
+        }
+        for one in ids { await tap("pick:" + one) }
+        await tap("削除")
+        await tap("confirm")
+        await wait("both deleted") {
+            let left = [await idOf("b6wt2k"), await idOf("n5rj8c")]
+            return left == ["", ""] && m.window.picked.isEmpty
         }
     }
 
