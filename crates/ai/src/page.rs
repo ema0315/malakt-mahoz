@@ -56,11 +56,46 @@ const FORGE_SCRIPT: &str = r##"(() => {
 
 const SIGN_IN_PATHS: [&str; 4] = ["/users/sign_in", "/user/login", "/login", "/session"];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Miss<'a> {
+    SignedOut(&'a str),
+    Empty(&'a str),
+    GithubElsewhere(&'a str),
+    GithubGone(&'a str),
+    SlackSignedOut,
+    SlackElsewhere,
+    SlackOffline,
+    SlackScript,
+    SlackUnreadable,
+}
+
+impl Miss<'_> {
+    pub fn headline(self) -> String {
+        match self {
+            Self::SignedOut(name) => {
+                say!("アプリ内ブラウザで {name} にログインしていません", name)
+            }
+            Self::Empty(name) => say!("{name} のページに文字がありませんでした", name),
+            Self::GithubElsewhere(url) => say!("GitHub ではないページに移りました: {url}", url),
+            Self::GithubGone(url) => say!("GitHub にページがありませんでした: {url}", url),
+            Self::SlackSignedOut => say!("アプリ内ブラウザで Slack にログインしてください").into(),
+            Self::SlackElsewhere => say!("Slack ではないページに移りました").into(),
+            Self::SlackOffline => say!("Slack に接続できませんでした").into(),
+            Self::SlackScript => say!("Slack を読むスクリプトが失敗しました").into(),
+            Self::SlackUnreadable => say!("Slack の返事を読めませんでした").into(),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error) == self.headline()
+    }
+}
+
 pub fn forge_text(link: &forge::Link, page: &Value) -> Result<String, String> {
     let text = |key: &str| page.get(key).and_then(Value::as_str).unwrap_or_default();
     let (url, title, body) = (text("url"), text("title"), text("text").trim());
     let name = link.service.name();
-    let signed_out = say!("アプリ内ブラウザで {name} にログインしていません", name);
+    let signed_out = Miss::SignedOut(name).headline();
     let host = |u: &str| {
         u.split_once("://")
             .map(|(_, rest)| {
@@ -83,7 +118,7 @@ pub fn forge_text(link: &forge::Link, page: &Value) -> Result<String, String> {
         return Err(signed_out);
     }
     if body.is_empty() {
-        return Err(say!("{name} のページに文字がありませんでした", name));
+        return Err(Miss::Empty(name).headline());
     }
     let total = body.chars().count();
     let mut out = format!("{title}\n{url}\n\n");
@@ -154,28 +189,22 @@ pub fn github_text(link: &github::Link, page: &Value) -> Result<String, String> 
         .strip_prefix("https://github.com")
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let signed_out = say!(
-        "アプリ内ブラウザで {name} にログインしていません",
-        name = "GitHub"
-    );
+    let signed_out = Miss::SignedOut("GitHub").headline();
     if !url.starts_with("https://github.com/") {
-        return Err(say!("GitHub ではないページに移りました: {url}", url));
+        return Err(Miss::GithubElsewhere(url).headline());
     }
     if path.starts_with("/login") || path.starts_with("/session") {
         return Err(signed_out);
     }
     if title.starts_with("Page not found") {
         return Err(if signed_in {
-            say!("GitHub にページがありませんでした: {url}", url = link.url())
+            Miss::GithubGone(&link.url()).headline()
         } else {
             signed_out
         });
     }
     if body.is_empty() {
-        return Err(say!(
-            "{name} のページに文字がありませんでした",
-            name = "GitHub"
-        ));
+        return Err(Miss::Empty("GitHub").headline());
     }
     let total = body.chars().count();
     let mut out = format!("{title}\n{url}\n\n");
@@ -198,24 +227,19 @@ pub fn slack_text(
         "" => {}
         "signed_out" => {
             return Err(crate::fault(
-                say!("アプリ内ブラウザで Slack にログインしてください"),
+                &Miss::SlackSignedOut.headline(),
                 say!(
                     "アプリ内ブラウザで {name} にログインしていません",
                     name = link.host
                 ),
             ))
         }
-        "moved" => {
-            return Err(crate::fault(
-                say!("Slack ではないページに移りました"),
-                text("url"),
-            ))
-        }
-        "network" => return Err(say!("Slack に接続できませんでした").into()),
-        _ => return Err(say!("Slack を読むスクリプトが失敗しました").into()),
+        "moved" => return Err(crate::fault(&Miss::SlackElsewhere.headline(), text("url"))),
+        "network" => return Err(Miss::SlackOffline.headline()),
+        _ => return Err(Miss::SlackScript.headline()),
     }
     let body = text("body");
-    slack::reply_in(body).ok_or(say!("Slack の返事を読めませんでした"))?;
+    slack::reply_in(body).ok_or(Miss::SlackUnreadable.headline())?;
     link.format_response(body, time)
 }
 
@@ -249,23 +273,19 @@ mod tests {
             ok,
             "な種族であっ\nhttps://gitlab.com/v45vilpg/app/-/issues/12\n\n本文"
         );
-        assert_eq!(
-            forge_text(&link, &page("https://gitlab.com/users/sign_in", "ログイン")).unwrap_err(),
-            "アプリ内ブラウザで GitLab にログインしていません"
-        );
+        let error =
+            forge_text(&link, &page("https://gitlab.com/users/sign_in", "ログイン")).unwrap_err();
+        assert!(Miss::SignedOut("GitLab").shows(&error), "{error}");
         let bitbucket = forge::parse_link("https://bitbucket.org/w/r/pull-requests/1").unwrap();
-        assert_eq!(
-            forge_text(&bitbucket, &page("https://id.atlassian.com/login", "x")).unwrap_err(),
-            "アプリ内ブラウザで Bitbucket にログインしていません"
-        );
-        assert_eq!(
-            forge_text(
-                &link,
-                &page("https://gitlab.com/v45vilpg/app/-/issues/12", "")
-            )
-            .unwrap_err(),
-            "GitLab のページに文字がありませんでした"
-        );
+        let error =
+            forge_text(&bitbucket, &page("https://id.atlassian.com/login", "x")).unwrap_err();
+        assert!(Miss::SignedOut("Bitbucket").shows(&error), "{error}");
+        let error = forge_text(
+            &link,
+            &page("https://gitlab.com/v45vilpg/app/-/issues/12", ""),
+        )
+        .unwrap_err();
+        assert!(Miss::Empty("GitLab").shows(&error), "{error}");
     }
 
     #[test]
@@ -311,23 +331,17 @@ mod tests {
     fn slack_failures_say_what_is_missing() {
         let link = slack_link();
         let fail = |page: Value| slack_text(&link, &page, |_| String::new()).unwrap_err();
-        assert_eq!(
-            fail(json!({"done": true, "error": "signed_out"})),
-            "アプリ内ブラウザで Slack にログインしてください\nアプリ内ブラウザで t54mo7v4.slack.com にログインしていません"
-        );
-        assert_eq!(
-            fail(json!({"done": true, "error": "network"})),
-            "Slack に接続できませんでした"
-        );
+        let error = fail(json!({"done": true, "error": "signed_out"}));
+        assert!(Miss::SlackSignedOut.shows(&error), "{error}");
+        assert!(error.contains("t54mo7v4.slack.com"), "{error}");
+        let error = fail(json!({"done": true, "error": "network"}));
+        assert!(Miss::SlackOffline.shows(&error), "{error}");
         let refused = json!({"ok": false, "error": "channel_not_found"}).to_string();
-        assert_eq!(
-            fail(json!({"done": true, "body": refused})),
-            "Slack のチャンネルが見つかりません\nSlack が断りました: channel_not_found"
-        );
-        assert_eq!(
-            fail(json!({"done": true, "body": "<html>"})),
-            "Slack の返事を読めませんでした"
-        );
+        let error = fail(json!({"done": true, "body": refused}));
+        assert!(slack::Setback::NoChannel.shows(&error), "{error}");
+        assert!(error.ends_with("channel_not_found"), "{error}");
+        let error = fail(json!({"done": true, "body": "<html>"}));
+        assert!(Miss::SlackUnreadable.shows(&error), "{error}");
     }
 
     #[test]
@@ -366,28 +380,26 @@ mod tests {
     fn github_failures_say_what_is_missing() {
         let link = github_link();
         let page = |url: &str, title: &str, signed_in: bool| json!({"done": true, "url": url, "title": title, "signedIn": signed_in, "text": "x"});
-        let signed_out = "アプリ内ブラウザで GitHub にログインしていません";
+        let signed_out = Miss::SignedOut("GitHub").headline();
         assert_eq!(
             github_text(
                 &link,
                 &page("https://github.com/login?return_to=x", "Sign in", false)
             ),
-            Err(signed_out.to_owned())
+            Err(signed_out.clone())
         );
         assert_eq!(
             github_text(&link, &page(&link.url(), "Page not found · GitHub", false)),
-            Err(signed_out.to_owned())
+            Err(signed_out)
         );
         assert_eq!(
             github_text(&link, &page(&link.url(), "Page not found · GitHub", true)),
-            Err(
-                "GitHub にページがありませんでした: https://github.com/v45vilpg/app/issues/12"
-                    .to_owned()
-            )
+            Err(Miss::GithubGone(&link.url()).headline())
         );
+        let elsewhere = "https://ij8nrifm.example/";
         assert_eq!(
-            github_text(&link, &page("https://ij8nrifm.example/", "x", false)),
-            Err("GitHub ではないページに移りました: https://ij8nrifm.example/".to_owned())
+            github_text(&link, &page(elsewhere, "x", false)),
+            Err(Miss::GithubElsewhere(elsewhere).headline())
         );
     }
 

@@ -830,6 +830,30 @@ pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, 
     Ok(models)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsent<'a> {
+    NoEffort(&'a str),
+    CommandOnly(&'a str),
+    NoModel(&'a str),
+}
+
+impl Unsent<'_> {
+    pub fn headline(self) -> String {
+        match self {
+            Self::NoEffort(model) => say!(
+                "{model} は effort を指定できません。effort を「標準」にしてください",
+                model
+            ),
+            Self::CommandOnly(name) => say!("{name} は ACP のコマンドで呼び出します", name),
+            Self::NoModel(name) => say!("{name} のモデルを選んでください", name),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error) == self.headline()
+    }
+}
+
 pub fn opencode_endpoint(
     catalog: &[CatalogModel],
     model: &str,
@@ -846,10 +870,7 @@ pub fn opencode_endpoint(
     if let Some(effort) = effort.wire() {
         if !entry.efforts.iter().any(|e| e == effort) {
             return Err(if entry.efforts.is_empty() {
-                say!(
-                    "{model} は effort を指定できません。effort を「標準」にしてください",
-                    model
-                )
+                Unsent::NoEffort(model).headline()
             } else {
                 say!(
                     "{model} で選べる effort は {efforts} です。effort を選び直してください",
@@ -935,15 +956,10 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
                         format!("{}/models/{model}:generateContent", compat.base),
                     )
                 }
-                Shape::Acp => {
-                    return Err(say!(
-                        "{name} は ACP のコマンドで呼び出します",
-                        name = compat.name
-                    ))
-                }
+                Shape::Acp => return Err(Unsent::CommandOnly(compat.name).headline()),
             };
             if model.is_empty() {
-                return Err(say!("{name} のモデルを選んでください", name = compat.name));
+                return Err(Unsent::NoModel(compat.name).headline());
             }
             Ok(Endpoint {
                 wire,
@@ -1105,7 +1121,9 @@ mod tests {
         );
         assert_eq!(sent.headers, vec![("authorization", "Bearer k".into())]);
         assert!(gemini.needs_key() && !gemini.is_custom());
-        assert!(endpoint(gemini, "", "k").unwrap_err().contains("モデル"));
+        let error = endpoint(gemini, "", "k").unwrap_err();
+        let name = gemini.compat().unwrap().name;
+        assert!(Unsent::NoModel(name).shows(&error), "{error}");
 
         let custom = Provider::Compat(Compat::custom(
             3,
@@ -1303,7 +1321,8 @@ mod tests {
         assert!(fail("kimi-k9", Effort::Default).contains("kimi-k9"));
         assert!(fail("gemini-4-argon", Effort::Default).contains("gemini-4-argon"));
         assert!(fail("glm-5.3", Effort::Medium).contains("low / high / max"));
-        assert!(fail("gpt-6-luna", Effort::Low).contains("標準"));
+        let error = fail("gpt-6-luna", Effort::Low);
+        assert!(Unsent::NoEffort("gpt-6-luna").shows(&error), "{error}");
     }
 
     #[test]
@@ -1571,9 +1590,9 @@ mod tests {
         assert_eq!(agents.len(), Compat::AGENTS.len());
         for agent in &agents {
             assert!(!agent.needs_key() && agent.runs_cli() && agent.supports_effort());
-            assert!(endpoint(*agent, "", "")
-                .unwrap_err()
-                .contains("ACP のコマンド"));
+            let error = endpoint(*agent, "", "").unwrap_err();
+            let name = agent.compat().unwrap().name;
+            assert!(Unsent::CommandOnly(name).shows(&error), "{error}");
         }
         assert!(Provider::Cursor.runs_cli() && !Provider::Claude.runs_cli());
         let custom = Provider::Compat(Compat::custom(

@@ -3,6 +3,7 @@ pub mod acp;
 pub mod acp_options;
 #[cfg(feature = "desktop")]
 pub mod acp_tools;
+#[cfg(feature = "desktop")]
 mod acp_trouble;
 pub mod advice;
 #[cfg(feature = "desktop")]
