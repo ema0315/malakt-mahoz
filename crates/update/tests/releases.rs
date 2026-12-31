@@ -163,6 +163,31 @@ fn a_newer_release_is_downloaded_checked_and_unpacked() {
 }
 
 #[test]
+fn an_archive_larger_than_a_megabyte_is_downloaded_whole() {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let binary: Vec<u8> = std::iter::repeat_with(|| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed.to_le_bytes()
+    })
+    .take(256 * 1024)
+    .flatten()
+    .collect();
+    let data = tar_gz(&[(
+        "malakt-mahoz-v0.2.0-linux-x86_64/malakt-mahoz",
+        &binary,
+        0o755,
+    )]);
+    assert!(data.len() > 2 * 1024 * 1024 - 1024);
+    let source = release_server("0.2.0", LINUX, data, None);
+    let release = latest(&source, "0.1.0", "linux-x86_64").unwrap().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let got = stage(&release, &root.path().join("update")).unwrap();
+    assert!(std::fs::read(&got.payload).unwrap() == binary);
+}
+
+#[test]
 fn checking_stages_once_and_then_reuses_what_is_there() {
     let source = release_server("0.2.0", LINUX, linux_archive(), None);
     let root = tempfile::tempdir().unwrap();

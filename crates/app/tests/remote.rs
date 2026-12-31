@@ -4978,6 +4978,40 @@ fn the_shells_and_the_server_of_the_pc_are_chosen_from_the_phone(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn the_github_account_of_the_pc_is_read_from_the_phone(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
+    malakt_core::lock::enable(&mut store).unwrap();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        cx.set_global(Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])])));
+        let config = AiConfig {
+            keys: signed_in(),
+            probe: Arc::new(|_, _| Err("w8r3kd".into())),
+            whoami: Arc::new(|_| Vec::new()),
+            ..AiConfig::default()
+        };
+        malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
+    });
+    cx.run_until_parked();
+    cx.update(db::unlock);
+    cx.run_until_parked();
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let row = setting(&phone, cx, "AiAccount");
+    assert_eq!(row["look"], "account");
+    assert_eq!(row["text"], "");
+    change(&phone, cx, "AiAccount", "").unwrap();
+    until(cx, "gh のアカウントが読まれる", |cx| {
+        setting(&phone, cx, "AiAccount")["text"] == "gh にログインしていません"
+    });
+}
+
+#[gpui_kit::test]
 fn the_settings_of_the_app_on_the_pc_are_changed_from_the_phone(cx: &mut TestAppContext) {
     if ran_in_its_own_process() {
         return;
