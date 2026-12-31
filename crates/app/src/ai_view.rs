@@ -880,6 +880,7 @@ pub struct AiPane {
     pub drops: std::rc::Rc<crate::drops::Surface>,
     focus: FocusHandle,
     shell_focus: FocusHandle,
+    prefix_focus: FocusHandle,
     term: Entity<TermPane>,
     browser: Entity<crate::browser::BrowserPane>,
     pub shell_wide: bool,
@@ -1434,6 +1435,7 @@ impl AiPane {
             drops,
             focus: cx.focus_handle(),
             shell_focus: cx.focus_handle(),
+            prefix_focus: cx.focus_handle(),
             term: cx.new(TermPane::new),
             browser: cx.new(|cx| crate::browser::BrowserPane::new(window, cx)),
             shell_wide: false,
@@ -7658,12 +7660,18 @@ impl AiPane {
             .flex_col()
             .key_context("AiWindow")
             .on_action(cx.listener(|this, _: &crate::PanePrefix, window, cx| {
-                let holder = if this.is_term() {
+                let panes = this.window_panes(window, cx);
+                let zoomed_away = {
+                    let p = panes.read(cx);
+                    p.layout.zoomed() && !p.own_is_chat(p.layout.focus())
+                };
+                let holder = if zoomed_away {
+                    this.prefix_focus.clone()
+                } else if this.is_term() {
                     this.shell_focus.clone()
                 } else {
                     this.focus.clone()
                 };
-                let panes = this.window_panes(window, cx);
                 panes.update(cx, |p, cx| p.start_pane_prefix(holder, window, cx));
             }))
             .on_action(cx.listener(|this, _: &crate::ClosePane, window, cx| {
@@ -7672,21 +7680,22 @@ impl AiPane {
                 }
             }))
             .when(prefix, |d| {
-                d.capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    let Some(panes) = this.panes.clone() else {
-                        return;
-                    };
-                    let before = panes.read(cx).layout.focus();
-                    if panes.update(cx, |p, cx| p.pane_key(&event.keystroke, window, cx)) {
-                        let now = panes.read(cx);
-                        let at = now.layout.focus();
-                        if at != before && now.pane_pick.is_none() && now.own_is_chat(at) {
-                            this.focus_input(window, cx);
+                d.track_focus(&self.prefix_focus)
+                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        let Some(panes) = this.panes.clone() else {
+                            return;
+                        };
+                        let before = panes.read(cx).layout.focus();
+                        if panes.update(cx, |p, cx| p.pane_key(&event.keystroke, window, cx)) {
+                            let now = panes.read(cx);
+                            let at = now.layout.focus();
+                            if at != before && now.pane_pick.is_none() && now.own_is_chat(at) {
+                                this.focus_input(window, cx);
+                            }
+                            crate::caret::cancel(cx);
+                            cx.stop_propagation();
                         }
-                        crate::caret::cancel(cx);
-                        cx.stop_propagation();
-                    }
-                }))
+                    }))
             })
             .when(dragging, |d| {
                 d.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
