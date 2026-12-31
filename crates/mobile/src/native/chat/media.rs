@@ -5,13 +5,16 @@ use malakt_ai::reply;
 use malakt_ai::tools::{GENERATE_IMAGE, GENERATE_SPEECH};
 use malakt_ai::usage::Tokens;
 use malakt_core::now_ms;
-use malakt_words::say;
+use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
 
 pub(super) const TOOLS: [&str; 2] = [GENERATE_IMAGE, GENERATE_SPEECH];
 const KEY: &str = "openaiKey";
+const NEEDS_KEY: &str = mark!(
+    "画像と音声の生成には OpenAI の API キーが必要です。AI の設定の「ChatGPT (API)」にキーを入れてください"
+);
 const WAIT: Duration = Duration::from_secs(5 * 60);
 const LIMIT: u64 = 64 * 1024 * 1024;
 const MAKING: &str = "making";
@@ -45,10 +48,7 @@ pub(super) fn make(
 ) -> Result<Made, String> {
     let key = v.get(KEY).map(|key| key.trim()).unwrap_or_default();
     if key.is_empty() {
-        return Err(say!(
-            "画像と音声の生成には OpenAI の API キーが必要です。AI の設定の「ChatGPT (API)」にキーを入れてください"
-        )
-        .into());
+        return Err(tell(NEEDS_KEY).into());
     }
     let making = dir.join(MAKING);
     let made = match name {
@@ -180,6 +180,6 @@ mod tests {
         };
         let args = json!({"prompt": "吾輩は猫である。"});
         let why = make(GENERATE_IMAGE, &args, &Values::new(), dir.path(), &web);
-        assert!(why.err().unwrap().contains("API キー"));
+        assert_eq!(why.err().unwrap(), tell(NEEDS_KEY));
     }
 }

@@ -1616,7 +1616,10 @@ mod tests {
             let sent = respond(&mut s, asked, values.clone(), |_, _| {
                 panic!("削除された bot の会話に返事をした")
             });
-            assert_eq!(sent.unwrap_err().to_string(), "bot が削除されました");
+            assert_eq!(
+                sent.unwrap_err().to_string(),
+                tell(malakt_screens::native::talk::BOT_GONE)
+            );
         }
         assert_eq!(history(&s, &id, &main).unwrap().len(), 2);
 
@@ -1667,7 +1670,7 @@ mod tests {
             stop(&id).unwrap();
             Ok("h8mk45".into())
         });
-        assert_eq!(halted.unwrap_err().to_string(), "止めました");
+        assert_eq!(halted.unwrap_err().to_string(), tell(STOPPED));
         assert!(list(&s).unwrap().is_empty());
         let chat = respond(&mut s, chat, values, |_, _| Ok("名前はまだ無い。".into())).unwrap();
         assert_eq!(words(&chat), ["吾輩は猫である。", "名前はまだ無い。"]);

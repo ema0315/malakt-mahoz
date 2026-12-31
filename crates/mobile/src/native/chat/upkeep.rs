@@ -181,10 +181,8 @@ mod tests {
         let read = |_: &Store, _: &Linked, _: &Values| Err("p2syj7".to_owned());
         let why = edit_task(&mut s, &task.id, &values(), false, read, &reach).unwrap_err();
         let why = why.to_string();
-        assert_eq!(
-            malakt_ai::brief(&why),
-            format!("{URL} を読み込めませんでした: p2syj7")
-        );
+        let shown = malakt_ai::brief(&why);
+        assert!(shown.contains(URL) && shown.ends_with("p2syj7"), "{shown}");
         assert_eq!(s.task(&task.id).unwrap().title, URL);
     }
 

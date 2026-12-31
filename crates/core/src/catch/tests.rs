@@ -86,10 +86,9 @@ fn a_wrong_pattern_is_refused_with_the_field_name() {
         )
         .unwrap_err()
         .to_string();
-    assert!(
-        error.contains("一致の正規表現「w8dz(」が正しくありません"),
-        "{error}"
-    );
+    let wrong = pattern(Field::Text, "w8dz(").unwrap_err().to_string();
+    assert_eq!(error, wrong);
+    assert!(error.contains("w8dz("), "{error}");
     assert_eq!(s.catch_rule(&made.id).unwrap(), made);
 }
 

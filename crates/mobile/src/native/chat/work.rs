@@ -17,7 +17,7 @@ const POLL: Duration = Duration::from_secs(25);
 const STEP: Duration = Duration::from_millis(150);
 const PACE: Duration = Duration::from_millis(100);
 pub(super) const SENT_ALREADY: &str = mark!("この発言は送信済みです");
-pub(super) const REMOVED: &str = mark!("この PC は登録されていません");
+pub(super) const REMOVED: &str = pc::UNLINKED;
 const CALL: &str = "```malakt-tool";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

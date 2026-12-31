@@ -600,7 +600,7 @@ mod tests {
         assert_eq!(error.to_string(), refused);
         assert!(super::too_big_even_zipped(MAX_ATTACHMENT_BYTES)
             .to_string()
-            .ends_with("zip に圧縮しても 100.0 MB を超えるため添付できません"));
+            .contains("100.0 MB"));
     }
 
     fn rewrite(zip: &[u8], f: impl Fn(&str, Vec<u8>) -> Option<Vec<u8>>) -> Vec<u8> {

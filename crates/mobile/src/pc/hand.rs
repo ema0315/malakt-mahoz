@@ -182,7 +182,7 @@ pub(super) fn reach(pc: &Pc, secret: &str) -> Result<Arc<Live>> {
             "refused" => bail!(live.error()),
             _ => {}
         }
-        ensure!(Instant::now() < until, say!("PC につながっていません"));
+        ensure!(Instant::now() < until, malakt_words::tell(super::OFFLINE));
         std::thread::sleep(STEP);
     }
 }
@@ -346,7 +346,7 @@ impl Command {
                 }
                 let mut all = choices(path)?.into_iter();
                 let to = all.find(|pc| pc.id == to);
-                let to = to.context(say!("この PC は登録されていません"))?;
+                let to = to.context(malakt_words::tell(super::UNLINKED))?;
                 let away = hand(path, to, name, &secret, &keys.packed())?;
                 finish(path, away, &secret)
             }
