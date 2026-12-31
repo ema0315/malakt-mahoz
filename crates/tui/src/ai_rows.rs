@@ -351,4 +351,15 @@ mod tests {
         assert!(takes_a_key(Provider::Local));
         assert!(!takes_a_key(Provider::ChatGpt));
     }
+
+    #[test]
+    fn the_chatgpt_account_row_is_put_after_the_model() {
+        let mut rows = vec![Setting {
+            key: "ai.model".into(),
+            ..Setting::default()
+        }];
+        fill_chatgpt(&mut rows, &MemoryKeys::default(), None);
+        let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(keys, ["ai.model", CHATGPT]);
+    }
 }

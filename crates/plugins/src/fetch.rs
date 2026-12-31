@@ -659,4 +659,22 @@ mod tests {
         let error = Net::new(&[(url, &toml)]).fetch(url, "").unwrap_err();
         assert!(malakt_words::is_plain_text(&error), "{error:?}");
     }
+
+    #[test]
+    fn a_raw_gist_url_names_a_revision_or_a_file() {
+        let of = |last: &str| {
+            Place::of(&format!(
+                "https://gist.githubusercontent.com/k3vn/7c2e/raw/{last}"
+            ))
+            .unwrap()
+        };
+        let gist = |revision: Option<&str>, file: Option<&str>| Place::Gist {
+            id: "7c2e".into(),
+            revision: revision.map(str::to_owned),
+            file: file.map(str::to_owned),
+        };
+        assert_eq!(of(REV), gist(Some(REV), None));
+        assert_eq!(of("w5c8hz.toml"), gist(None, Some("w5c8hz-toml")));
+        assert_eq!(of(&REV[1..]), gist(None, Some(&REV[1..])));
+    }
 }

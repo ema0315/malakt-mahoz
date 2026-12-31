@@ -1395,4 +1395,22 @@ mod tests {
         let done = act(&mut s, comment).unwrap();
         assert_eq!(done.calls, Some(vec![bot]));
     }
+
+    #[test]
+    fn a_renamed_person_keeps_their_note() {
+        let mut s = store();
+        let who = s.create_person("b7n3q", false).unwrap().id;
+        s.update_person(&who, "b7n3q", "w4n9zt").unwrap();
+        act(
+            &mut s,
+            json!({"act":"rename_person","id":who,"text":"m3d7f"}),
+        )
+        .unwrap();
+        let person = s.people().unwrap().into_iter().find(|p| p.id == who);
+        let person = person.unwrap();
+        assert_eq!(
+            (person.name.as_str(), person.note.as_str()),
+            ("m3d7f", "w4n9zt")
+        );
+    }
 }

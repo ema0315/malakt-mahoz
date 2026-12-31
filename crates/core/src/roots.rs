@@ -288,4 +288,11 @@ mod tests {
         let of = of.seated_in(&rows(&[(1, "h3nd8w"), (2, "b3xv7t"), (3, "m5zx82")]));
         assert_eq!(of.at, 4);
     }
+
+    #[test]
+    fn a_reply_is_found_after_a_message_was_put_before_it() {
+        let was = rows(&[(1, "h3nd8w")]);
+        let now = rows(&[(1, "m5zx82"), (2, "h3nd8w")]);
+        assert_eq!(moved(1, &was, &now), 3);
+    }
 }

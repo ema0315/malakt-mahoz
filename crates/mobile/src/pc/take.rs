@@ -414,4 +414,65 @@ mod tests {
             json!([{"name": "cert.z6qp3n.m5zx82", "text": "p5kw78"}])
         );
     }
+
+    #[test]
+    fn a_profile_that_was_received_waits_to_be_finished() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pc-w5hk8d.sqlite3");
+        assert!(!waits(&path));
+        fs::write(beside(&path, TOOK), "{}").unwrap();
+        assert!(waits(&path));
+    }
+
+    #[test]
+    fn a_connection_with_an_address_that_cannot_be_used_is_left_on_the_pc() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pc-w5hk8d.sqlite3");
+        let took = Took {
+            profile: "z6qp3n".into(),
+            name: "k92cvb".into(),
+            hash: String::new(),
+            services: [("custom-2".to_owned(), "custom".to_owned())].into(),
+        };
+        let keys = Keys {
+            logins: vec![Login {
+                service: "custom-2".into(),
+                url: "ftp://n4rj9w.example/v1".into(),
+                key: "h3nd8w".into(),
+                chosen: true,
+                ..Login::default()
+            }],
+            ..Keys::default()
+        };
+        let said = kept(&path, &took, keys).unwrap();
+        assert_eq!(said["connections"], json!([]));
+    }
+
+    #[test]
+    fn the_password_of_a_calendar_account_goes_with_the_new_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pc-w5hk8d.sqlite3");
+        let mut s = Store::open(database(&path, "z6qp3n")).unwrap();
+        let url = "https://n4rj9w.example/dav/";
+        let account = s.add_caldav_account(url, "h4n8wq", "", &[], &[]).unwrap();
+        drop(s);
+        let took = Took {
+            profile: "z6qp3n".into(),
+            name: "k92cvb".into(),
+            hash: String::new(),
+            services: Default::default(),
+        };
+        let keys = Keys {
+            caldav: [(account.id.clone(), "p5kw78".to_owned())].into(),
+            ..Keys::default()
+        };
+        let said = kept(&path, &took, keys).unwrap();
+        assert_eq!(
+            said["connections"],
+            json!([{
+                "name": format!("caldav.z6qp3n.{}", account.id),
+                "endpoint": url, "model": "h4n8wq", "token": "p5kw78",
+            }])
+        );
+    }
 }

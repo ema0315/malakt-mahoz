@@ -980,4 +980,18 @@ mod tests {
         live.hear(json!({"event": "edited"}));
         assert_eq!(live.link().edited, before + 1);
     }
+
+    #[test]
+    fn a_copy_that_joins_a_shown_transfer_leaves_what_it_waits_for() {
+        let (hand, live) = linked("q7xk2mv");
+        let press = live.moves(Move::Press);
+        let owed = live.link().owed;
+        drop(press);
+        live.hear(json!({"event": "changed"}));
+        let copy = live.moves(Move::Copy);
+        live.copied(owed);
+        drop(copy);
+        hand.pass(CALM);
+        assert!(live.link().done);
+    }
 }

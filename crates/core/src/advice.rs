@@ -634,4 +634,12 @@ mod tests {
             ["tool:add_comment", "program:gh"]
         );
     }
+
+    #[test]
+    fn the_built_in_watch_instruction_written_out_is_not_judged() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_setting(WATCH_ASK, Some(WATCH_INSTRUCTION)).unwrap();
+        assert!(!s.want_expects().unwrap());
+        assert!(s.claim_expects().unwrap().is_none());
+    }
 }

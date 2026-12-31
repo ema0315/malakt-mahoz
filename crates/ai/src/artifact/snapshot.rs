@@ -250,4 +250,20 @@ mod tests {
             Some(Err("q7".into()))
         );
     }
+
+    #[test]
+    fn styles_that_import_styles_are_followed_only_so_deep() {
+        let shot = Shot {
+            html: "malakt-embed-h3-0;".into(),
+            wants: vec!["https://cdn.jsdelivr.net/q7xk2mvp/a.css".into()],
+            mark: "malakt-embed-h3-".into(),
+        };
+        let mut read = 0;
+        shot.filled(&mut |_| {
+            read += 1;
+            Ok(got("text/css", &format!("@import \"{read}.css\";")))
+        })
+        .unwrap();
+        assert_eq!(read, DEPTH + 1);
+    }
 }

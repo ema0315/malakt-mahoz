@@ -2305,4 +2305,28 @@ mod tests {
             "ロック中もこのアクセスキーを許可する"
         );
     }
+
+    #[test]
+    fn the_page_that_is_open_is_told_apart() {
+        let mut page = Manage::new(Page::Skills);
+        page.open = Some("q7xk2mvp".into());
+        assert!(page.shows("q7xk2mvp"));
+        assert!(!page.shows("k3vn8rtc"));
+    }
+
+    #[test]
+    fn the_pictures_among_the_backgrounds_are_numbered() {
+        let row = |name: &str, picture: Value| json!({"name": name, "picture": picture});
+        let held = json!({"backdrops": [
+            row("q7xk", Value::Null),
+            row("t4hz", json!("b8nq")),
+            row("t4hz", json!("w5hk")),
+        ]});
+        let menu = backdrops(&held);
+        let names: Vec<&str> = list(&menu["menu"])
+            .iter()
+            .filter_map(|entry| entry["name"].as_str())
+            .collect();
+        assert_eq!(names, ["q7xk", "t4hz 1", "t4hz 2"]);
+    }
 }

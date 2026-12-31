@@ -2560,4 +2560,16 @@ mod tests {
         assert!(!failed_the_same_before(&turns, &other, "q7xk2mvp"));
         assert!(repeated_failure_note("create_task").contains("create_task"));
     }
+
+    #[test]
+    fn a_service_names_what_it_cannot_be_sent() {
+        assert_eq!(
+            Unread::Service.told(true),
+            say!("このサービスには動画を送れません")
+        );
+        assert_eq!(
+            Unread::Service.told(false),
+            say!("このサービスには音声を送れません")
+        );
+    }
 }

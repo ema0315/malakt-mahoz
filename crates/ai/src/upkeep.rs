@@ -540,4 +540,11 @@ mod tests {
         let args = json!({"id": task.id, "description": "Couldn't fetch the link."});
         assert_eq!(without_fetch_notes(&store, &args), json!({"id": task.id}));
     }
+
+    #[test]
+    fn a_line_about_a_link_is_a_note_only_when_the_look_up_failed() {
+        for text in ["Can't save the link draft", "Users cannot open the link"] {
+            assert_eq!(without_note(text).as_deref(), Some(text));
+        }
+    }
 }

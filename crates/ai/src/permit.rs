@@ -1100,4 +1100,13 @@ mod tests {
         assert!(matches!(judge(run, denied), Verdict::Refuse(_)));
         assert_eq!(judge(run, call("list_tasks", &args)), Verdict::Run);
     }
+
+    #[test]
+    fn an_export_goes_to_the_named_file() {
+        let args = json!({"path": "/q7xk2mvp/zr4n8wdc.zip"});
+        assert_eq!(
+            export_path(&args),
+            Ok(std::path::PathBuf::from("/q7xk2mvp/zr4n8wdc.zip"))
+        );
+    }
 }

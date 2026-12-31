@@ -1418,4 +1418,29 @@ mod tests {
         assert_eq!(only_in(&these, &others), ["q7xk2m"]);
         assert_eq!(only_in(&others, &these), ["b8nq3v"]);
     }
+
+    #[test]
+    fn a_held_timer_is_paused() {
+        let mut s = Store::open_in_memory().unwrap();
+        super::clock(&mut s, Some("start"), None, None).unwrap();
+        super::clock(&mut s, Some("hold"), None, None).unwrap();
+        assert!(matches!(
+            s.timer_state().unwrap().run(),
+            malakt_core::timer::Run::Paused
+        ));
+    }
+
+    #[test]
+    fn a_thread_reads_the_talk_up_to_its_message() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.main_ai_bot().unwrap().id;
+        let id = malakt_core::new_id();
+        let items = ["q7xk", "t4hz", "b8nq"].map(|t| serde_json::json!({"k": "user", "t": t}));
+        let chat = serde_json::json!({"id": id, "bot": bot, "items": items});
+        s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+            .unwrap();
+        let of = serde_json::json!({"chat": id, "at": 1});
+        let read = super::talk::thread_items(&s, &of, &bot).unwrap();
+        assert_eq!(read, items[..2]);
+    }
 }
