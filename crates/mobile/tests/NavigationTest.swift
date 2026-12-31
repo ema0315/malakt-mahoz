@@ -755,7 +755,7 @@ private let turnLimit = 120
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
             ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft),
-            ("task from start to end", taskFromStartToEnd), ("parts of a task", partsOfATask), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow),
+            ("task from start to end", taskFromStartToEnd), ("parts of a task", partsOfATask), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow), ("chats deleted", chatsDeleted), ("tasks changed together", tasksChangedTogether), ("pin and review", pinAndReview),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
             ("hidden column", hiddenColumn), ("resolved review", resolvedReview), ("list search", listSearch), ("stats", statsPage),
             ("pane in this window", paneHere), ("pane of the chats", paneChats), ("picture of a shake", shaken),
@@ -6120,6 +6120,139 @@ private let turnLimit = 120
         let second = await idOf("w8kd3n")
         await deletedInTheList(second)
         await wait("reminder deleted with its task", 20) { await reminder("w8kd3n") == nil }
+    }
+
+    private func chip(_ label: String) async {
+        func found() -> TouchView? {
+            views(window).compactMap { $0 as? TouchView }.last { $0.accessibilityLabel == label && $0.enabled && reachable($0) }
+        }
+        await wait("chip \(label)") { found() != nil }
+        found()?.fire()
+        await settle()
+    }
+
+    private func chatted(_ text: String) async {
+        await write(text)
+        await wait("answer to \(text)", 60) {
+            !m.talk(bot).running && said(m.talk(bot), "me").last?.text("text") == text && m.talk(bot).history.last?.text("text") == first
+        }
+    }
+
+    private func chatsDeleted() async throws {
+        _ = try await talking("cat")
+        await chatted(second)
+        let older = m.talk(bot).id
+        await tap("新しいチャット")
+        await wait("new chat") { m.talk(bot).id != older && said(m.talk(bot), "me").isEmpty }
+        await chatted("x6dn3q")
+        let newer = m.talk(bot).id
+        check(newer != older, "two chats")
+        await tap("会話の一覧")
+        await tap("chat-delete:" + older)
+        await tap("キャンセル")
+        await wait("cancelled") { button("キャンセル") == nil && button("chat:" + older) != nil }
+        await tap("chat-delete:" + older)
+        await tap("confirm")
+        await wait("older chat deleted") { button("chat:" + older) == nil && button("chat:" + newer) != nil }
+        check(m.talk(bot).id == newer && !said(m.talk(bot), "me").isEmpty, "open chat stays")
+        await tap("chat-delete:" + newer)
+        await tap("confirm")
+        await wait("open chat deleted") { button("chat:" + newer) == nil && m.talk(bot).id != newer && said(m.talk(bot), "me").isEmpty }
+    }
+
+    private func prop(_ task: String, _ name: String) async -> Record {
+        await sheet(task).rows("props").first { $0.selfID == name } ?? [:]
+    }
+
+    private func tasksChangedTogether() async throws {
+        let person = try await act("make", ["kind": "person", "workspace": nil]).selfID
+        try await put("person", person, "name", "w8dk3r")
+        _ = try await workspaceShown("h3qd7m")
+        let ids = [await writtenInTheList("b6wt2k"), await writtenInTheList("n5rj8c")]
+        m.window.go(Place("list", "all"))
+        await wait("every task") { shows("task:" + ids[0]) }
+        for id in ids { await tap("pick:" + id) }
+        let day = today()
+        func dues() async -> [String] {
+            var found: [String] = []
+            for id in ids { found.append(String(((try? await m.send(native("edit", ["kind": "task", "id": id])))?.obj("values").text("due") ?? "").prefix(10))) }
+            return found
+        }
+        await tap("期限")
+        await tap("day:" + day)
+        await tap("変更する")
+        await wait("due dates") { await dues() == [day, day] }
+        await tap("期限")
+        await tap("期限なしにする")
+        await wait("no due dates") { await dues() == ["", ""] }
+
+        func labeled(_ labels: [String]) async -> Bool {
+            for id in ids {
+                let found = await prop(id, "labels").strings("labels")
+                if found != labels { return false }
+            }
+            return true
+        }
+        await tap("ラベル")
+        await enter("ラベル", "t4hz9w")
+        dismissKeyboard()
+        await tap("変更する")
+        await wait("labels added") { await labeled(["t4hz9w"]) }
+        await tap("ラベル")
+        await chip("外す")
+        await enter("ラベル", "t4hz9w")
+        dismissKeyboard()
+        await tap("変更する")
+        await wait("labels removed") { await labeled([]) }
+
+        func assigned(_ expected: Bool) async -> Bool {
+            for id in ids {
+                let found = await prop(id, "people").rows("people")
+                if found.contains(where: { $0.selfID == person }) != expected { return false }
+            }
+            return true
+        }
+        await tap("担当")
+        await chip("w8dk3r")
+        await tap("変更する")
+        await wait("person added") { await assigned(true) }
+        await tap("担当")
+        await chip("外す")
+        await chip("w8dk3r")
+        await tap("変更する")
+        await wait("person removed") { await assigned(false) }
+        await tap("選択を解除")
+        await wait("nothing picked") { m.window.picked.isEmpty }
+    }
+
+    private func pinAndReview() async throws {
+        _ = try await workspaceShown("h3qd7m")
+        let id = await writtenInTheList("b6wt2k")
+        await openTask(id)
+        await enter("composer", "w8kd3n")
+        await tap("comment-send")
+        await wait("comment") { await !commented(id, "w8kd3n").isEmpty }
+        let comment = await commented(id, "w8kd3n")
+        func pins() async -> [String] { await sheet(id).rows("pinned").map(\.selfID) }
+        await tap("bubble:" + comment)
+        await tap("ピン留め")
+        await wait("pinned") { await pins() == [comment] }
+        await tap("bubble:" + comment)
+        await tap("ピン留めを外す")
+        await wait("unpinned") { await pins().isEmpty }
+
+        func review() async -> Record {
+            await sheet(id).rows("timeline").first { $0.text("kind") == "thread" && $0.obj("comment").text("body") == "j2vc9t" } ?? [:]
+        }
+        await enter("composer", "j2vc9t")
+        await tap("レビューとしてコメント")
+        await wait("review") { await !review().isEmpty }
+        let thread = await review().selfID
+        dismissKeyboard()
+        await tap("resolve:" + thread)
+        await wait("resolved") { await review().flag("resolved") }
+        await tap("resolve:" + thread)
+        await wait("opened again") { await !review().flag("resolved") }
     }
 
     private func feels(_ what: String, most: Int? = nil, _ work: () async throws -> Void) async rethrows {

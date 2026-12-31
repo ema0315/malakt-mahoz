@@ -26994,3 +26994,93 @@ fn an_app_icon_image_is_chosen_with_its_button(cx: &mut TestAppContext) {
     assert!(malakt_core::icon::is_custom(&chosen));
     assert!(found(cx, window, ("app-icon-image", 0usize)));
 }
+
+#[gpui_kit::test]
+fn every_choice_of_the_settings_stays_chosen_after_closing_them_and_after_a_restart(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    let choices: [(Section, &str, usize); 9] = [
+        (Section::NewTask, "task-status", 1),
+        (Section::NewTask, "task-priority", 1),
+        (Section::NewTask, "task-due", 3),
+        (Section::TaskDone, "task-all-done", 1),
+        (Section::Stats, "stats-period", 2),
+        (Section::Stats, "stats-week", 1),
+        (Section::NewWorkspace, "workspace-first", 1),
+        (Section::NoticeList, "notice-keep", 0),
+        (Section::Display, "settings-arrange", 1),
+    ];
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp.sqlite3");
+    let launch = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+        open(cx, win(1280., 1600.))
+    };
+
+    let (window, view) = launch(first);
+    for (section, id, ix) in choices {
+        open_section(first, window, &view, section);
+        ui(first, window, |window, _| {
+            assert_ne!(window.find((id, ix)).selected(), Some(true), "{id}");
+        });
+        click(first, window, (id, ix));
+        click(first, window, "dialog-close");
+        open_section(first, window, &view, section);
+        ui(first, window, |window, _| {
+            assert_eq!(window.find((id, ix)).selected(), Some(true), "{id}");
+        });
+        click(first, window, "dialog-close");
+    }
+
+    let (window, view) = launch(second);
+    for (section, id, ix) in choices {
+        open_section(second, window, &view, section);
+        ui(second, window, |window, _| {
+            assert_eq!(window.find((id, ix)).selected(), Some(true), "{id}");
+        });
+        click(second, window, "dialog-close");
+    }
+}
+
+#[gpui_kit::test]
+fn the_lock_screen_bot_switch_and_the_lock_menus_stay_set_after_a_restart(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    use malakt_mahoz::state::CustomizeSection;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp.sqlite3");
+    lock::enable(&mut Store::open(&path).unwrap()).unwrap();
+    let launch = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+        let (window, view) = open(cx, win(1280., 1600.));
+        passkey(cx, Ok(()));
+        click(cx, window, "unlock");
+        assert!(unlocked(cx));
+        (window, view)
+    };
+
+    let (window, view) = launch(first);
+    open_section(first, window, &view, CustomizeSection::Lock);
+    let before = first.update(|cx| view.read(cx).lock_screen_bot(cx));
+    click(first, window, "lock-bot-switch");
+    click(first, window, "auto-lock");
+    pick(first, window, "15 分");
+    click(first, window, "locked-notices");
+    pick(first, window, "タイトルを出さない");
+    click(first, window, "dialog-close");
+
+    let (window, view) = launch(second);
+    open_section(second, window, &view, CustomizeSection::Lock);
+    ui(second, window, |window, _| {
+        assert_eq!(window.find("lock-bot-switch").checked(), Some(!before));
+    });
+    second.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.lock_screen_bot(cx), !before);
+        assert_eq!(v.auto_lock(cx), Some(15));
+        assert_eq!(v.locked_notices(cx), lock::LockedNotices::Hidden);
+    });
+}

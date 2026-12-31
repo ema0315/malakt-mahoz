@@ -5218,6 +5218,118 @@ open class NativeTest : Screens() {
         until { titles().isEmpty() }
     }
 
+    private fun chatted(bot: String, text: String) {
+        type("message", text)
+        tap("送信")
+        until { !m.talk(bot).running && m.talk(bot).history.any { it.text("text") == text } && m.talk(bot).history.last().text("text") == CAT }
+    }
+
+    @Test fun chatsAreDeletedFromTheList() {
+        val bot = namedBot()
+        answering("cat")
+        on { openChat(bot) }
+        chatted(bot, "w8kd3n")
+        val older = m.talk(bot).id
+        tap("新しいチャット")
+        until { m.talk(bot).id != older && m.talk(bot).history.isEmpty() }
+        chatted(bot, "x6dn3q")
+        val newer = m.talk(bot).id
+        assertTrue(newer != older)
+        tap("会話の一覧")
+        tap("chat-delete:$older")
+        tap("キャンセル")
+        await("chat:$older")
+        tap("chat-delete:$older")
+        tap("confirm")
+        until { !shown("chat:$older") && shown("chat:$newer") }
+        assertEquals(newer, m.talk(bot).id)
+        tap("chat-delete:$newer")
+        tap("confirm")
+        until { !shown("chat:$newer") && m.talk(bot).id != newer && m.talk(bot).history.isEmpty() }
+    }
+
+    private fun prop(task: String, name: String) = ask(screen("task", "id" to task)).rows("props").first { it.text("id") == name }
+
+    private fun chip(label: String) {
+        ready()
+        ui.onNode(hasText(label) and isSelectable()).performClick()
+        ready()
+    }
+
+    @Test fun twoTasksGetADueDateALabelAndAPersonTogether() {
+        val person = change("make", "kind" to "person", "workspace" to null).text("id")
+        change("put", "kind" to "person", "id" to person, "key" to "name", "value" to "w8dk3r")
+        workspaceShown("h3qd7m")
+        val ids = listOf("b6wt2k", "n5rj8c").map(::writtenInTheList)
+        on { window.go(Place("list", "all")) }
+        await("task:${ids.first()}")
+        for (id in ids) tap("pick:$id")
+        val day = LocalDate.now().toString()
+        fun dues() = ids.map { ask(native("edit", "kind" to "task", "id" to it)).obj("values").text("due").take(10) }
+        tap("期限")
+        tap("day:$day")
+        tap("変更する")
+        until { dues() == listOf(day, day) }
+        tap("期限")
+        tap("期限なしにする")
+        until { dues() == listOf("", "") }
+
+        fun labeled(expected: Boolean) = ids.all { prop(it, "labels").toString().contains("t4hz9w") == expected }
+        fun label() {
+            ui.onNode(hasTestTag("ラベル") and hasSetTextAction()).performTextReplacement("t4hz9w")
+            ready()
+        }
+        tap("ラベル")
+        label()
+        tap("変更する")
+        until { labeled(true) }
+        tap("ラベル")
+        chip("外す")
+        label()
+        tap("変更する")
+        until { labeled(false) }
+
+        fun assigned(expected: Boolean) = ids.all { id -> prop(id, "people").rows("people").any { it.text("id") == person } == expected }
+        tap("担当")
+        chip("w8dk3r")
+        tap("変更する")
+        until { assigned(true) }
+        tap("担当")
+        chip("外す")
+        chip("w8dk3r")
+        tap("変更する")
+        until { assigned(false) }
+        tap("選択を解除")
+        until { m.window.picked.isEmpty() }
+    }
+
+    @Test fun aCommentIsPinnedAndAReviewIsResolvedAndOpenedAgain() {
+        workspaceShown("h3qd7m")
+        val id = writtenInTheList("b6wt2k")
+        tap("task:$id")
+        type("composer", "w8kd3n")
+        tap("comment-send")
+        until { commented(id, "w8kd3n").isNotEmpty() }
+        val comment = commented(id, "w8kd3n")
+        fun pins() = ask(screen("task", "id" to id)).rows("pinned").map { it.text("id") }
+        tap("bubble:$comment")
+        tap("ピン留め")
+        until { pins() == listOf(comment) }
+        tap("bubble:$comment")
+        tap("ピン留めを外す")
+        until { pins().isEmpty() }
+
+        fun review() = ask(screen("task", "id" to id)).rows("timeline").firstOrNull { it.text("kind") == "thread" && it.obj("comment").text("body") == "j2vc9t" }
+        type("composer", "j2vc9t")
+        tap("レビューとしてコメント")
+        until { review() != null }
+        val thread = review()!!.text("id")
+        tap("resolve:$thread")
+        until { review()?.optBoolean("resolved") == true }
+        tap("resolve:$thread")
+        until { review()?.optBoolean("resolved") == false }
+    }
+
     private fun promoted(): Boolean {
         on { offerAi() }
         return shown("ai-promo-open")
