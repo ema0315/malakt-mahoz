@@ -9560,3 +9560,212 @@ fn a_tab_never_shown_reloads_without_coming_to_the_front(cx: &mut TestAppContext
     assert_eq!(terms(cx, |t| t.active), None);
     assert!(!reveal);
 }
+
+fn item_menu(cx: &mut TestAppContext, window: AnyWindowHandle, at: usize, label: &str) {
+    ui(cx, window, |window, cx| {
+        window.click_with_options(
+            ("download", at),
+            ClickOptions::new().with_button(MouseButton::Right),
+            cx,
+        )
+    });
+    pick(cx, window, label);
+}
+
+#[gpui_kit::test]
+fn several_downloads_finish_in_any_order_and_each_opens_its_own_file(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let dir = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_global(downloads::DownloadDir(dir.path().to_owned())));
+    let url = |name: &str| format!("https://ij8nrifm.example/{name}.zip");
+    let path = |name: &str| dir.path().join(format!("{name}.zip"));
+    let finish = |world: &World, name: &str, ok: bool| {
+        if ok {
+            std::fs::write(path(name), name).unwrap();
+        }
+        world.send(
+            tab,
+            Event::Download(Note::Finished {
+                url: url(name),
+                path: ok.then(|| path(name)),
+                ok,
+            }),
+        );
+    };
+    for name in ["q7xk2mvp", "w3nq8tdz", "h6pv9sne"] {
+        download(&world, tab, &url(name), &path(name), None);
+    }
+    finish(&world, "w3nq8tdz", true);
+    cx.run_until_parked();
+    let states = |cx: &mut TestAppContext| -> Vec<(String, bool)> {
+        items(cx).iter().map(|i| (i.name(), i.running())).collect()
+    };
+    assert_eq!(
+        states(cx),
+        [
+            ("h6pv9sne.zip".to_owned(), true),
+            ("w3nq8tdz.zip".to_owned(), false),
+            ("q7xk2mvp.zip".to_owned(), true),
+        ]
+    );
+    finish(&world, "h6pv9sne", false);
+    finish(&world, "q7xk2mvp", true);
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| downloads::shared(cx).read(cx).activity()),
+        None
+    );
+    assert_eq!(cx.update(|cx| downloads::shared(cx).read(cx).unseen()), 3);
+    assert!(matches!(
+        items(cx)[0].state,
+        downloads::State::Failed { .. }
+    ));
+    assert_eq!(items(cx)[1].state, downloads::State::Done);
+    assert_eq!(items(cx)[2].state, downloads::State::Done);
+    assert!(visible(cx, window, "open-downloads-count"));
+
+    click(cx, window, "open-downloads");
+    assert_eq!(cx.update(|cx| downloads::shared(cx).read(cx).unseen()), 0);
+    assert!(!found(cx, window, "open-downloads-count"));
+    item_menu(cx, window, 2, "開く");
+    item_menu(cx, window, 1, "開く");
+    assert_eq!(cx.opened_paths(), [path("q7xk2mvp"), path("w3nq8tdz")]);
+    item_menu(cx, window, 0, "開く");
+    assert_eq!(cx.opened_paths().len(), 2);
+    press(cx, window, "escape");
+
+    ui(cx, window, |window, cx| {
+        let away = window.find("browser-url").bounds().center();
+        window.pointer_move(away, None, cx);
+        window.pointer_down(away, MouseButton::Left, cx);
+        window.pointer_up(away, MouseButton::Left, cx);
+    });
+    assert!(!found(cx, window, "downloads"));
+    click(cx, window, "open-downloads");
+    for at in 0..3usize {
+        assert!(visible(cx, window, ("download", at)));
+    }
+    click(cx, window, "downloads-folder");
+    assert_eq!(cx.opened_paths().last(), Some(&dir.path().to_owned()));
+
+    click(cx, window, "downloads-clear");
+    assert!(items(cx).is_empty());
+    assert!(path("q7xk2mvp").is_file() && path("w3nq8tdz").is_file());
+    click(cx, window, "downloads-close");
+    assert!(!found(cx, window, "open-downloads"));
+
+    download(&world, tab, &url("m2vx8rjd"), &path("m2vx8rjd"), None);
+    cx.run_until_parked();
+    assert!(visible(cx, window, "open-downloads-count"));
+    click(cx, window, "open-downloads");
+    finish(&world, "m2vx8rjd", true);
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+    assert_eq!(items(cx).len(), 1);
+    assert_eq!(items(cx)[0].state, downloads::State::Done);
+    assert!(visible(cx, window, ("download", 0usize)));
+    item_menu(cx, window, 0, "開く");
+    assert_eq!(cx.opened_paths().last(), Some(&path("m2vx8rjd")));
+}
+
+#[gpui_kit::test]
+fn downloads_waiting_for_a_place_are_answered_one_at_a_time(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let dir = tempfile::tempdir().unwrap();
+    let url = |name: &str| format!("https://ij8nrifm.example/{name}.zip");
+    let path = |name: &str| dir.path().join(format!("{name}.zip"));
+    let names = ["q7xk2mvp", "w3nq8tdz"];
+    for name in names {
+        world.send(
+            tab,
+            Event::Download(Note::Started {
+                url: url(name),
+                path: path(name),
+                ask: true,
+            }),
+        );
+    }
+    cx.run_until_parked();
+    assert!(items(cx).iter().all(|i| i.waiting));
+    for name in names {
+        std::fs::write(path(name), name).unwrap();
+        world.send(
+            tab,
+            Event::Download(Note::Finished {
+                url: url(name),
+                path: Some(path(name)),
+                ok: true,
+            }),
+        );
+    }
+    cx.run_until_parked();
+    assert!(items(cx).iter().all(|i| i.running()));
+
+    let chosen = dir.path().join("h6pv9sne.zip");
+    choose_path(cx, Some(chosen.clone()));
+    let now = items(cx);
+    assert!(now[0].running() && now[0].waiting);
+    assert_eq!(now[1].state, downloads::State::Done);
+    assert_eq!(now[1].path, chosen);
+    assert_eq!(std::fs::read_to_string(&chosen).unwrap(), "q7xk2mvp");
+    assert!(!path("q7xk2mvp").exists());
+
+    choose_path(cx, None);
+    let now = items(cx);
+    assert_eq!(now[0].state, downloads::State::Done);
+    assert_eq!(now[0].path, path("w3nq8tdz"));
+    assert_eq!(
+        std::fs::read_to_string(path("w3nq8tdz")).unwrap(),
+        "w3nq8tdz"
+    );
+    assert!(!cx.did_prompt_for_new_path());
+    assert!(visible(cx, window, "open-downloads"));
+}
+
+#[gpui_kit::test]
+fn closed_tabs_come_back_one_at_a_time_from_the_last_one_closed(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    open_shell(cx, window);
+    let url = |name: &str| format!("https://ij8nrifm.example/{name}");
+    let tabs: Vec<u64> = ["q7xk2mvp", "w3nq8tdz", "h6pv9sne", "m2vx8rjd"]
+        .iter()
+        .map(|name| open_page(cx, window, &url(name)))
+        .collect();
+    for at in [1, 3, 0] {
+        cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tabs[at]), cx)));
+        ui(cx, window, |_, _| {});
+        click(cx, window, ("term-close", tabs[at] as usize));
+    }
+    assert_eq!(terms(cx, |t| t.order()), [tabs[2]]);
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tabs[2]), cx)));
+    ui(cx, window, |_, _| {});
+
+    let mut active = tabs[2];
+    let mut back = Vec::new();
+    for _ in 0..4 {
+        press_in_page(
+            cx,
+            &world,
+            window,
+            active,
+            key("ctrl-shift-t", "cmd-shift-t"),
+        );
+        let (id, url) =
+            terms(cx, |t| t.active_page().map(|p| (p.id, p.url.clone()))).expect("吾輩は猫である");
+        active = id;
+        back.push(url);
+    }
+    assert_eq!(
+        back,
+        [
+            url("q7xk2mvp"),
+            url("m2vx8rjd"),
+            url("w3nq8tdz"),
+            url("w3nq8tdz")
+        ]
+    );
+    assert_eq!(terms(cx, |t| t.pages.len()), 4);
+}
