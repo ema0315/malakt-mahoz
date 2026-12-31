@@ -768,3 +768,13 @@ fn only_what_was_made_after_its_task_is_moved_to_the_calendar_of_the_app() {
     ]);
     assert_eq!(p.s.agenda_moves(&links, &made).unwrap(), ["k1"]);
 }
+
+#[test]
+fn a_reminder_deleted_outside_takes_its_task_and_is_told_as_removed() {
+    let mut phone = Phone::new(Kind::Reminder);
+    let id = phone.linked(CAT, "", "2031-04-05");
+    phone.delete_item(&id);
+    let made = phone.plan();
+    assert_eq!((made.added, made.updated, made.removed), (0, 0, 1));
+    assert!(phone.tasks().is_empty());
+}

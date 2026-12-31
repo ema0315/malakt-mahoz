@@ -1272,4 +1272,19 @@ mod tests {
         assert!(!finish(&mut s));
         assert_eq!(s.routine(&r.id).unwrap().next_at, "2026-12-07 15:00");
     }
+
+    #[test]
+    fn a_plugin_watch_whose_ids_have_hyphens_is_kept() {
+        let (mut s, ws) = store();
+        let now = "2026-11-30 08:00";
+        let r = s
+            .create_routine(Some(&ws), None, "h3nd8wzr", None, now)
+            .unwrap();
+        let on_plugin = RoutinePatch {
+            watch: Some("q7x-k2mv/k3v-n8rtc".into()),
+            ..RoutinePatch::default()
+        };
+        s.update_routine(&r.id, &on_plugin, now).unwrap();
+        assert_eq!(s.routine(&r.id).unwrap().watch, "q7x-k2mv/k3v-n8rtc");
+    }
 }
