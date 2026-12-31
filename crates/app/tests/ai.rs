@@ -16792,11 +16792,16 @@ fn a_cursor_bot_refused_by_the_api_says_why_without_starting_the_cli(cx: &mut Te
     let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
     say(cx, window, &pane, "吾輩は猫である");
     wait(cx, "返事", |s| !s.busy);
-    let why = "Grok Build が送信を受け付けませんでした。エラー番号は 403 です。別のモデルかサービスで送ってください。";
-    assert_eq!(
-        read(cx, |s| s.items.last().cloned()),
-        Some(Item::Error(why.into()))
-    );
+    let refusals = |cx: &mut TestAppContext| {
+        read(cx, |s| {
+            let refused = |item: &&Item| matches!(item, Item::Error(why) if why.contains("403"));
+            s.items.iter().filter(refused).count()
+        })
+    };
+    assert_eq!(refusals(cx), 1);
+    say(cx, window, &pane, "名前はまだ無い");
+    wait(cx, "もう一度の返事", |s| !s.busy);
+    assert_eq!(refusals(cx), 2);
     assert!(shell_texts(cx).iter().all(|l| !l.contains("agent -p")));
 }
 

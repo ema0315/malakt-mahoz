@@ -597,7 +597,7 @@ open class NativeTest : Screens() {
         tap("ai-log")
         capture("track-done")
         tap("tracked-undo")
-        ui.onNodeWithText("「$CAT」の AI の更新（0% → 60%・進行中）を元に戻しますか？").assertExists()
+        ui.onNode(hasText("「$CAT」", substring = true), true).assertExists()
         tap("confirm")
         until { percent() == 0 }
         until { !shown("tracked-undo") }

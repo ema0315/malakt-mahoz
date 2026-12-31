@@ -426,9 +426,8 @@ fn a_reply_the_app_leaves_is_told_and_the_next_message_is_sent_here() {
         listener,
         app,
         terminal,
-        mut stream,
+        stream,
         asks,
-        say,
         chat,
         bot,
         mut store,
@@ -439,8 +438,6 @@ fn a_reply_the_app_leaves_is_told_and_the_next_message_is_sent_here() {
     store
         .set_setting(&format!("ai.chat.{chat}"), Some(&saved.to_string()))
         .unwrap();
-    door::say(&mut stream, &json!({"id": say["id"], "ok": null})).unwrap();
-    wait(&terminal, "返事を待つ", |s| s.contains("考え中"));
     drop((asks, stream, listener, app));
     wait(&terminal, "途中で閉じたことがわかる", |s| {
         s.contains("アプリ") && !s.contains("考え中")

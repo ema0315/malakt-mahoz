@@ -518,9 +518,13 @@ fn a_version_that_is_only_held_for_a_build_leaves_the_numbers_alone() {
 fn tidies_a_held_tag(releases: &str, tags: &str, deleted: &str) {
     let release = Release::new();
     release.commit("k3vd", "k3vd (#7)");
-    for tag in ["v1.4.20261209", "v1.4.20261210", "v1.4.20261210.pending"] {
-        release.git(&["tag", tag]);
-    }
+    release.git(&["tag", "v1.4.20261209"]);
+    let head = release.commit("k3vd", "w8pz (#17)");
+    release.script(
+        "release-tag.sh",
+        &["hold", "1.4.20261210"],
+        &[("GITHUB_SHA", &head)],
+    );
     release.script("release-tag.sh", &["tidy"], &[("RELEASES", releases)]);
     assert_eq!(release.git(&["tag"]), tags);
     let calls = std::fs::read_to_string(release.bin.path().join("deleted"));
