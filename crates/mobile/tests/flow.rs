@@ -1429,3 +1429,59 @@ fn a_phone_move_that_hits_a_task_another_phone_deleted_moves_the_rest() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn a_routine_edited_on_the_phone_and_deleted_on_the_pc_refuses_the_next_save_and_is_not_brought_back(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pc = Store::open(dir.path().join("k8wq3d")).unwrap();
+    let routine = pc
+        .create_routine(None, None, "k3vn8rtc", None, "2019-12-31 00:00")
+        .unwrap();
+    let edit = |name: &str| -> malakt_screens::native::earlier::Draft {
+        serde_json::from_value(json!({
+            "source": {"kind": "routine", "id": routine.id, "values": {"name": "k3vn8rtc"}},
+            "values": {"name": name}
+        }))
+        .unwrap()
+    };
+
+    let saved = edit("w2hq7dms").resume(&mut pc).unwrap();
+    assert_eq!(saved["id"], json!(routine.id));
+    assert_eq!(pc.routine(&routine.id).unwrap().name, "w2hq7dms");
+
+    pc.delete_routine(&routine.id).unwrap();
+    let refused = edit("q7xk2mvp").resume(&mut pc);
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(pc.all_routines().unwrap().is_empty());
+}
+
+#[test]
+fn a_bot_name_edited_on_the_phone_keeps_the_instructions_and_memory_the_pc_changed_while_it_was_open(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pc = Store::open(dir.path().join("k8wq3d")).unwrap();
+    let bot = pc.create_ai_bot("q7xk2m", "").unwrap();
+    let phone_draft: malakt_screens::native::earlier::Draft = serde_json::from_value(json!({
+        "source": {"kind": "bot", "id": bot.id, "values": {"name": "q7xk2m", "instructions": ""}},
+        "values": {"name": "w2hq7dms", "instructions": ""}
+    }))
+    .unwrap();
+
+    pc.update_ai_bot(
+        &bot.id,
+        &BotPatch {
+            instructions: Some("r4sw9bfz".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    pc.remember_ai_bot(&bot.id, "n6ck2vwa").unwrap();
+
+    let saved = phone_draft.resume(&mut pc).unwrap();
+    assert_eq!(saved["id"], json!(bot.id));
+    let now = pc.ai_bot(&bot.id).unwrap();
+    assert_eq!(now.name, "w2hq7dms");
+    assert_eq!(now.instructions, "r4sw9bfz");
+    assert!(now.memory.contains("n6ck2vwa"), "{}", now.memory);
+}
