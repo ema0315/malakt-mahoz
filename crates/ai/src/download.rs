@@ -29,8 +29,9 @@ pub(crate) fn saved_to(program: &str, args: &[String]) -> Vec<String> {
     }
     match program {
         "curl" => {
-            for group in args.split(|a| ["-:", "--next"].contains(a)) {
-                saved.extend(curl(group));
+            let mut words = args.iter().copied().peekable();
+            while words.peek().is_some() {
+                saved.extend(curl(&mut words));
             }
         }
         "wget" => saved.extend(wget(&args)),
@@ -48,21 +49,22 @@ fn long(word: &str) -> Option<(&str, Option<&str>)> {
     })
 }
 
-fn curl(args: &[&str]) -> Vec<String> {
+fn curl<'a>(words: &mut impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut outputs = Vec::new();
     let mut remote = Vec::new();
     let (mut folder, mut all, mut keeps, mut ended) = (None, false, false, false);
-    let mut words = args.iter().copied();
     while let Some(word) = words.next() {
         if ended || word == "-" || !word.starts_with('-') {
             remote.extend(remote_name(word));
         } else if word == "--" {
             ended = true;
+        } else if ["-:", "--next"].contains(&word) {
+            break;
         } else if let Some((flag, joined)) = long(word) {
             let mut value = || joined.or_else(|| words.next());
             match flag.strip_prefix("expand-").unwrap_or(flag) {
                 "output" => outputs.extend(value().map(Some)),
-                "output-dir" => folder = value(),
+                "output-dir" => folder = value().filter(|name| !name.is_empty()),
                 "url" => remote.extend(value().and_then(remote_name)),
                 "remote-name" => outputs.push(None),
                 "remote-name-all" => all = true,

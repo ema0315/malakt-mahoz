@@ -934,4 +934,19 @@ mod tests {
             assert_eq!(why(line), None, "{line}");
         }
     }
+
+    #[test]
+    fn an_empty_output_folder_or_a_file_named_as_the_separator_is_still_the_output() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["q7x.pdf", "--next"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        for line in [
+            "curl --output-dir '' -o q7x.pdf https://q7xk2mvp.example",
+            "curl -o --next https://q7xk2mvp.example",
+            "curl --output --next https://q7xk2mvp.example",
+        ] {
+            assert_eq!(overwrites(line, dir.path(), None), Some(TAKEN), "{line}");
+        }
+    }
 }
