@@ -382,10 +382,12 @@ fn an_answer_is_watched_while_written_and_saved_when_it_ends() {
     assert_eq!(sent.state, SentAs::Started);
     let state = until(&rooms, |state| state.writing == "m9z4q");
     assert!(state.running);
+    assert!(!rooms.rests(CHAT));
     assert_eq!(state.rows[0].mark.as_deref(), Some("m2c7yd"));
     assert_eq!(state.rows[0].id, sent.id);
     mock.answers(FIRST, reply(REPLY, &[]));
     let state = ended(&rooms);
+    assert!(rooms.rests(CHAT));
     assert_eq!(texts(&state), [("user", FIRST), ("bot", REPLY)]);
     assert_eq!(state.writing, "");
     let chat = saved(&store, CHAT);

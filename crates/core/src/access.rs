@@ -1469,6 +1469,19 @@ mod tests {
     }
 
     #[test]
+    fn hours_start_before_midnight_and_may_end_at_it() {
+        let w = |from, to| Window {
+            days: vec![0],
+            from,
+            to,
+        };
+        assert!(w(24 * 60 - 1, 600).check().is_ok());
+        assert!(w(24 * 60, 600).check().is_err());
+        assert!(w(600, 24 * 60).check().is_ok());
+        assert!(w(600, 24 * 60 + 1).check().is_err());
+    }
+
+    #[test]
     fn hours_modes_and_per_day_hours() {
         let w = |days: &[u8], from: u32, to: u32| Window {
             days: days.to_vec(),

@@ -174,6 +174,12 @@ fn a_talk_ends_when_the_pc_moved_on_or_its_end_was_never_told() {
     until("発言が届く", || asks("say") == 1);
     until("返事の途中を確かめる", || asks("follow") > 0);
     assert!(!moved.is_finished());
+    far.front.until.store(3, Ordering::SeqCst);
+    let checked = asks("follow");
+    until("同じ接続で続きを確かめる", || {
+        asks("follow") > checked + 1
+    });
+    assert!(!moved.is_finished());
     far.front.until.store(5, Ordering::SeqCst);
     far.cuts();
     moved.join().unwrap();

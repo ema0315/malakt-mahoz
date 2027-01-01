@@ -518,6 +518,20 @@ mod tests {
     }
 
     #[test]
+    fn the_question_names_the_workspace_whose_defaults_changed() {
+        let mut s = Store::open_in_memory().unwrap();
+        let w = s.create_workspace(None, "q7xk2mvp").unwrap();
+        s.undo_mark().unwrap();
+        let mut defaults = s.task_defaults(&w.id).unwrap();
+        defaults.due = crate::model::DueRule::Fixed {
+            date: "2026-12-20".into(),
+        };
+        s.set_task_defaults(&defaults).unwrap();
+        let question = s.ask_undo(false).unwrap().unwrap().question;
+        assert!(question.contains("q7xk2mvp"), "{question}");
+    }
+
+    #[test]
     fn edits_are_undone_and_redone_step_by_step() {
         let mut s = Store::open_in_memory().unwrap();
         let w = s.create_workspace(None, "W").unwrap();

@@ -5348,6 +5348,38 @@ mod tests {
     }
 
     #[test]
+    fn the_chat_beside_the_tasks_is_taken_over_another_chat_still_answering() {
+        let (_dir, mut app, bot) = docked_app();
+        let Some(Pane::Bot { chat: docked, .. }) = app.panes.get(&DOCK) else {
+            panic!("チャットが出ていない");
+        };
+        let docked = docked.clone();
+        let mut other = Chat::new("k9", &bot);
+        other.state = State::Thinking;
+        app.chats.insert("k9".into(), other);
+        let Pane::Bot { chat, .. } = app.bot_pane(&bot) else {
+            panic!("bot のペインがない");
+        };
+        assert_eq!(chat, docked);
+    }
+
+    #[test]
+    fn an_edit_the_app_could_not_take_is_still_an_edit_when_sent_again() {
+        let (_dir, mut app) = open_app();
+        let chat = Chat::new("c4", &app.bots[0].id);
+        app.chats.insert("c4".into(), chat);
+        app.panes.insert(app.layout.focus(), Pane::bot("c4".into()));
+        app.added.insert(7, ("c4".into(), "k3v8x1".into()));
+        app.edited.insert(7, 2);
+        app.desk_gone();
+        let Some(Pane::Bot { editor, .. }) = app.panes.get(&app.layout.focus()) else {
+            panic!("bot のペインがない");
+        };
+        assert_eq!(editor.text(), "k3v8x1");
+        assert_eq!(editor.editing, Some(("c4".to_owned(), 2)));
+    }
+
+    #[test]
     fn duplicating_the_chat_opens_it_in_a_pane_beside_the_tasks() {
         let (_dir, mut app, bot) = docked_app();
         after_prefix(&mut app, KeyCode::Char('i'));

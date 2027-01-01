@@ -1677,6 +1677,44 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_image_of_the_results_goes_back_with_the_first_call_that_waited() {
+        use std::io::BufRead;
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = b"\x89PNG\r\n\x1a\nq7xk2mvp".to_vec();
+        let hash = malakt_core::attachment::hash_of(&bytes);
+        let path = dir.path().join(&hash[..16]).join("y9fz3wqd.png");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let results = format!(
+            "- 「y9fz3wqd.png」（image/png、16 B）: 画像として添付しています。パス: {}",
+            path.display()
+        );
+        let mut turn = prompted();
+        turn.sees_images = true;
+        let (first, first_heard) = crate::acp_tools::tests::dialed("view_image");
+        let (second, second_heard) = crate::acp_tools::tests::dialed("list_tasks");
+        turn.cut = [first, second]
+            .map(|call| Arc::new(Mutex::new(Some(call))))
+            .into();
+        turn.again(&results);
+        let content = |mut heard: std::io::BufReader<std::net::TcpStream>| {
+            let mut line = String::new();
+            heard.read_line(&mut line).unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()["result"]["content"].clone()
+        };
+        let image =
+            json!({"type": "image", "mimeType": "image/png", "data": crate::files::base64(&bytes)});
+        assert_eq!(
+            content(first_heard),
+            json!([{"type": "text", "text": results}, image])
+        );
+        assert_eq!(
+            content(second_heard),
+            json!([{"type": "text", "text": RESULT_WITH_THE_FIRST}])
+        );
+    }
+
     fn refused_command() -> Snag<'static> {
         Snag::NotAllowed {
             what: say!("コマンドの実行"; "refused"),

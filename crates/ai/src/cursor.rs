@@ -1681,10 +1681,14 @@ mod tests {
     }
 
     #[test]
-    fn writing_and_editing_are_both_edits_of_the_file() {
-        for name in ["writeToolCall", "editToolCall"] {
+    fn a_change_of_a_file_by_the_agent_is_told_by_what_it_does() {
+        for (name, kind) in [
+            ("writeToolCall", Kind::Edit),
+            ("editToolCall", Kind::Edit),
+            ("deleteToolCall", Kind::Delete),
+        ] {
             let call = json!({name: {"args": {"path": "q7xk2mvp"}}});
-            assert_eq!(own_call(&call), (Kind::Edit, Some("q7xk2mvp")), "{name}");
+            assert_eq!(own_call(&call), (kind, Some("q7xk2mvp")), "{name}");
         }
     }
 }

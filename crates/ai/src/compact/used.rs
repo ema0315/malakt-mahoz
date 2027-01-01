@@ -636,6 +636,28 @@ mod tests {
             ]
         );
         assert_eq!(without_done_tools(&turns[..3]), turns[..3]);
+        let mut attached = turns[..4].to_vec();
+        attached.extend([Turn::Files(Vec::new()), asked("w8cn3rya")]);
+        assert_eq!(
+            without_done_tools(&attached)[1..],
+            [
+                Turn::Assistant {
+                    text: "h5tq9bsm\n\ny3fj6ukd".into(),
+                    calls: Vec::new(),
+                    raw: None,
+                },
+                Turn::Files(Vec::new()),
+                asked("w8cn3rya"),
+            ]
+        );
+        let wordless = [
+            asked("zr4n8wdc"),
+            said("", &["c3"]),
+            result("c3"),
+            said("", &[]),
+            asked("w8cn3rya"),
+        ];
+        assert_eq!(without_done_tools(&wordless), wordless);
     }
 
     #[test]

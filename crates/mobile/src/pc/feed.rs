@@ -290,5 +290,9 @@ mod tests {
         WROTE.told(path, vec![call("n4rj9w")]);
         assert_eq!(wait(1, 1), json!({"at": 2, "called": [told(2, "n4rj9w")]}));
         assert_eq!(wait(2, 2), json!({"at": 2, "called": []}));
+        let most = Duration::from_millis(200);
+        let began = Instant::now();
+        WROTE.wait(path, 2, 2, most);
+        assert!(began.elapsed() >= most);
     }
 }

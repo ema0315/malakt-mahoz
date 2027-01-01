@@ -697,6 +697,22 @@ mod tests {
     }
 
     #[test]
+    fn every_file_of_a_removed_folder_can_be_brought_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("k3vb8wza");
+        let folder = dir.path().join("q7xk2mvp");
+        std::fs::create_dir_all(folder.join("h3nd8wzr")).unwrap();
+        std::fs::write(folder.join("y9fz3wqd"), "w8r").unwrap();
+        std::fs::write(folder.join("h3nd8wzr/吾輩は猫である"), "k3v").unwrap();
+        let kept = keep(std::slice::from_ref(&folder), &root).unwrap().unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        let read =
+            |name: &str| std::fs::read_to_string(kept.join("0/q7xk2mvp").join(name)).unwrap();
+        assert_eq!(read("y9fz3wqd"), "w8r");
+        assert_eq!(read("h3nd8wzr/吾輩は猫である"), "k3v");
+    }
+
+    #[test]
     fn a_copy_is_removed_three_months_after_it_was_taken_and_not_before() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("k3vb8wza");
@@ -708,9 +724,10 @@ mod tests {
         let before = malakt_core::now_ms();
         let kept = keep(std::slice::from_ref(&file), &root).unwrap().unwrap();
         let after = malakt_core::now_ms();
-        expire(&root, before + KEPT_MS - 1);
+        let three_months = 90 * 24 * 60 * 60 * 1000;
+        expire(&root, before + three_months - 1);
         assert!(kept.join("0/q7xk2mvp").is_file());
-        expire(&root, after + KEPT_MS);
+        expire(&root, after + three_months);
         assert!(!kept.exists());
         assert_eq!(std::fs::read_to_string(file).unwrap(), "w8r");
     }

@@ -229,6 +229,23 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_inside_a_workspace_moves_among_its_siblings() {
+        let (_dir, mut app) = open_app();
+        let parent = app.store.create_workspace(None, "k7n3p").unwrap().id;
+        app.store.create_workspace(Some(&parent), "w5r8k").unwrap();
+        let second = app.store.create_workspace(Some(&parent), "m2v9x").unwrap();
+        app.note(Ok(()));
+        app.shift_workspace(&second.id, true);
+        let children: Vec<&str> = app
+            .workspaces
+            .iter()
+            .filter(|space| space.parent_id.as_ref() == Some(&parent))
+            .map(|space| space.name.as_str())
+            .collect();
+        assert_eq!(children, ["m2v9x", "w5r8k"]);
+    }
+
+    #[test]
     fn a_child_workspace_is_folded_until_the_parent_is_opened_again() {
         let (_dir, mut app) = open_app();
         press(&mut app, KeyCode::Char('W'));

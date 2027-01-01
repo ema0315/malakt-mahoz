@@ -643,6 +643,26 @@ fn a_handed_over_job_runs_its_tools_and_keeps_only_the_report() {
     );
 }
 
+#[test]
+fn a_handed_over_job_reports_only_its_last_words() {
+    let tools = Mock::default();
+    let hand = [(toolbox::DELEGATE, json!({"context": "q7xk2mvp"}))];
+    let calls = [("list_tasks", json!({}))];
+    let answers = vec![
+        reply("", &hand),
+        reply("w4n9zt", &calls),
+        reply("h2v6b", &[]),
+        reply(TEXT, &[]),
+    ];
+    let (done, turns, _) = answer(&tools, answers);
+    assert_eq!(done, Ok(()));
+    let kept = results(&turns)[0].0;
+    assert!(
+        kept.starts_with(&format!("h2v6b{}", compact::WORK_MARK)),
+        "{kept}"
+    );
+}
+
 struct Kept {
     wire: Wire,
     answers: RefCell<VecDeque<Value>>,

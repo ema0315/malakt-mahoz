@@ -701,6 +701,10 @@ mod tests {
             "「/mnt/c/q7xk/zr4n w8cn/p5tj.txt」"
         );
         assert_eq!(
+            told(r#""C:\q7xk" と "C:\q7xk\吾輩は猫""#),
+            r#""/mnt/c/q7xk" と "/mnt/c/q7xk/吾輩は猫""#
+        );
+        assert_eq!(
             told(r#"\"C:\\q7xk\\zr4n w8cn\\p5tj\""#),
             r#"\"/mnt/c/q7xk/zr4n w8cn/p5tj\""#
         );

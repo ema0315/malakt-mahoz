@@ -629,6 +629,26 @@ mod tests {
     }
 
     #[test]
+    fn a_terminal_command_needs_an_explanation_before_the_user_is_asked() {
+        let needs = |args: Value| unexplained(TERMINAL, &args);
+        assert!(needs(json!({"action": "send", "command": "q7xk2m"})));
+        assert!(needs(json!({"action": "open", "command": "q7xk2m"})));
+        assert!(!needs(json!({"action": "open"})));
+        assert!(!needs(
+            json!({"action": "send", "command": "q7xk2m", EXPLAIN: "吾輩は猫である。"})
+        ));
+    }
+
+    #[cfg(feature = "files")]
+    #[test]
+    fn the_user_is_told_which_plugin_tool_converts_a_file_before_it_is_sent() {
+        let converted = json!({"name": "q7xk2mvp",
+            "input": {"k3vb8wza": {"$file": "/y9fz3wqd", "as": "h3nd__w4n9zt"}}});
+        let asked = app_question(PAGE_TOOL, &converted);
+        assert!(asked.contains("h3nd__w4n9zt"), "{asked}");
+    }
+
+    #[test]
     fn a_page_tool_asks_only_when_it_sends_a_file() {
         let plain = json!({"name": "q7xk2mvp", "input": {"k3vb8wza": "/y9fz3wqd"}});
         let file = json!({"name": "q7xk2mvp", "input": {"k3vb8wza": {"$file": "/y9fz3wqd", "as": "base64"}}});
