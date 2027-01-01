@@ -2898,3 +2898,129 @@ fn a_pc_profile_takes_the_bot_setting_of_the_lock_screen_from_the_phone() {
     malakt_core::lock::set_shows_bot(&mut home, false).unwrap();
     assert_eq!(ask(), json!({"shows":false}));
 }
+
+#[test]
+fn a_task_open_on_the_phone_and_deleted_on_the_pc_refuses_the_comment_and_does_not_bring_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("k6ds0e");
+    let mut phone = Client::open(&path).unwrap();
+    let id = act(&mut phone, json!({"act":"add_task","title":"q7xk2m"}))["id"].clone();
+    let opened = view(&mut phone, json!({"view":"task","id":id}));
+    assert_eq!(opened["title"], "q7xk2m");
+    let form = send(&mut phone, json!({"action":"edit","kind":"task","id":id}));
+    let mut pc = Store::open(&path).unwrap();
+    pc.delete_task(id.as_str().unwrap()).unwrap();
+    drop(pc);
+    let mut values = form["values"].clone();
+    values["comment"] = json!("3yh5xt");
+    let sent = json!({"op":"native","action":"save","kind":"task","id":id,"original":form["values"],"values":values});
+    let refused: Value = serde_json::from_str(&phone.call(&sent.to_string())).unwrap();
+    assert!(refused.get("error").is_some(), "{refused}");
+    let pc = Store::open(&path).unwrap();
+    assert!(pc.task(id.as_str().unwrap()).is_err());
+    assert!(pc.all_tasks().unwrap().iter().all(|t| t.title != "q7xk2m"));
+}
+
+#[test]
+fn a_task_copied_and_moved_on_the_phone_keeps_each_file_when_the_other_task_is_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::open(dir.path().join("v3fk7s")).unwrap();
+    let home = space(&mut client, "n8qe2r", None);
+    let other = space(&mut client, "d5ym1w", None);
+    let task = act(
+        &mut client,
+        json!({"act":"add_task","scope":home,"title":"j2nq7v"}),
+    )["id"]
+        .clone();
+    let first = dir.path().join("b7tc4p.txt");
+    std::fs::write(&first, "吾輩は猫である。").unwrap();
+    send(
+        &mut client,
+        json!({"action":"attach","id":task,"path":first}),
+    );
+    let copy = act(&mut client, json!({"act":"duplicate","ids":[task]}))["id"].clone();
+    let second = dir.path().join("x9ek3d.txt");
+    std::fs::write(&second, "名前はまだ無い。").unwrap();
+    send(
+        &mut client,
+        json!({"action":"attach","id":copy,"path":second}),
+    );
+    act(
+        &mut client,
+        json!({"act":"move","ids":[copy],"workspace":other}),
+    );
+    let copy_file = |client: &mut Client, task: &Value| -> Value {
+        let view = view(client, json!({"view":"task","id":task}));
+        view["files"][0]["id"].clone()
+    };
+    assert!(listed(&mut client, &other)
+        .iter()
+        .any(|row| row["id"] == copy));
+
+    act(&mut client, json!({"act":"delete_tasks","ids":[task]}));
+    assert!(listed(&mut client, &home)
+        .iter()
+        .all(|row| row["id"] != task));
+    let left = dir.path().join("m4ab9q");
+    let file = copy_file(&mut client, &copy);
+    send(
+        &mut client,
+        json!({"action":"copy_file","id":file,"path":left}),
+    );
+    assert_eq!(
+        std::fs::read(&left).unwrap(),
+        std::fs::read(&second).unwrap()
+    );
+    assert_eq!(act(&mut client, json!({"act":"undo"}))["undone"], true);
+    assert!(listed(&mut client, &home)
+        .iter()
+        .any(|row| row["id"] == task));
+    let back = view(&mut client, json!({"view":"task","id":task}));
+    assert_eq!(back["files"].as_array().unwrap().len(), 1);
+    let kept = dir.path().join("f2tz6w");
+    let first_file = back["files"][0]["id"].clone();
+    send(
+        &mut client,
+        json!({"action":"copy_file","id":first_file,"path":kept}),
+    );
+    assert_eq!(
+        std::fs::read(&kept).unwrap(),
+        std::fs::read(&first).unwrap()
+    );
+}
+
+#[test]
+fn a_workspace_deleted_on_the_pc_while_the_phone_has_it_open_leaves_its_list_and_refuses_a_task_added_to_it_after(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t5gh8e");
+    let mut phone = Client::open(&path).unwrap();
+    let ws = space(&mut phone, "y2kc7r", None);
+    let kept = space(&mut phone, "p9vn3b", None);
+    let before = act(
+        &mut phone,
+        json!({"act":"add_task","scope":ws,"title":"吾輩は猫である。"}),
+    )["id"]
+        .clone();
+    assert!(listed(&mut phone, &ws)
+        .iter()
+        .any(|row| row["id"] == before));
+    let mut pc = Store::open(&path).unwrap();
+    pc.delete_workspace(ws.as_str()).unwrap();
+    drop(pc);
+    assert!(listed(&mut phone, &kept).is_empty());
+    let shell = view(&mut phone, json!({"view":"shell"}));
+    assert!(shell["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|w| w["id"] != ws));
+    let after: Value = serde_json::from_str(
+        &phone.call(&json!({"op":"act","act":"add_task","scope":ws,"title":"q7xk2m"}).to_string()),
+    )
+    .unwrap();
+    assert!(after.get("error").is_some(), "{after}");
+    let pc = Store::open(&path).unwrap();
+    assert!(pc.task(before.as_str().unwrap()).is_err());
+    assert!(pc.all_tasks().unwrap().iter().all(|t| t.title != "q7xk2m"));
+}

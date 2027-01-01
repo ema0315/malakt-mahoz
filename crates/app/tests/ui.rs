@@ -27157,3 +27157,54 @@ fn the_lock_screen_bot_switch_and_the_lock_menus_stay_set_after_a_restart(
         assert_eq!(v.locked_notices(cx), lock::LockedNotices::Hidden);
     });
 }
+
+#[gpui_kit::test]
+fn a_task_moved_from_its_open_detail_takes_its_label_to_the_labels_of_the_other_workspace(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let (src, dst, id) = write_in(cx, &view, |s| {
+        let src = s.create_workspace(None, "q7xk2mvp")?.id;
+        let dst = s.create_workspace(None, "w3hd8rtz")?.id;
+        let labeled = |title: &str, category: &str| malakt_core::TaskDraft {
+            title: title.into(),
+            categories: vec![category.to_owned()],
+            ..Default::default()
+        };
+        let id = s
+            .create_task(Some(&src), &labeled("何でも薄暗い", "h5ta9wzs"))?
+            .id;
+        s.create_task(Some(&src), &labeled("ニャーニャー泣いていた", "k3vn8rtc"))?;
+        s.create_task(Some(&dst), &labeled("ここで始めて", "p7ycm3xs"))?;
+        Ok((src, dst, id))
+    })
+    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(src.clone()), cx)));
+    cx.run_until_parked();
+    let sorted_categories = |cx: &mut TestAppContext| {
+        let mut categories = cx.update(|cx| view.read(cx).categories.clone());
+        categories.sort();
+        categories
+    };
+    assert_eq!(sorted_categories(cx), ["h5ta9wzs", "k3vn8rtc"]);
+
+    click(cx, window, ("title", 0usize));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).panel.clone()),
+        Some(id.clone())
+    );
+    click(cx, window, "move-task");
+    click(cx, window, ("move-to", 1usize));
+    assert_eq!(
+        store(cx, |s| s.task(&id).unwrap().workspace_id),
+        Some(dst.clone())
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).panel.clone()),
+        Some(id.clone())
+    );
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(dst.clone()), cx)));
+    cx.run_until_parked();
+    assert_eq!(sorted_categories(cx), ["h5ta9wzs", "p7ycm3xs"]);
+}

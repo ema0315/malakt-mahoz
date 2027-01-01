@@ -3109,3 +3109,120 @@ fn a_changed_schedule_template_reaches_only_the_next_round_and_a_turned_off_one_
     assert_eq!(third.len(), 1);
     assert_eq!(round(&s, &third[0]), (9, vec!["y3hb6d".to_owned()]));
 }
+
+#[test]
+fn a_notice_expires_after_its_kept_days_while_the_completed_task_and_its_history_stay() {
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "k4vn8rtc").unwrap();
+    let task = s
+        .create_task(Some(&ws.id), &draft("名前はまだ無い"))
+        .unwrap();
+    s.add_comment(&task.id, None, "どこで生れたかとんと見当がつかぬ")
+        .unwrap();
+    s.set_task_status(&task.id, Status::Completed).unwrap();
+    let history = s.changes(&task.id).unwrap().len();
+    assert!(history > 0);
+
+    s.set_notice_keep(malakt_core::notice::NoticeKeep::Day)
+        .unwrap();
+    assert!(s
+        .add_fault_notice("ニャーニャー泣いていた事だけは記憶している")
+        .unwrap());
+    let made = s.notices(10).unwrap()[0].created_at / 1000;
+
+    let early = s.expire_notices(made + 12 * 3600).unwrap();
+    assert_eq!(early.deleted, 0);
+    assert_eq!(s.notices(10).unwrap().len(), 1);
+
+    let late = s.expire_notices(made + 2 * 86_400).unwrap();
+    assert_eq!(late.deleted, 1);
+    assert!(s.notices(10).unwrap().is_empty());
+    assert_eq!(late.next, made + 2 * 86_400 + 86_400);
+
+    let kept = s.task(&task.id).unwrap();
+    assert_eq!(kept.status, Status::Completed);
+    assert_eq!(s.comments(&task.id).unwrap().len(), 1);
+    assert_eq!(s.changes(&task.id).unwrap().len(), history);
+}
+
+#[test]
+fn a_server_event_is_not_taken_in_as_a_task_while_a_local_task_goes_out_once_and_the_event_stays() {
+    use malakt_caldav::http::Found;
+    use malakt_caldav::memory::Memory;
+
+    const CAL: &str = "/q7xk/cal/";
+    const ME: &str = "https://r4tn.example/u/h2mv";
+    let mut s = Store::open_in_memory().unwrap();
+    s.ensure_self().unwrap();
+    let account = s
+        .add_caldav_account(
+            "https://z3pk.example/dav/",
+            "b8wd",
+            "",
+            &[ME.to_owned()],
+            &[Found {
+                href: CAL.into(),
+                name: "y6qe".into(),
+                read_only: false,
+            }],
+        )
+        .unwrap();
+    let cal = s.caldav_calendars(&account.id).unwrap().remove(0);
+    let ws = s.create_workspace(None, "n5ra").unwrap();
+    s.link_caldav_calendar(&cal.id, Some(&ws.id)).unwrap();
+
+    let mut server = Memory::new();
+    let event = format!("{CAL}e1.ics");
+    server.edit(
+        &event,
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//k9sv//EN\r\nBEGIN:VEVENT\r\nUID:e1\r\nSUMMARY:x8kd\r\nDTSTART;VALUE=DATE:20261201\r\nDTEND;VALUE=DATE:20261202\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    );
+    let sync = |s: &mut Store, server: &mut Memory| {
+        let input = s.caldav_input(&account.id).unwrap();
+        let out = malakt_caldav::sync(server, &input);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        let applied = s.apply_caldav(&account.id, &out).unwrap();
+        assert!(applied.errors.is_empty(), "{:?}", applied.errors);
+    };
+    let titles = |s: &Store| {
+        let mut titles: Vec<String> = s
+            .tasks(ws.id.as_str(), &Default::default())
+            .unwrap()
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        titles.sort();
+        titles
+    };
+
+    sync(&mut s, &mut server);
+    assert!(titles(&s).is_empty());
+
+    s.create_task(Some(&ws.id), &TaskDraft::titled("m2vb"))
+        .unwrap();
+    sync(&mut s, &mut server);
+    assert_eq!(titles(&s), ["m2vb"]);
+    let sent: Vec<_> = server
+        .objects
+        .values()
+        .filter(|(_, ics)| ics.contains("SUMMARY:m2vb"))
+        .collect();
+    assert_eq!(sent.len(), 1);
+    assert!(server.objects[&event].1.contains("BEGIN:VEVENT"));
+    assert!(!server.objects[&event].1.contains("VTODO"));
+
+    sync(&mut s, &mut server);
+    assert_eq!(titles(&s), ["m2vb"]);
+    assert_eq!(
+        server
+            .objects
+            .values()
+            .filter(|(_, ics)| ics.contains("SUMMARY:m2vb"))
+            .count(),
+        1
+    );
+    assert!(!server
+        .objects
+        .values()
+        .any(|(_, ics)| ics.contains("SUMMARY:x8kd") && ics.contains("VTODO")));
+}

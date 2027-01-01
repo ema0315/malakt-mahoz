@@ -2426,3 +2426,184 @@ fn the_app_settings_the_ai_changes_are_saved_past_the_open_settings_screen(
         assert_eq!(malakt_mahoz::language::chosen(cx).as_deref(), Some("ja"));
     });
 }
+
+#[gpui_kit::test]
+fn a_deletion_the_user_denies_stays_and_the_same_ask_allowed_later_is_taken_back_by_undo(
+    cx: &mut TestAppContext,
+) {
+    let mut seed = Store::open_in_memory().unwrap();
+    ask_before_deleting(&mut seed);
+    let kept = seed
+        .create_task(None, &TaskDraft::titled("名前はまだ無い"))
+        .unwrap();
+    let world = start(cx, seed);
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+    let session = session(cx);
+
+    world.call(
+        "delete_task",
+        json!({"id": kept.id}),
+        "とんと見当がつかぬ。",
+    );
+    say(cx, window, &pane, "どこで生れたか");
+    let asked = read(cx, |s| s.pending.as_ref().map(|p| p.text.to_string()));
+    assert!(asked.is_some_and(|text| text.contains("名前はまだ無い")));
+    assert_eq!(tasks(cx).len(), 1);
+
+    click(cx, window, "ai-deny");
+    assert_eq!(tasks(cx).len(), 1);
+    assert_eq!(last_tool(cx).1, ToolState::Denied);
+
+    world.call("delete_task", json!({"id": kept.id}), "ここで始めて人間");
+    say(cx, window, &pane, "めじめした所で");
+    click(cx, window, "ai-allow");
+    assert!(tasks(cx).is_empty());
+    assert_eq!(last_tool(cx).1, ToolState::Done);
+
+    world.call("undo", json!({}), "獰悪な種族");
+    say(cx, window, &pane, "どこで生れたか");
+    let left: Vec<String> = tasks(cx).into_iter().map(|t| t.title).collect();
+    assert_eq!(left, ["名前はまだ無い"]);
+    cx.update(|cx| assert!(!session.read(cx).busy));
+}
+
+#[gpui_kit::test]
+fn an_artifact_the_ai_edits_twice_goes_back_to_its_first_version_and_stays_under_its_task(
+    cx: &mut TestAppContext,
+) {
+    let mut seed = Store::open_in_memory().unwrap();
+    let task = seed
+        .create_task(None, &TaskDraft::titled("名前はまだ無い"))
+        .unwrap();
+    let world = start(cx, seed);
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+
+    world.call(
+        "create_artifact",
+        json!({"title": "q7xk2mvp", "kind": "markdown", "content": "吾輩は猫である", "task_id": task.id}),
+        "ここで始めて人間",
+    );
+    say(cx, window, &pane, "どこで生れたか");
+    let (made, error) = world.last_result();
+    assert!(!error, "{made}");
+    let id = serde_json::from_str::<Value>(&made).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let body_of = |cx: &mut TestAppContext| store(cx, |s| s.artifact(&id).unwrap().body);
+    let under_task = |cx: &mut TestAppContext| {
+        store(cx, |s| s.task_artifacts(&task.id).unwrap())
+            .into_iter()
+            .map(|a| a.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(body_of(cx), "吾輩は猫である");
+    assert_eq!(under_task(cx), [id.clone()]);
+
+    world.call(
+        "update_artifact",
+        json!({"id": id, "content": "どこで生れた"}),
+        "とんと見当がつかぬ",
+    );
+    say(cx, window, &pane, "何でも薄暗い");
+    assert_eq!(body_of(cx), "どこで生れた");
+
+    world.call(
+        "update_artifact",
+        json!({"id": id, "content": "薄暗いじめじめ"}),
+        "しかもあとで聞くと",
+    );
+    say(cx, window, &pane, "ニャーニャー泣いていた事");
+    assert_eq!(body_of(cx), "薄暗いじめじめ");
+
+    world.call(
+        "restore_artifact_version",
+        json!({"id": id, "revision": 1}),
+        "この書生というのは",
+    );
+    say(cx, window, &pane, "しかしその当時は何");
+    assert_eq!(body_of(cx), "吾輩は猫である");
+    let (restored, error) = world.last_result();
+    assert!(!error && restored.contains("\"restored\":1"), "{restored}");
+
+    world.call("open_task", json!({"id": task.id}), "時々我々を捕えて");
+    say(cx, window, &pane, "煮て食う");
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.id.as_str())));
+    ui(cx, window, |window, _| {
+        assert!(window.find(("task-artifact", 0usize)).visible());
+        assert!(window.try_find(("task-artifact", 1usize)).is_none());
+    });
+    assert_eq!(under_task(cx), [id]);
+}
+
+#[gpui_kit::test]
+fn a_routine_the_user_turns_off_in_the_chat_stops_running_and_its_notices_and_chats_stop(
+    cx: &mut TestAppContext,
+) {
+    let mut seed = Store::open_in_memory().unwrap();
+    let bot = seed.create_ai_bot("k7vw2dqz", "").unwrap();
+    let workspace = seed.create_workspace(None, "b4jn6tgm").unwrap().id;
+    let world = start(cx, seed);
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+    let routines = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .routines(Some(&workspace))
+                .unwrap()
+        })
+    };
+    let notices = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap().len())
+    };
+
+    world.call(
+        "create_routine",
+        json!({
+            "name": "r8ms5hcl",
+            "workspace_id": workspace,
+            "bot_id": bot.id,
+            "schedule": {"unit": "week", "from": "2099-11-30", "time": "15:00"},
+            "instruction": "名前はまだ無い",
+        }),
+        "どこで生れたかとんと見当がつかぬ。",
+    );
+    say(cx, window, &pane, "吾輩はここで始めて人間");
+    wait(cx, "何でも薄暗いじめじめした", |s| {
+        !s.busy && world.sent.lock().unwrap().len() == 2
+    });
+    let id = routines(cx)[0].id.clone();
+
+    world
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(text_reply("ここで始めて人間というものを見た。"));
+    let started = session(cx).update(cx, |s, cx| s.run_routines("2099-11-30 15:00", cx));
+    assert_eq!(started, 1);
+    wait(cx, "つかぬ何でも薄暗い", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    assert_eq!(notices(cx), 1);
+
+    world.call(
+        "update_routine",
+        json!({"id": id, "enabled": false}),
+        "とんと見当がつかぬ",
+    );
+    say(cx, window, &pane, "ニャーニャー泣いていた事");
+    let (stopped, error) = world.last_result();
+    assert!(!error, "{stopped}");
+    assert!(!routines(cx)[0].enabled);
+
+    let later = session(cx).update(cx, |s, cx| s.run_routines("2099-12-07 15:00", cx));
+    assert_eq!(later, 0);
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.parallel.len()), 1);
+    assert_eq!(notices(cx), 1);
+    assert!(!routines(cx)[0].enabled);
+}

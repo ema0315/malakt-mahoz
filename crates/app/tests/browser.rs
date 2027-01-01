@@ -10183,3 +10183,177 @@ fn a_bot_is_answered_when_the_page_never_returns_its_text(cx: &mut TestAppContex
     assert!(world.fake(tab).held_read.borrow().is_some());
     assert!(world.last_result().1);
 }
+
+#[gpui_kit::test]
+fn a_typed_url_and_a_reopened_tab_keep_their_order_after_a_restart(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let world = start(cx, Store::open(&path).unwrap());
+    let (window, _view) = open(cx);
+    open_shell(cx, window);
+    add_tab(cx, window, "ブラウザ");
+    input_and_press(cx, window, "ij8nrifm.example/a", "enter");
+    add_tab(cx, window, "ブラウザ");
+    input_and_press(cx, window, "ij8nrifm.example/b", "enter");
+    let second = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let first = terms(cx, |t| t.pages[0].id);
+    click(cx, window, ("term-close", second as usize));
+    assert_eq!(
+        terms(cx, |t| t
+            .pages
+            .iter()
+            .map(|p| p.url.clone())
+            .collect::<Vec<_>>()),
+        ["https://ij8nrifm.example/a"]
+    );
+    press_in_page(
+        cx,
+        &world,
+        window,
+        first,
+        key("ctrl-shift-t", "cmd-shift-t"),
+    );
+    let before = terms(cx, |t| {
+        t.pages.iter().map(|p| p.url.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(
+        before,
+        ["https://ij8nrifm.example/a", "https://ij8nrifm.example/b"]
+    );
+
+    let mut again = cx.new_app();
+    std::mem::forget(again.clone());
+    let _again = start(&mut again, Store::open(&path).unwrap());
+    let after = terms(&mut again, |t| {
+        t.pages.iter().map(|p| p.url.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(after, before);
+}
+
+#[gpui_kit::test]
+fn a_find_stays_with_the_tab_it_was_typed_in_after_switching_away_and_back(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, _view) = start_with_chat(cx);
+    let first = open_page(cx, window, "https://ij8nrifm.example/a");
+    let second = open_page(cx, window, "https://ij8nrifm.example/b");
+    click(cx, window, ("browser-tab", first as usize));
+    ui(cx, window, |_, _| {});
+    press_in_page(cx, &world, window, first, key("ctrl-f", "cmd-f"));
+    input(cx, window, "書生");
+    press(cx, window, "enter");
+    assert!(world
+        .fake(first)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c == "find 書生 from top"));
+
+    click(cx, window, ("browser-tab", second as usize));
+    ui(cx, window, |_, _| {});
+    click(cx, window, ("browser-tab", first as usize));
+    ui(cx, window, |_, _| {});
+    press(cx, window, "enter");
+    assert!(visible(cx, window, "browser-find"));
+    assert!(world
+        .fake(first)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c == "find 書生 next"));
+    assert!(!world
+        .fake(second)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c.starts_with("find")));
+}
+
+#[gpui_kit::test]
+fn tabs_zoom_and_the_active_tab_come_back_unchanged_after_a_lock_and_an_unlock(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, _view) = start_with_chat(cx);
+    let first = open_page(cx, window, "https://ij8nrifm.example/a");
+    world.send(first, Event::Zoom(Zoom::In));
+    ui(cx, window, |_, _| {});
+    let second = open_page(cx, window, "https://ij8nrifm.example/b");
+    world.send(second, Event::Zoom(Zoom::In));
+    world.send(second, Event::Zoom(Zoom::In));
+    ui(cx, window, |_, _| {});
+    click(cx, window, ("browser-tab", first as usize));
+    ui(cx, window, |_, _| {});
+    let zoom_first = terms(cx, |t| t.page(first).unwrap().zoom);
+    let zoom_second = terms(cx, |t| t.page(second).unwrap().zoom);
+    assert_eq!(zoom_first, 1.1);
+    assert!(zoom_second > zoom_first);
+
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
+            db.unlocked = false;
+            cx.notify();
+        })
+    });
+    ui(cx, window, |_, _| {});
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
+            db.unlocked = true;
+            cx.notify();
+        })
+    });
+    ui(cx, window, |_, _| {});
+
+    assert_eq!(terms(cx, |t| t.pages.len()), 2);
+    assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(first));
+    assert_eq!(terms(cx, |t| t.page(first).unwrap().zoom), zoom_first);
+    assert_eq!(terms(cx, |t| t.page(second).unwrap().zoom), zoom_second);
+    assert_eq!(
+        saved_tabs(cx).as_deref(),
+        Some(r#"["https://ij8nrifm.example/a","https://ij8nrifm.example/b"]"#)
+    );
+}
+
+#[gpui_kit::test]
+fn a_closed_task_page_reopens_with_its_own_task_beside_it(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    open_shell(cx, window);
+    let first_task = task_with_url(cx, "q7xk2mvp", "https://ij8nrifm.example/1");
+    let second_task = task_with_url(cx, "w3nq8tdz", "https://ij8nrifm.example/2");
+    open_task(cx, window, &view, &first_task);
+    click(cx, window, ("task-url", 0usize));
+    let first = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    open_task(cx, window, &view, &second_task);
+    click(cx, window, ("task-url", 0usize));
+    let second = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    assert_eq!(
+        terms(cx, |t| t.page(second).unwrap().task.clone()),
+        Some(second_task.clone())
+    );
+
+    click(cx, window, ("term-close", second as usize));
+    assert_eq!(terms(cx, |t| t.pages.len()), 1);
+    press_in_page(
+        cx,
+        &world,
+        window,
+        first,
+        key("ctrl-shift-t", "cmd-shift-t"),
+    );
+
+    let reopened = terms(cx, |t| {
+        t.active_page().map(|p| (p.url.clone(), p.task.clone()))
+    });
+    assert_eq!(
+        reopened,
+        Some((
+            "https://ij8nrifm.example/2".to_owned(),
+            Some(second_task.clone())
+        ))
+    );
+    assert_eq!(terms(cx, |t| t.pages.len()), 2);
+    assert_eq!(
+        terms(cx, |t| t.page(first).unwrap().task.clone()),
+        Some(first_task.clone())
+    );
+}
