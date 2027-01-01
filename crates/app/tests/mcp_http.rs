@@ -877,3 +877,66 @@ fn a_webhook_queues_its_routine_only_with_a_key_that_may_write() {
     assert_eq!(hook(&format!("?key={key}")), 202);
     assert_eq!(app.claim_routine(now).unwrap().unwrap().id, made.id);
 }
+
+#[test]
+fn a_task_an_agent_adds_with_a_due_reaches_the_notices_and_the_agents_undo_takes_back_its_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut app = Store::open(&path).unwrap();
+    app.ensure_self().unwrap();
+    app.set_due_alert_hour(0).unwrap();
+    let rule = app.keyless_rules().unwrap().remove(0);
+    app.remove_keyless_rule(&rule.id).unwrap();
+    let issued = app.issue_access_key("k5vw3tqn", false, false).unwrap();
+    let http = Http::start(path.clone(), 0).unwrap();
+    let port = http.port();
+    let (_, headers, _) = post(
+        port,
+        "",
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18",
+                           "clientInfo": {"name": "k5vw3tqn", "version": "1"}}}),
+    );
+    let auth = format!(
+        "Mcp-Session-Id: {}\r\nAuthorization: Bearer {}\r\n",
+        header(&headers, "mcp-session-id").unwrap(),
+        issued.secret
+    );
+    let result = |body: &str| -> Value {
+        let reply: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(reply["result"]["isError"], false, "{body}");
+        serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call(
+            "create_task",
+            json!({"title": "m7ae2rxs", "due": "2099-03-14"}),
+        ),
+    );
+    let id = result(&body)["id"].as_str().unwrap().to_owned();
+    let fires = app.task_fire_times(&id, Some("2099-03-14")).unwrap();
+    assert!(!fires.is_empty());
+    app.sweep_due_alerts(fires[0]).unwrap();
+    let noticed = app
+        .notices(20)
+        .unwrap()
+        .iter()
+        .any(|n| n.task_id.as_deref() == Some(id.as_str()) && n.task_title == "m7ae2rxs");
+    assert!(noticed);
+
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call("update_task", json!({"id": id, "title": "h2sn9wcq"})),
+    );
+    assert_eq!(result(&body)["title"], "h2sn9wcq");
+    assert_eq!(app.task(&id).unwrap().title, "h2sn9wcq");
+
+    let (_, _, body) = post(port, &auth, &call("undo", json!({})));
+    result(&body);
+    assert_eq!(app.task(&id).unwrap().title, "m7ae2rxs");
+    drop(http);
+}

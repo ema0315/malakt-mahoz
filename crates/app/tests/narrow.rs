@@ -495,3 +495,91 @@ fn phone_wide_calendars_show_the_workspace_under_the_name(cx: &mut TestAppContex
         assert!(name.bottom() <= link.top(), "{name:?} {link:?}");
     });
 }
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_phone_shell_keeps_each_tabs_half_line_and_its_screen_inside_the_phone_width(
+    cx: &mut TestAppContext,
+) {
+    let (window, view, task) = start(cx);
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |t, cx| {
+            t.set_profiles(vec![profile("sh", "/bin/sh")], cx)
+        })
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |view, cx| view.open_panel(&task, window, cx));
+    });
+    click(cx, window, "task-terminal");
+    ui(cx, window, |window, cx| {
+        window.input("echo q7xk2mvp-$((9+9))", cx)
+    });
+    add_tab(cx, window, "ターミナル");
+    ui(cx, window, |window, cx| window.input("echo z3r8wq", cx));
+    ui(cx, window, |window, _| {
+        assert_eq!(
+            outside(window, "term-screen", 0., 390.),
+            Vec::<String>::new()
+        );
+    });
+    let first = cx
+        .update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .tabs
+                .first()
+                .map(|tab| tab.id as usize)
+        })
+        .unwrap();
+    ui(cx, window, |window, cx| {
+        show_tab_in_strip(window, ("term-tab", first), cx);
+        window.click(("term-tab", first), cx)
+    });
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        let shown = cx.update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .active_tab()
+                .map(|tab| tab.terminal.snapshot().text())
+                .unwrap_or_default()
+        });
+        if shown.contains("q7xk2mvp-18\n") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let shown = cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .active_tab()
+            .map(|tab| tab.terminal.snapshot().text())
+            .unwrap_or_default()
+    });
+    assert!(shown.contains("q7xk2mvp-18\n"), "{shown}");
+    ui(cx, window, |window, _| {
+        assert_eq!(
+            outside(window, "term-screen", 0., 390.),
+            Vec::<String>::new()
+        );
+    });
+}
+
+#[cfg(unix)]
+fn show_tab_in_strip(window: &mut Window, id: (&'static str, usize), cx: &mut gpui_kit::App) {
+    let strip = window.find("term-tabs").bounds();
+    let tab = window.find(id).bounds();
+    let delta = if tab.left() < strip.left() {
+        strip.left() - tab.left()
+    } else if tab.right() > strip.right() {
+        strip.right() - tab.right()
+    } else {
+        return;
+    };
+    window.scroll(
+        "term-tabs",
+        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(delta, px(0.))),
+        cx,
+    );
+}

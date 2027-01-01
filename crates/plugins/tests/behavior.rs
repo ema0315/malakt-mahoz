@@ -731,3 +731,121 @@ fn the_file_example_gives_the_text_of_an_allowed_file_to_its_tool() {
     found.granted = vec![file.clone()];
     assert_eq!(run(&found).unwrap(), "\"吾輩は猫である\"");
 }
+
+#[test]
+fn a_saved_value_stays_through_an_update_and_a_disable_and_enable_after_each_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = malakt_core::Store::open_in_memory().unwrap();
+    let open = |store: &malakt_core::Store| {
+        malakt_plugins::shelf::load_own(store, Some(dir.path().join("plugins")), Vec::new())
+    };
+    let url = "https://q7xk2mvp.example/w5c8hz.toml";
+    let fetch_version = |version: &str| {
+        let body = format!(
+            "wasm_base64 = \"AGFzbQ==\"\n{}",
+            VALUE_PLUGIN_TOML.replace("version = \"1\"", &format!("version = \"{version}\""))
+        );
+        malakt_plugins::fetch(
+            &|_, _, _| {
+                Ok(malakt_plugins::Reply {
+                    status: 200,
+                    body: body.clone().into_bytes(),
+                    ..Default::default()
+                })
+            },
+            url,
+            "",
+        )
+        .unwrap()
+    };
+    let keep = |store: &mut malakt_core::Store, version: &str| {
+        let plugins = open(store);
+        let over = plugins.plugin("q7xk2mvp").map(|found| found.hash.clone());
+        malakt_plugins::shelf::change(
+            store,
+            &plugins,
+            malakt_plugins::ShelfChange::Keep {
+                fetched: Box::new(fetch_version(version)),
+                over,
+            },
+        )
+        .unwrap();
+    };
+    let apply = |store: &mut malakt_core::Store, change: malakt_plugins::ShelfChange| {
+        let plugins = open(store);
+        malakt_plugins::shelf::change(store, &plugins, change).unwrap();
+    };
+    let state_of = |store: &malakt_core::Store| {
+        let plugins = open(store);
+        let found = plugins.plugin("q7xk2mvp").unwrap();
+        (
+            plugins.state(found),
+            found.manifest.version.clone(),
+            found.hash.clone(),
+            malakt_plugins::shelf::values(store, found).unwrap(),
+        )
+    };
+
+    keep(&mut store, "1");
+    let (state, _, hash, _) = state_of(&store);
+    assert_eq!(state, malakt_plugins::State::Off);
+    apply(
+        &mut store,
+        malakt_plugins::ShelfChange::Enable { hash: hash.clone() },
+    );
+    let (_, _, hash, values) = state_of(&store);
+    assert_eq!(values, json!({"t1gh": "", "u2fj": false}));
+
+    apply(
+        &mut store,
+        malakt_plugins::ShelfChange::Save {
+            hash: hash.clone(),
+            settings: json!({"t1gh": "e5tq", "u2fj": true}),
+        },
+    );
+    let (_, _, hash, values) = state_of(&store);
+    assert_eq!(values, json!({"t1gh": "e5tq", "u2fj": true}));
+
+    keep(&mut store, "2");
+    let (state, version, hash2, values) = state_of(&store);
+    assert_eq!(version, "2");
+    assert_ne!(hash2, hash);
+    assert_eq!(state, malakt_plugins::State::On);
+    assert_eq!(values, json!({"t1gh": "e5tq", "u2fj": true}));
+
+    apply(
+        &mut store,
+        malakt_plugins::ShelfChange::Disable {
+            hash: hash2.clone(),
+        },
+    );
+    let (state, _, _, values) = state_of(&store);
+    assert_eq!(state, malakt_plugins::State::Off);
+    assert_eq!(values, json!({"t1gh": "e5tq", "u2fj": true}));
+
+    apply(
+        &mut store,
+        malakt_plugins::ShelfChange::Enable { hash: hash2 },
+    );
+    let (state, version, _, values) = state_of(&store);
+    assert_eq!(state, malakt_plugins::State::On);
+    assert_eq!(version, "2");
+    assert_eq!(values, json!({"t1gh": "e5tq", "u2fj": true}));
+}
+
+const VALUE_PLUGIN_TOML: &str = r#"id = "q7xk2mvp"
+name = "t4hz9w"
+version = "1"
+api = 1
+permissions = ["read"]
+
+[[settings]]
+id = "t1gh"
+title = "k9sv"
+type = "text"
+
+[[settings]]
+id = "u2fj"
+title = "m3lc"
+type = "toggle"
+"#;

@@ -3303,3 +3303,111 @@ fn the_keys_move_into_a_terminal_pane_and_typing_runs_there(cx: &mut TestAppCont
         wait_text(cx, &format!("b-{}", n + n));
     }
 }
+
+#[gpui_kit::test]
+fn a_half_line_typed_in_one_tab_survives_closing_the_tab_beside_it(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    ui(cx, window, |window, cx| {
+        window.input("echo q7xk2mvp-$((3+3))", cx)
+    });
+    wait_text(cx, "q7xk2mvp-$((3+3))");
+    add_tab(cx, window, "ターミナル");
+    wait_text(cx, "$");
+    run(cx, window, "echo z3r8wq");
+    wait_text(cx, "z3r8wq\n");
+    let second = terms(cx, |t| t.tabs[1].id);
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.close(second, cx)));
+    cx.run_until_parked();
+    assert_eq!(terms(cx, |t| t.order().len()), 1);
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-tab", 1usize), cx);
+        window.click(("term-tab", 1usize), cx)
+    });
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    wait_text(cx, "q7xk2mvp-6\n");
+    assert!(
+        tab_text(cx, 0).contains("q7xk2mvp-6"),
+        "{}",
+        tab_text(cx, 0)
+    );
+    assert!(!tab_text(cx, 0).contains("z3r8wq"), "{}", tab_text(cx, 0));
+}
+
+#[gpui_kit::test]
+fn a_half_line_waits_while_the_shell_beside_it_exits_and_closes_itself(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    ui(cx, window, |window, cx| {
+        window.input("echo q7xk2mvp-$((7+7))", cx)
+    });
+    wait_text(cx, "q7xk2mvp-$((7+7))");
+    add_tab(cx, window, "ターミナル");
+    wait_text(cx, "$");
+    let first = terms(cx, |t| t.tabs[0].id as usize);
+    run(cx, window, "exit");
+    wait(cx, "the shell that exited closes", |t| t.order().len() == 1);
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-tab", first), cx);
+        window.click(("term-tab", first), cx)
+    });
+    wait_text(cx, "q7xk2mvp-$((7+7))");
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    wait_text(cx, "q7xk2mvp-14\n");
+    assert!(
+        tab_text(cx, 0).contains("q7xk2mvp-14"),
+        "{}",
+        tab_text(cx, 0)
+    );
+}
+
+#[gpui_kit::test]
+fn a_word_selected_in_one_tab_stays_there_while_the_other_tab_runs_and_copies_back(
+    cx: &mut TestAppContext,
+) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    run(cx, window, "clear; echo copy-me-please");
+    wait(cx, "copy-me-please", |t| {
+        t.active_tab()
+            .is_some_and(|tab| tab.terminal.snapshot().line(0) == "copy-me-please")
+    });
+    let area = cx
+        .update_window(window, |_, window, _| window.find("term-screen").bounds())
+        .unwrap();
+    let shown = screen(cx);
+    let cell_height = f32::from(area.size.height) / (shown.rows as f32 + 1.);
+    let at = point(px(60.), px(12. + cell_height * 0.5));
+    ui(cx, window, |window, cx| {
+        window.click_with_options(
+            "term-screen",
+            gpui_kit::test::ClickOptions::new()
+                .with_offset(at)
+                .with_count(2),
+            cx,
+        );
+    });
+    assert_eq!(
+        terms(cx, |t| t.active_tab().unwrap().terminal.selected_text()).as_deref(),
+        Some("copy-me-please")
+    );
+    add_tab(cx, window, "ターミナル");
+    wait_text(cx, "$");
+    run(cx, window, "echo z3r8wq");
+    wait_text(cx, "z3r8wq\n");
+    assert_eq!(
+        terms(cx, |t| t.active_tab().unwrap().terminal.selected_text()),
+        None
+    );
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-tab", 1usize), cx);
+        window.click(("term-tab", 1usize), cx)
+    });
+    assert_eq!(
+        terms(cx, |t| t.active_tab().unwrap().terminal.selected_text()).as_deref(),
+        Some("copy-me-please")
+    );
+    press(cx, window, COPY);
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("copy-me-please"));
+}

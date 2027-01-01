@@ -259,3 +259,38 @@ fn deleting_one_of_three_chats_keeps_the_others_in_order_after_the_store_is_open
         Some(json!({"id": "c5drx9"}))
     );
 }
+
+#[test]
+fn a_chat_saved_in_one_window_while_another_deletes_a_chat_keeps_the_rest_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("k8rb3wnf");
+    let row = |id: &str, updated| Row {
+        id: id.into(),
+        title: id.into(),
+        updated,
+        preview: format!("{updated}"),
+        ..Row::default()
+    };
+    let mut here = Store::open(&path).unwrap();
+    let mut there = Store::open(&path).unwrap();
+    chats::touch(&mut here, row("q7xk2m", 1)).unwrap();
+    chats::touch(&mut here, row("p3v8rk", 2)).unwrap();
+    chats::save(&mut here, "q7xk2m", &json!({"id": "q7xk2m", "turns": []})).unwrap();
+    chats::save(&mut here, "p3v8rk", &json!({"id": "p3v8rk", "turns": []})).unwrap();
+    chats::delete(&mut there, "p3v8rk").unwrap();
+    let talked = json!({"id": "q7xk2m", "turns": [{"k": "user", "t": "名前はまだ無い。"}]});
+    chats::save(&mut here, "q7xk2m", &talked).unwrap();
+    chats::touch(&mut here, row("q7xk2m", 3)).unwrap();
+    let ids = |index: &chats::Index| index.chats.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+    let index = chats::index(&there).unwrap();
+    assert_eq!(ids(&index), ["q7xk2m"]);
+    assert_eq!(index.current.as_deref(), Some("q7xk2m"));
+    assert_eq!(chats::load(&there, "p3v8rk").unwrap(), None);
+    assert_eq!(chats::load(&there, "q7xk2m").unwrap(), Some(talked.clone()));
+    drop(here);
+    drop(there);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(ids(&chats::index(&s).unwrap()), ["q7xk2m"]);
+    assert_eq!(chats::load(&s, "q7xk2m").unwrap(), Some(talked));
+    assert_eq!(chats::load(&s, "p3v8rk").unwrap(), None);
+}

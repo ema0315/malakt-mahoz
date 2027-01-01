@@ -602,8 +602,10 @@ fn respond_with(
     lock::write_while_unlocked(s, |s| {
         let invalid =
             || malakt_core::Error::Invalid(say!("会話が更新されました。開き直してください").into());
-        history(s, id, bot).map_err(|_| invalid())?;
         let now = saved_chat(s, id).map_err(|_| invalid())?;
+        if now["bot"] != bot {
+            history(s, id, bot).map_err(|_| invalid())?;
+        }
         if now.is_null() && !kept.is_null() {
             return Err(invalid());
         }
@@ -667,7 +669,8 @@ fn respond_with(
         chats::save_index(s, &all)
     })?;
     seat::settle(s, id, chosen)?;
-    let mut chat = open(s, bot, Some(id.to_owned()), workspace, None)?;
+    let bot = owner(s, &saved_chat(s, id)?)?;
+    let mut chat = open(s, &bot, Some(id.to_owned()), workspace, None)?;
     if why.is_some() {
         chat["failed"] = json!(why);
     }
@@ -1644,6 +1647,27 @@ mod tests {
         .unwrap();
         assert_eq!(words(&chat).len(), 4);
         assert_eq!(saved(&s, &id)["bot"], next);
+    }
+
+    #[test]
+    fn a_reply_is_kept_and_the_chat_opens_when_its_bot_is_deleted_while_it_answers() {
+        for earlier in [false, true] {
+            let (dir, mut s, mut chat, values) = talking("どこで生れたか");
+            let old = chat["bot"].as_str().unwrap().to_owned();
+            s.create_ai_bot("t4hz9w", "").unwrap();
+            if earlier {
+                chat = say(&mut s, chat, "吾輩は猫である。", "名前はまだ無い。");
+            }
+            let sent = respond(&mut s, chat, values, |_, _| {
+                let mut desktop = Store::open(dir.path().join("h2m9xw")).unwrap();
+                desktop.delete_ai_bot(&old).unwrap();
+                Ok("とんと見当がつかぬ".into())
+            })
+            .unwrap();
+            assert_eq!(sent["gone"], true);
+            assert!(words(&sent).ends_with(&["どこで生れたか", "とんと見当がつかぬ"]));
+            assert_eq!(list(&s).unwrap()[0]["gone"], true);
+        }
     }
 
     #[test]
