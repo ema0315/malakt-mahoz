@@ -1133,3 +1133,176 @@ fn a_task_deleted_elsewhere_leaves_the_open_task_page(cx: &mut TestAppContext) {
         assert!(window.try_find_by_label("z6pt3hrc").is_some());
     });
 }
+
+#[gpui_kit::test]
+fn moving_and_completing_the_running_task_then_undoing_both_keeps_its_time_on_it(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    open(cx);
+    let task = add_task(cx, "b8ld2nsk");
+    let workspace = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.create_workspace(None, "e3yq6fgm").unwrap().id
+        })
+    });
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+
+    click(cx, window, "pomodoro-task");
+    input(cx, window, "b8ld");
+    click(cx, window, ("pomodoro-pick", 0usize));
+    click(cx, window, "pomodoro-toggle");
+    rewind(cx, 2 * 60_000);
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.move_task(&task, Some(&workspace)).unwrap();
+            db.store
+                .set_status_as(&task, malakt_core::Status::Completed, None)
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    ui(cx, window, |window, _| {
+        let time = window.find("pomodoro-time");
+        let shown = time.label().unwrap_or_default();
+        assert!(
+            shown.starts_with("22:") || shown.starts_with("23:"),
+            "{shown}"
+        );
+    });
+    assert_eq!(timer(cx).task_id.as_deref(), Some(task.as_str()));
+    assert_eq!(timer(cx).run(), Run::Running);
+
+    let undone = cx.update(|cx| db::shared(cx).update(cx, |db, _| db.store.undo().unwrap()));
+    assert!(undone);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        let back = store.task(&task).unwrap();
+        assert_eq!(back.status, malakt_core::Status::NeedsAction);
+        assert_eq!(back.workspace_id, None);
+    });
+    assert_eq!(timer(cx).task_id.as_deref(), Some(task.as_str()));
+    assert_eq!(timer(cx).run(), Run::Running);
+
+    click(cx, window, "pomodoro-stop");
+    let (count, secs) = cx.update(|cx| db::shared(cx).read(cx).store.work_total(&task).unwrap());
+    assert_eq!(count, 1);
+    assert!((2 * 60..2 * 60 + 30).contains(&secs), "{secs}");
+    assert_eq!(timer(cx).run(), Run::Ready);
+}
+
+#[gpui_kit::test]
+fn deleting_the_running_task_and_undoing_it_brings_the_task_back_and_its_timer_can_count_again(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    open(cx);
+    let task = add_task(cx, "s3hk7dwq");
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+
+    click(cx, window, "pomodoro-task");
+    input(cx, window, "s3hk");
+    click(cx, window, ("pomodoro-pick", 0usize));
+    click(cx, window, "pomodoro-toggle");
+    rewind(cx, 4 * 60_000);
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.delete_task(&task).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(timer(cx).task_id, None);
+    assert_eq!(timer(cx).run(), Run::Running);
+
+    assert!(cx.update(|cx| db::shared(cx).update(cx, |db, _| db.store.undo().unwrap())));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let title = db::shared(cx).read(cx).store.task(&task).unwrap().title;
+        assert_eq!(title, "s3hk7dwq");
+    });
+    assert_eq!(timer(cx).run(), Run::Running);
+
+    click(cx, window, "pomodoro-task");
+    input(cx, window, "s3hk");
+    click(cx, window, ("pomodoro-pick", 0usize));
+    assert_eq!(timer(cx).task_id.as_deref(), Some(task.as_str()));
+    rewind(cx, 60_000);
+    click(cx, window, "pomodoro-stop");
+
+    let (count, secs) = cx.update(|cx| db::shared(cx).read(cx).store.work_total(&task).unwrap());
+    assert_eq!(count, 1);
+    assert!(secs >= 60, "{secs}");
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("pomodoro-time").label(), Some("25:00"));
+    });
+}
+
+fn start_with_lock(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    malakt_core::lock::enable(&mut store).unwrap();
+    cx.update(|cx| {
+        cx.set_global(MediaSender(Arc::new(|_| Ok(()))));
+        cx.set_global(NowPlayingReader(Arc::new(|| Ok(None))));
+        cx.set_global(TrackReading(false));
+        malakt_mahoz::init(store, cx)
+    });
+    cx.update(db::unlock);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_running_pomodoro_keeps_its_task_and_time_through_a_lock_an_unlock_and_a_window_reopen(
+    cx: &mut TestAppContext,
+) {
+    start_with_lock(cx);
+    open(cx);
+    let task = add_task(cx, "w7ug4hxb");
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+
+    click(cx, window, "pomodoro-task");
+    input(cx, window, "w7ug");
+    click(cx, window, ("pomodoro-pick", 0usize));
+    click(cx, window, "pomodoro-toggle");
+    rewind(cx, 10 * 60_000);
+
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    cx.update(db::unlock);
+    cx.run_until_parked();
+    assert_eq!(timer(cx).task_id.as_deref(), Some(task.as_str()));
+    assert_eq!(timer(cx).run(), Run::Running);
+    assert_eq!(timer(cx).phase, Phase::Work);
+    ui(cx, window, |window, _| {
+        let time = window.find("pomodoro-time");
+        let shown = time.label().unwrap_or_default();
+        assert!(shown.starts_with("14:5") || shown == "15:00", "{shown}");
+    });
+
+    cx.update(malakt_mahoz::session::quitting);
+    let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+    cx.update(pomodoro::reopen);
+    cx.run_until_parked();
+    let window = cx.update(|cx| pomodoro::window(cx)).unwrap();
+    assert_eq!(timer(cx).task_id.as_deref(), Some(task.as_str()));
+    assert_eq!(timer(cx).run(), Run::Running);
+    ui(cx, window, |window, _| {
+        let time = window.find("pomodoro-time");
+        let shown = time.label().unwrap_or_default();
+        assert!(shown.starts_with("14:5") || shown == "15:00", "{shown}");
+        assert_eq!(window.find("pomodoro-phase").label(), Some("作業"));
+    });
+
+    click(cx, window, "pomodoro-stop");
+    let (count, secs) = cx.update(|cx| db::shared(cx).read(cx).store.work_total(&task).unwrap());
+    assert_eq!(count, 1);
+    assert!((10 * 60..10 * 60 + 30).contains(&secs), "{secs}");
+}

@@ -108,3 +108,43 @@ fn a_schedule_moved_just_before_it_is_due_fires_once_at_the_new_time_from_either
     assert!(app.sweep_schedules("2026-12-25 10:30").unwrap().is_empty());
     assert_eq!(app.task(&made[0]).unwrap().title, "p1xw8fbn");
 }
+
+#[test]
+fn a_task_another_writer_adds_to_a_workspace_deleted_here_is_refused_and_undo_brings_its_tasks_back(
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("v3hn6qcd");
+    let mut app = Store::open(&path).unwrap();
+    let mut tool = Store::open(&path).unwrap();
+    let ws = app.create_workspace(None, "c7ar0mxo").unwrap();
+    let kept = app
+        .create_task(Some(&ws.id), &TaskDraft::titled("j4lw8ybt"))
+        .unwrap();
+    app.undo_mark().unwrap();
+    app.delete_workspace(&ws.id).unwrap();
+    let refused = tool.create_task(Some(&ws.id), &TaskDraft::titled("t1fq5rgz"));
+    assert!(refused.is_err());
+    let titles = |s: &Store| -> Vec<String> {
+        s.tasks(malakt_core::Scope::All, &Default::default())
+            .unwrap()
+            .into_iter()
+            .map(|t| t.title)
+            .collect()
+    };
+    let after_delete = titles(&app);
+    assert!(after_delete.is_empty());
+    app.undo().unwrap();
+    assert_eq!(app.workspace(&ws.id).unwrap().name, "c7ar0mxo");
+    assert_eq!(
+        app.task(&kept.id).unwrap().workspace_id.as_deref(),
+        Some(ws.id.as_str())
+    );
+    let later = tool
+        .create_task(Some(&ws.id), &TaskDraft::titled("p8ue2dzk"))
+        .unwrap();
+    assert_eq!(
+        app.task(&later.id).unwrap().workspace_id.as_deref(),
+        Some(ws.id.as_str())
+    );
+    assert_eq!(titles(&tool).len(), 2);
+}

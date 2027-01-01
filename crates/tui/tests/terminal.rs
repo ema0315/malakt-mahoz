@@ -2424,3 +2424,53 @@ fn a_due_and_priority_changed_in_the_detail_show_in_the_list_and_undo_takes_each
     );
     assert_eq!(task(&desk.db()).assignee_ids, before);
 }
+
+#[test]
+fn a_task_detail_and_a_bot_chat_open_before_a_lock_are_there_after_the_unlock_and_the_chat_can_be_typed_in(
+) {
+    let mut on = locked_desk_with_the_app_open();
+    let bot = on.store.ai_bots().unwrap().remove(0);
+    chat_kept(
+        &mut on.store,
+        &bot.id,
+        json!([{"k": "user", "t": "w5t2n6"}, {"k": "assistant", "t": "m9z4q"}]),
+    );
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    let terminal = on.desk.open();
+    wait(&terminal, "一覧が出る", task_shown);
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot の会話が出る", |s| {
+        s.contains("Enter 送信") && s.contains("m9z4q")
+    });
+    press_and_wait(&terminal, &[PREFIX, "v"], "中身を選べる", |s| {
+        s.contains("未所属") && s.contains("新しいターミナル")
+    });
+    press_and_wait(&terminal, &["\r"], "右にタスクが出る", |s| {
+        task_shown(s) && s.contains("Space 完了")
+    });
+    press_and_wait(&terminal, &["\r"], "詳細が開く", |s| {
+        s.contains("未着手")
+    });
+
+    press_and_wait(&terminal, &[PREFIX, "\x0c"], "ロックで閉じる", |s| {
+        s.contains("おかえりなさい！") && !task_shown(s) && !s.contains("m9z4q")
+    });
+    let turned = on.gate.turned(&on.store, true, seconds()).unwrap();
+    assert_eq!(turned, Some(false));
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    wait(
+        &terminal,
+        "解除で詳細と bot の会話が戻る",
+        |s| {
+            s.contains("未着手") && task_shown(s) && s.contains("m9z4q") && s.contains("メッセージ")
+        },
+    );
+    press_and_wait(&terminal, &[PREFIX, "h"], "左の bot にいる", |s| {
+        s.contains("メッセージ") && s.contains("m9z4q")
+    });
+    press_and_wait(&terminal, &["b8wd4k"], "入力の途中が出る", |s| {
+        s.contains("b8wd4k")
+    });
+    press(&terminal, &["\x11"]);
+    closes(&terminal);
+}
