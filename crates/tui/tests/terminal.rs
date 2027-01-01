@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use malakt_core::artifact::Kind;
+use malakt_core::chats;
 use malakt_core::prefs::TaskPref;
 use malakt_core::settings::LANGUAGE;
 use malakt_core::{door, home, lock, Scope, Status, Store, TaskDefaults, TaskDraft, TaskFilter};
@@ -2473,4 +2474,193 @@ fn a_task_detail_and_a_bot_chat_open_before_a_lock_are_there_after_the_unlock_an
     });
     press(&terminal, &["\x11"]);
     closes(&terminal);
+}
+
+fn chosen(terminal: &Terminal, text: &str) -> bool {
+    find(terminal, text).is_some_and(|(x, y)| {
+        let shot = terminal.snapshot();
+        shot.cells[y * shot.cols + x].bg == 0x3b3121
+    })
+}
+
+fn bot_on_service(store: &mut Store, url: &str) -> String {
+    let bot = store.ai_bots().unwrap().remove(0);
+    let custom = json!([{"n": 3, "name": "w5t2", "url": url, "api": "openai"}]);
+    let own = json!({&bot.id: {"provider": "custom-3", "model": "k3v8x1", "effort": "default"}});
+    for (key, value) in [("ai.custom", custom), ("ai.bot.ai", own)] {
+        store.set_setting(key, Some(&value.to_string())).unwrap();
+    }
+    bot.name
+}
+
+fn refuse(stream: std::net::TcpStream) {
+    let mut reader = BufReader::new(&stream);
+    let mut length = 0;
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap_or(0);
+        }
+        line.clear();
+    }
+    let mut body = vec![0; length];
+    let _ = reader.read_exact(&mut body);
+    let answer = b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+    let _ = (&stream).write_all(answer);
+}
+
+#[test]
+fn the_history_shows_every_title_and_marks_only_the_chosen_chat() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let long = store.create_ai_bot(&"v".repeat(200), "").unwrap();
+    let titles = ["k3v8x1", "w5t2n6", "g6p1s4"];
+    for (at, title) in titles.iter().enumerate() {
+        let id = format!("c{at}");
+        let chat = json!({"id": id, "bot": long.id, "items": [{"k": "user", "t": "m9z4q"}]});
+        chats::save(&mut store, &id, &chat).unwrap();
+        let row = chats::Row {
+            id,
+            title: (*title).into(),
+            bot: Some(long.id.clone()),
+            ..Default::default()
+        };
+        chats::touch(&mut store, row).unwrap();
+    }
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&first.name));
+    click(&terminal, place(&terminal, &first.name));
+    wait(&terminal, "bot が開く", bot_pane_shows);
+    press_and_wait(&terminal, &["\x0f"], "題名が並ぶ", |s| {
+        titles.iter().all(|title| s.contains(title))
+    });
+    wait(&terminal, "選んだ会話だけに色が付く", |_| {
+        titles.iter().filter(|t| chosen(&terminal, t)).count() == 1
+    });
+}
+
+#[test]
+fn only_the_chosen_task_is_marked_in_the_list() {
+    let desk = Desk::new();
+    let titles = ["k3v8x1", "w5t2n6", "g6p1s4"];
+    for title in titles {
+        assert!(desk.run(&["add", title]));
+    }
+    let terminal = desk.open();
+    wait(&terminal, "タスクが出る", |s| {
+        titles.iter().all(|title| s.contains(title))
+    });
+    press(&terminal, &["\x1b[B"]);
+    wait(&terminal, "選んだタスクだけに色が付く", |_| {
+        titles.iter().filter(|t| chosen(&terminal, t)).count() == 1
+    });
+}
+
+#[test]
+fn the_command_that_enter_would_take_is_marked_after_a_slash() {
+    let desk = Desk::new();
+    let bot = Store::open(desk.db()).unwrap().ai_bots().unwrap().remove(0);
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot が開く", bot_pane_shows);
+    press(&terminal, &["/"]);
+    wait(&terminal, "最初の候補に色が付く", |_| {
+        chosen(&terminal, "/model")
+    });
+}
+
+#[test]
+fn a_waiting_message_is_cancelled_by_clicking_its_button() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", service.local_addr().unwrap());
+    let bot = bot_on_service(&mut store, &url);
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot));
+    click(&terminal, place(&terminal, &bot));
+    wait(&terminal, "bot が開く", bot_pane_shows);
+    type_and_enter(&terminal, &["m9z4q"]);
+    let _answering = accepted(&service);
+    type_and_enter(&terminal, &["h3vz8n"]);
+    wait(&terminal, "送信待ちになる", |s| {
+        s.contains("送信待ち")
+    });
+    click(&terminal, place(&terminal, "キャンセル"));
+    wait(&terminal, "送信待ちが消える", |s| {
+        !s.contains("送信待ち")
+    });
+}
+
+#[test]
+fn a_bot_whose_answer_failed_is_told_so_in_the_side_menu() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", service.local_addr().unwrap());
+    let bot = bot_on_service(&mut store, &url);
+    std::thread::spawn(move || service.incoming().flatten().for_each(refuse));
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot));
+    click(&terminal, place(&terminal, &bot));
+    wait(&terminal, "bot が開く", bot_pane_shows);
+    type_and_enter(&terminal, &["m9z4q"]);
+    wait(&terminal, "失敗が出る", |_| {
+        find_in_sidebar(&terminal, "失敗").is_some()
+    });
+}
+
+#[test]
+fn an_opened_notice_does_not_repeat_its_title() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let body = "名前はまだ無い。".repeat(20);
+    store
+        .add_fault_notice(&format!("吾輩は猫である。{body}"))
+        .unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "マウスを受け取る", |_| {
+        terminal.mouse_mode()
+    });
+    click(&terminal, place(&terminal, "通知"));
+    wait(&terminal, "通知が出る", |s| {
+        s.contains("吾輩は猫である")
+    });
+    press_and_wait(&terminal, &["\r"], "本文が全部出る", |s| {
+        s.matches("名前はまだ無い").count() >= 15
+    });
+    assert_eq!(screen(&terminal).matches("吾輩は猫である").count(), 1);
+}
+
+#[test]
+fn the_automatic_update_is_turned_off_and_on_again_from_the_settings() {
+    let desk = Desk::new();
+    let store = Store::open(desk.db()).unwrap();
+    let terminal = desk.open_sized(140, 200);
+    wait(&terminal, "画面が出る", |s| s.contains("設定"));
+    click(&terminal, place(&terminal, "設定"));
+    click(&terminal, place(&terminal, "自動アップデート"));
+    let saved = || store.setting("update.auto").unwrap();
+    wait(&terminal, "オフになる", |_| {
+        saved().as_deref() == Some("off")
+    });
+    press_and_wait(&terminal, &["\r"], "オンに戻る", |_| saved().is_none());
+}
+
+#[test]
+fn removing_an_added_service_asks_once_more_before_it_is_pressed_again() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    bot_on_service(&mut store, "http://127.0.0.1:9/v1");
+    let terminal = desk.open_sized(140, 200);
+    wait(&terminal, "画面が出る", |s| s.contains("設定"));
+    click(&terminal, place(&terminal, "設定"));
+    let remove = place(&terminal, "サービスを削除");
+    assert!(!screen(&terminal).contains("もう一度押すと削除"));
+    click(&terminal, remove);
+    wait(&terminal, "確認が出る", |s| {
+        s.contains("もう一度押すと削除")
+    });
 }

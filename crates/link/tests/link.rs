@@ -381,3 +381,23 @@ fn a_phone_answers_the_pc_that_chose_it_and_can_listen_again_at_once() {
         ear.stop();
     }
 }
+
+#[test]
+fn a_phone_finds_the_pc_nearby_when_its_known_address_no_longer_answers() {
+    let pc = pc();
+    let phone = Keys::generate().unwrap();
+    pc.know(&phone, "t4hz9w");
+    let guest = Guest::open(
+        &phone,
+        &pc.keys.public,
+        pc.host.port(),
+        &[],
+        &loopback(),
+        || false,
+        |_: Said| {},
+    )
+    .unwrap();
+    guest.send(json!({"do": "hello"})).unwrap();
+    let said = guest.ask(json!({"do": "echo", "text": "吾輩は猫である。"}), WAIT);
+    assert_eq!(said.unwrap(), "吾輩は猫である。");
+}

@@ -2495,3 +2495,54 @@ fn a_person_is_called_by_their_name() {
     let ctx = super::Ctx::new(&s).unwrap();
     assert_eq!(ctx.person_name(&person.id), "q7xk2mvp");
 }
+
+#[test]
+fn the_text_and_shadow_colors_of_a_bot_background_are_chosen_on_its_page() {
+    let mut s = store();
+    let bot = s.main_ai_bot().unwrap().id;
+    let page = |s: &mut Store| see(s, json!({"view":"bot","id":bot}));
+    let tint = page(&mut s)["backdrops"][1]["act"].clone();
+    act(&mut s, tint);
+    let ink = page(&mut s)["shadows"][0][1]["act"].clone();
+    act(&mut s, ink);
+    let shade = page(&mut s)["shadows"][1][2]["act"].clone();
+    act(&mut s, shade);
+    let shown = page(&mut s);
+    assert_eq!(shown["shadows"][0][1]["on"], true);
+    assert_eq!(shown["shadows"][1][2]["on"], true);
+    let scene = s.ai_bot(&bot).unwrap().scene();
+    assert_eq!(scene.text, Some(0xffffff));
+}
+
+#[test]
+fn the_time_basis_of_a_workspace_is_chosen_or_left_to_its_parent() {
+    let mut s = store();
+    let top = s.create_workspace(None, "q7xk2m").unwrap().id;
+    let child = s.create_workspace(Some(&top), "t4hz9w").unwrap().id;
+    let menu = |s: &mut Store, id: &str| {
+        see(s, json!({"view":"menu","of":"workspace_basis","id":id}))["items"].clone()
+    };
+    let first = |items: &Value| items[0]["name"].as_str().unwrap().to_owned();
+    assert!(first(&menu(&mut s, &child)).starts_with("標準に合わせる"));
+    act(
+        &mut s,
+        json!({"act":"workspace_basis","id":top,"value":"assigned>completed"}),
+    );
+    let items = menu(&mut s, &child);
+    assert!(first(&items).starts_with("親のワークスペースに合わせる"));
+    assert_eq!(items[0]["checked"], true);
+    let chosen = menu(&mut s, &top);
+    assert_eq!(chosen[0]["checked"], false);
+    act(&mut s, chosen[0]["act"].clone());
+    assert_eq!(menu(&mut s, &top)[0]["checked"], true);
+}
+
+#[test]
+fn a_run_tells_which_agent_conversation_did_the_work() {
+    let mut s = store();
+    let items = vec![json!({"k":"agent","run":{"cli":"q7xk2m","id":"t4hz9w"}})];
+    native::runs::done(&mut s, "catch", &[], items).unwrap();
+    let runs = see(&mut s, json!({"view":"runs"}));
+    let line = runs["rows"][0]["lines"][0]["text"].as_str().unwrap();
+    assert!(line.contains("q7xk2m") && line.contains("t4hz9w"), "{line}");
+}

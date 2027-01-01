@@ -318,6 +318,18 @@ fn what_is_deleted_on_one_side_is_deleted_on_the_other() {
 }
 
 #[test]
+fn deleting_the_only_task_takes_its_event_off_the_calendar() {
+    let mut p = Phone::new(Kind::Event);
+    p.put(CAT, &at(1, "14:00"), &at(1, "15:00"));
+    p.sync();
+    let task = p.task(CAT);
+    p.s.delete_task(&task.id).unwrap();
+    p.sync();
+    assert!(p.items.is_empty());
+    assert!(p.tasks().is_empty());
+}
+
+#[test]
 fn what_is_missing_without_being_deleted_is_kept() {
     let mut p = Phone::new(Kind::Reminder);
     let first = p.linked(CAT, "", "");

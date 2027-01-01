@@ -680,6 +680,21 @@ mod tests {
     }
 
     #[test]
+    fn a_local_service_is_set_up_once_its_address_is_saved() {
+        let unset = |known: Known| {
+            let now = sits(Provider::Claude, "claude-opus-5-6", Effort::Default);
+            let chooser = Chooser::open(now, "", &known, OPEN);
+            let rows = chooser.rows(&known, OPEN);
+            let local = Pick::Service(Provider::Local);
+            let row = rows.iter().find(|row| row.pick == local);
+            row.unwrap().note.contains("未設定")
+        };
+        let address = json!("http://q7xk2mvp.example/v1");
+        assert!(!unset(known(&[("ai.local.url", address)])));
+        assert!(unset(known(&[])));
+    }
+
+    #[test]
     fn a_service_without_a_key_comes_after_the_others() {
         let known = known(&[]);
         let now = sits(Provider::Claude, "claude-opus-5-6", Effort::Default);

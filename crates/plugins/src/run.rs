@@ -711,6 +711,13 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_result_is_taken_up_to_the_length_the_refusal_names() {
+        let longest = "a".repeat(400_000);
+        assert_eq!(tool_result(&longest).unwrap(), longest);
+        assert!(tool_result(&format!("{longest}a")).is_err());
+    }
+
+    #[test]
     fn outcomes_are_read_strictly() {
         assert_eq!(outcome("").unwrap(), Outcome::default());
         let got = outcome(r#"{"notice": "済み", "copy": null}"#).unwrap();

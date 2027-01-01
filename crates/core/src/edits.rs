@@ -1014,6 +1014,11 @@ mod tests {
         assert_eq!(two.pc.setting(SCENE).unwrap(), Some(scene));
         assert_eq!(two.pc.setting(sound).unwrap(), Some(tone));
 
+        let gone = chosen.join("w4n9zt.wav").to_string_lossy().into_owned();
+        two.pc.set_setting(sound, Some(&gone)).unwrap();
+        two.sync();
+        assert_eq!(two.phone.setting(sound).unwrap(), Some(there));
+
         two.pc.set_setting(sound, None).unwrap();
         two.sync();
         assert_eq!(two.phone.setting(sound).unwrap(), None);

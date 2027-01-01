@@ -258,8 +258,21 @@ pub fn bridge() -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn dialed(name: &str) -> (Call, BufReader<TcpStream>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let from = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let to = Arc::new(Mutex::new(listener.accept().unwrap().0));
+        let call = Call {
+            id: json!(1),
+            name: name.into(),
+            args: json!({}),
+            to,
+        };
+        (call, BufReader::new(from))
+    }
 
     #[test]
     fn an_agent_on_this_side_starts_the_app_itself_as_the_bridge() {
@@ -285,15 +298,7 @@ mod tests {
 
     #[test]
     fn an_image_in_a_tool_result_is_answered_as_an_image() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let from = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let to = Arc::new(Mutex::new(listener.accept().unwrap().0));
-        let call = Call {
-            id: json!(1),
-            name: "view_image".into(),
-            args: json!({}),
-            to,
-        };
+        let (call, mut from) = dialed("view_image");
         let image = SentImage {
             path: "q7xk2mvp.png".into(),
             mime: "image/png",
@@ -301,7 +306,7 @@ mod tests {
         };
         call.answer("h3nd8wzr", &[image], false).unwrap();
         let mut line = String::new();
-        BufReader::new(from).read_line(&mut line).unwrap();
+        from.read_line(&mut line).unwrap();
         let said: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
             said["result"]["content"],

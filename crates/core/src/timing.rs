@@ -1485,6 +1485,13 @@ mod tests {
         assert_eq!(q.trend[11].total(), 1);
         assert_eq!(q.trend[12].total(), 0);
         use chrono::Datelike;
+        for (at, weeks) in [(0, 12), (11, 1)] {
+            let day = monday - chrono::Days::new(7 * weeks);
+            assert_eq!(
+                q.trend[at].label,
+                format!("{}/{}〜", day.month(), day.day())
+            );
+        }
         assert_eq!(
             q.trend[12].label,
             format!("{}/{}〜", monday.month(), monday.day())
