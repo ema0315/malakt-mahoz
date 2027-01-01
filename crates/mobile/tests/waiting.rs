@@ -359,6 +359,56 @@ fn stopping_the_talk_leaves_the_talks_it_only_waits_for_or_has_finished() {
 }
 
 #[test]
+fn a_bot_renamed_and_reinstructed_on_the_pc_while_its_reply_is_out_reaches_the_next_message_and_keeps_the_reply(
+) {
+    let open = gate();
+    let shut = open.clone();
+    let (heard, asked) = mpsc::channel();
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let mut talk = talking(move |body| {
+        let mut bodies = log.lock().unwrap();
+        bodies.push(body.clone());
+        if bodies.len() == 1 {
+            heard.send(()).unwrap();
+            drop(bodies);
+            passes(&shut);
+        }
+        json!("ニャーニャー泣いていた")
+    });
+    let id = talk.id.clone();
+    let run = talk.sent();
+    asked.recv_timeout(SOON).unwrap();
+    let patch = malakt_core::bots::BotPatch {
+        name: Some("p8ncm2hd".into()),
+        instructions: Some("r4sw9bfz".into()),
+        ..Default::default()
+    };
+    talk.s.update_ai_bot(&talk.bot, &patch).unwrap();
+    open.store(true, Ordering::SeqCst);
+    let done = run.join().unwrap();
+    assert!(done["failed"].is_null(), "{done}");
+    assert_eq!(kinds(&done).len(), 2, "{done}");
+
+    let next = conversation(&talk.s, &talk.bot, Some(id.as_str())).unwrap();
+    let mut values = talk.values.clone();
+    values.insert("message".into(), "名前はまだ無い。".into());
+    values.insert("include".into(), "true".into());
+    let again = ask(&mut talk.s, next, values, &web()).unwrap();
+    assert!(again["failed"].is_null(), "{again}");
+    let said = kinds(&again);
+    assert_eq!(said.len(), 4, "{again}");
+    assert_eq!(said[1].1, "ニャーニャー泣いていた");
+
+    let bodies = seen.lock().unwrap();
+    let system = bodies.last().unwrap()["messages"][0]["content"]
+        .as_str()
+        .unwrap();
+    assert!(system.contains("p8ncm2hd"), "{system}");
+    assert!(system.contains("r4sw9bfz"), "{system}");
+}
+
+#[test]
 fn a_long_reply_of_over_a_megabyte_is_kept_whole() {
     let said = "名前はまだ無い。".repeat(50_000);
     let reply = said.clone();

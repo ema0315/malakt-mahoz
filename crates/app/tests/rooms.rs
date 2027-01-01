@@ -741,3 +741,47 @@ fn a_chat_about_a_task_is_told_the_title_the_task_has_when_sent(cx: &mut TestApp
     assert!(!sent[0].to_string().contains(new));
     assert!(sent.last().unwrap().to_string().contains(new));
 }
+
+#[gpui_kit::test]
+fn a_task_a_chat_is_about_deleted_while_its_reply_is_written_keeps_the_reply_and_the_chat(
+    cx: &mut TestAppContext,
+) {
+    let (root, rooms, lines, bodies) = two_chats(cx);
+    let old = "q7xk2mvp";
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft::titled(old);
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    root.update(cx, |s, cx| s.chat_about_task(&task, old.into(), cx));
+    let chat = cx.update(|cx| root.read(cx).chat_id().to_owned());
+    assert!(root.update(cx, |s, cx| s.send(TITLE, String::new(), cx)));
+    settle(cx, &root, |s| s.streaming.is_some());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| db.store.delete_task(&task).unwrap());
+    });
+    reply(&lines, TITLE, said(REPLY));
+    settle(cx, &root, |s| !s.busy && s.items.len() == 3);
+    cx.update(|cx| {
+        let s = root.read(cx);
+        assert_eq!(
+            s.items[1..],
+            [Item::User(TITLE.into()), Item::Assistant(REPLY.into())]
+        );
+        assert!(s.chats.iter().any(|c| c.id == chat));
+    });
+    assert!(rooms.running().is_empty());
+    assert_eq!(asked_by_the_user(&rooms, &chat), [TITLE]);
+    assert!(root.update(cx, |s, cx| s.send(ASK_B, String::new(), cx)));
+    settle(cx, &root, |s| s.streaming.is_some());
+    reply(&lines, ASK_B, said(ANSWER));
+    settle(cx, &root, |s| !s.busy && s.items.len() == 5);
+    cx.update(|cx| {
+        let s = root.read(cx);
+        assert_eq!(s.items[4], Item::Assistant(ANSWER.into()));
+        assert_eq!(s.chat_id(), chat);
+    });
+    let sent = bodies.lock().unwrap();
+    assert!(sent.last().unwrap().to_string().contains(ASK_B));
+}

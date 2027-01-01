@@ -1676,3 +1676,117 @@ fn a_task_deleted_while_it_is_carried_is_not_dropped_or_moved_on_release(cx: &mu
     cx.update(|cx| assert!(view.read(cx).task_drag.is_none()));
     assert_eq!(all_tasks(cx).len(), 4);
 }
+
+fn start_on_file(cx: &mut TestAppContext, path: &std::path::Path) -> Seed {
+    cx.update(|cx| malakt_mahoz::init(Store::open(path).unwrap(), cx));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let s = &mut db.store;
+            let festival = s.create_workspace(None, "吾輩は猫である").unwrap().id;
+            let sports = s.create_workspace(None, "名前はまだ無い").unwrap().id;
+            for title in [
+                "どこで生れたか",
+                "とんと見当がつかぬ",
+                "ニャーニャー泣いていた",
+            ] {
+                s.add_task_in(Some(&festival), title).unwrap();
+            }
+            for title in ["書生という人間中で", "一番獰悪な種族"] {
+                s.add_task_in(Some(&sports), title).unwrap();
+            }
+            Seed { festival, sports }
+        })
+    })
+}
+
+#[gpui_kit::test]
+fn a_task_another_store_adds_after_a_reorder_stays_and_undo_only_puts_the_order_back(
+    cx: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("k3vd9wqa");
+    let seed = start_on_file(cx, &path);
+    let mut other = Store::open(&path).unwrap();
+    let (window, view) = open(
+        cx,
+        Point::default(),
+        win(1600., 1000.),
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let before = titles(cx, &view);
+    assert_eq!(before.len(), 3);
+
+    let from = center(cx, window, ("title", 0usize));
+    let third = center(cx, window, ("title", 2usize));
+    drag(cx, window, from, third, true);
+    let moved = [before[1].clone(), before[2].clone(), before[0].clone()];
+    assert_eq!(titles(cx, &view), moved);
+
+    other.add_task_in(Some(&seed.festival), "w8cz3kfe").unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    ui(cx, window, |_, _| {});
+    let mut added = moved.to_vec();
+    added.push("w8cz3kfe".to_string());
+    assert_eq!(titles(cx, &view), added);
+
+    cx.update(|cx| view.update(cx, |v, cx| v.undo(false, cx)));
+    ui(cx, window, |_, _| {});
+    let mut expected = before.clone();
+    expected.push("w8cz3kfe".to_string());
+    assert_eq!(titles(cx, &view), expected);
+    assert_eq!(
+        other
+            .tasks(Scope::All, &TaskFilter::default())
+            .unwrap()
+            .len(),
+        6
+    );
+}
+
+#[gpui_kit::test]
+fn a_task_moved_to_a_workspace_renamed_from_another_store_undo_keeps_the_new_name(
+    cx: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("n4c7wd2x");
+    let seed = start_on_file(cx, &path);
+    let mut other = Store::open(&path).unwrap();
+    let (window, view) = open(
+        cx,
+        Point::default(),
+        win(1600., 1000.),
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let before = titles(cx, &view);
+    let carried = task(cx, &before[0]);
+
+    let from = center(cx, window, ("title", 0usize));
+    let to = center(cx, window, ("ws", 1usize));
+    drag(cx, window, from, to, true);
+    assert_eq!(
+        task(cx, &before[0]).workspace_id.as_deref(),
+        Some(seed.sports.as_str())
+    );
+
+    other.rename_workspace(&seed.sports, "q7xk2mvp").unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    ui(cx, window, |_, _| {});
+
+    cx.update(|cx| view.update(cx, |v, cx| v.undo(false, cx)));
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        task(cx, &carried.title).workspace_id.as_deref(),
+        Some(seed.festival.as_str())
+    );
+    assert_eq!(
+        other
+            .workspaces()
+            .unwrap()
+            .iter()
+            .find(|w| w.id == seed.sports)
+            .unwrap()
+            .name,
+        "q7xk2mvp"
+    );
+    assert_eq!(titles(cx, &view), before);
+}

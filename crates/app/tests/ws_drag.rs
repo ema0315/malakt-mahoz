@@ -368,3 +368,115 @@ fn a_parent_workspace_dragged_along_with_its_child_keeps_the_order_folded_and_re
         names(&[("のは時", 0), ("こで", 1), ("なかっ", 0), ("れたか", 0)])
     );
 }
+
+fn start_on_file(
+    cx: &mut TestAppContext,
+    path: &std::path::Path,
+) -> (AnyWindowHandle, Entity<MainView>) {
+    cx.update(|cx| malakt_mahoz::init(Store::open(path).unwrap(), cx));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let s = &mut db.store;
+            let festival = s.create_workspace(None, "吾輩は猫である").unwrap().id;
+            s.create_workspace(Some(&festival), "どこで生れたか")
+                .unwrap();
+            s.create_workspace(None, "名前はまだ無い").unwrap();
+            s.create_workspace(None, "とんと見当がつかぬ").unwrap();
+        })
+    });
+    let scale = malakt_mahoz::UI_SCALE;
+    let (window, view) = common::open(cx, size(px(1400. * scale), px(900. * scale)));
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.reload(cx);
+            v.go(Nav::Home, cx)
+        })
+    });
+    frame(cx, window);
+    (window, view)
+}
+
+#[gpui_kit::test]
+fn a_workspace_deleted_and_the_drop_target_renamed_from_another_store_is_not_moved_on_release(
+    cx: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("w8cz3kfe");
+    let (window, view) = start_on_file(cx, &path);
+    let mut other = Store::open(&path).unwrap();
+    let from = row(cx, window, &view, "とんと見当がつかぬ").center();
+    let to = row(cx, window, &view, "名前はまだ無い").center();
+    let mut v = press_and_move(cx, window, from, to);
+    assert!(cx.update(|cx| view.read(cx).ws_drag.is_some()));
+    let all = other.workspaces().unwrap();
+    let id = |name: &str| all.iter().find(|w| w.name == name).unwrap().id.clone();
+    let (carried, target) = (id("とんと見当がつかぬ"), id("名前はまだ無い"));
+    other.delete_workspace(&carried).unwrap();
+    other.rename_workspace(&target, "q7xk2mvp").unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    frame(cx, window);
+    v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    frame(cx, window);
+    assert_eq!(
+        sidebar(cx, &view),
+        names(&[
+            ("吾輩は猫である", 0),
+            ("どこで生れたか", 1),
+            ("q7xk2mvp", 0)
+        ])
+    );
+    cx.update(|cx| assert!(view.read(cx).ws_drag.is_none()));
+    assert_eq!(other.workspaces().unwrap().len(), 3);
+}
+
+#[gpui_kit::test]
+fn a_workspace_another_store_adds_after_a_move_stays_and_undo_only_returns_the_moved_one(
+    cx: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp");
+    let (window, view) = start_on_file(cx, &path);
+    let mut other = Store::open(&path).unwrap();
+    let from = row(cx, window, &view, "とんと見当がつかぬ").center();
+    let to = row(cx, window, &view, "名前はまだ無い").center();
+    let mut v = press_and_move(cx, window, from, to);
+    v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    assert_eq!(
+        sidebar(cx, &view),
+        names(&[
+            ("吾輩は猫である", 0),
+            ("どこで生れたか", 1),
+            ("名前はまだ無い", 0),
+            ("とんと見当がつかぬ", 1)
+        ])
+    );
+
+    other.create_workspace(None, "w8cz3kfe").unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    frame(cx, window);
+    assert_eq!(
+        sidebar(cx, &view),
+        names(&[
+            ("吾輩は猫である", 0),
+            ("どこで生れたか", 1),
+            ("名前はまだ無い", 0),
+            ("とんと見当がつかぬ", 1),
+            ("w8cz3kfe", 0)
+        ])
+    );
+
+    cx.update(|cx| view.update(cx, |v, cx| v.undo(false, cx)));
+    frame(cx, window);
+    assert_eq!(
+        sidebar(cx, &view),
+        names(&[
+            ("吾輩は猫である", 0),
+            ("どこで生れたか", 1),
+            ("名前はまだ無い", 0),
+            ("とんと見当がつかぬ", 0),
+            ("w8cz3kfe", 0)
+        ])
+    );
+}
