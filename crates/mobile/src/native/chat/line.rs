@@ -399,9 +399,15 @@ impl Script {
     }
 }
 
+pub(super) type Seers = fn(Provider, &str) -> Option<String>;
+
 pub(super) fn seer(v: &Values, model: &str) -> Option<String> {
+    seer_among(v, model, malakt_ai::inputs::seer)
+}
+
+pub(super) fn seer_among(v: &Values, model: &str, seers: Seers) -> Option<String> {
     let provider = v.get("provider").and_then(|id| Provider::parse(id))?;
-    malakt_ai::inputs::seer(provider, model)
+    seers(provider, model)
 }
 
 pub(super) fn service(v: &Values) -> String {
