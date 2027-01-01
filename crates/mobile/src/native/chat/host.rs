@@ -910,7 +910,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::open(dir.path().join("h2m9xw")).unwrap();
         let desk = Desk::of(&s, &ureq::Agent::new_with_defaults()).unwrap();
-        assert_eq!(voice_of(&desk, Values::new(), "t4hz9w").seer(), None);
+        assert_eq!(voice_of(desk, Values::new(), "t4hz9w").seer(), None);
     }
 
     fn voice_of(desk: &Desk, values: Values, model: &str) -> Voice {
@@ -928,7 +928,7 @@ mod tests {
         let s = Store::open(dir.path().join("h2m9xw")).unwrap();
         let desk = Desk::of(&s, &ureq::Agent::new_with_defaults()).unwrap();
         let values = Values::from([("provider".into(), "deepseek".into())]);
-        let mut voice = voice_of(&desk, values, "q7xk2mvp");
+        let mut voice = voice_of(desk, values, "q7xk2mvp");
         voice.seers = |provider, model| {
             (provider.as_str() == "deepseek" && model == "q7xk2mvp").then(|| "t4hz9w".into())
         };
