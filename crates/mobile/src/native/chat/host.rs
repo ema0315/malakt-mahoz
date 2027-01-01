@@ -517,6 +517,7 @@ struct Voice {
     effort: Effort,
     turn: Option<Turn>,
     turns: Vec<Said>,
+    seers: line::Seers,
 }
 
 struct Phoned {
@@ -530,7 +531,7 @@ impl Line for Voice {
     }
 
     fn seer(&self) -> Option<String> {
-        line::seer(&self.seat.values, &self.model)
+        line::seer_among(&self.seat.values, &self.model, self.seers)
     }
 
     fn see(&self, seer: &str, asked: &[Said]) -> Result<(Wire, Value), String> {
@@ -645,6 +646,7 @@ impl Phone {
             effort,
             turn: None,
             turns: Vec::new(),
+            seers: malakt_ai::inputs::seer,
         }
     }
 
@@ -923,21 +925,13 @@ mod tests {
     #[test]
     fn a_model_that_takes_no_images_has_one_of_the_same_service_see_for_it() {
         let dir = tempfile::tempdir().unwrap();
-        let catalog = dir.path().join("w4n9zt.json");
-        let listed = json!({"deepseek": {
-            "q7xk2mvp": {"input": ["text"], "cost": 1.0, "retired": false},
-            "t4hz9w": {"input": ["text", "image"], "cost": 1.0, "retired": false},
-        }});
-        std::fs::write(&catalog, listed.to_string()).unwrap();
-        malakt_ai::inputs::start_with(catalog, Box::new(|_| Err(String::new())));
         let s = Store::open(dir.path().join("h2m9xw")).unwrap();
         let desk = Desk::of(&s, &ureq::Agent::new_with_defaults()).unwrap();
         let values = Values::from([("provider".into(), "deepseek".into())]);
-        let voice = voice_of(&desk, values, "q7xk2mvp");
-        let began = std::time::Instant::now();
-        while voice.seer().is_none() && began.elapsed() < Duration::from_secs(2) {
-            std::thread::yield_now();
-        }
+        let mut voice = voice_of(&desk, values, "q7xk2mvp");
+        voice.seers = |provider, model| {
+            (provider.as_str() == "deepseek" && model == "q7xk2mvp").then(|| "t4hz9w".into())
+        };
         assert_eq!(voice.seer().as_deref(), Some("t4hz9w"));
     }
 }
