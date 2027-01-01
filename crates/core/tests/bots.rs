@@ -1166,3 +1166,101 @@ fn a_text_shadow_is_off_until_it_is_written_and_stays_off_until_it_is_turned_on(
     assert_eq!(widened.key(), "shadow:width=3");
     assert_eq!(widened.styled(|shadow| shadow.width = None), on);
 }
+
+#[test]
+fn two_windows_remember_on_one_bot_and_a_bot_deleted_in_the_other_keeps_every_memory_after_reopen()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t6gy2sfd");
+    let mut here = Store::open(&path).unwrap();
+    let mut there = Store::open(&path).unwrap();
+    let a = here.create_ai_bot("q7xk2mvp", "").unwrap();
+    let b = here.create_ai_bot("b3lw9ztd", "").unwrap();
+    here.remember_ai_bot(&a.id, "名前はまだ無い").unwrap();
+    assert_eq!(
+        there.ai_bot(&a.id).unwrap().memories().collect::<Vec<_>>(),
+        ["名前はまだ無い"]
+    );
+    there
+        .remember_ai_bot(&a.id, "どこで生れたかとんと見当がつかぬ")
+        .unwrap();
+    here.remember_ai_bot(&a.id, "薄暗いじめじめした所").unwrap();
+    there.delete_ai_bot(&b.id).unwrap();
+    drop(here);
+    drop(there);
+    let s = Store::open(&path).unwrap();
+    let names: Vec<String> = s.ai_bots().unwrap().into_iter().map(|b| b.name).collect();
+    assert_eq!(names, [s.main_ai_bot().unwrap().name, "q7xk2mvp".into()]);
+    assert_eq!(
+        s.ai_bot(&a.id).unwrap().memories().collect::<Vec<_>>(),
+        [
+            "名前はまだ無い",
+            "どこで生れたかとんと見当がつかぬ",
+            "薄暗いじめじめした所"
+        ]
+    );
+    assert!(s.ai_bot(&b.id).is_err());
+}
+
+#[test]
+fn a_bot_with_its_memories_and_routine_is_exported_and_read_into_another_store_and_goes_on() {
+    use malakt_core::repeat::Rule;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("w2pn7cxe.zip");
+    let mut from = Store::open_in_memory().unwrap();
+    let a = from.create_ai_bot("q7xk2mvp", "").unwrap();
+    from.remember_ai_bot(&a.id, "名前はまだ無い").unwrap();
+    let a = from
+        .remember_ai_bot(&a.id, "どこで生れたかとんと見当がつかぬ")
+        .unwrap();
+    let rule = Rule::weekly("2026-11-30");
+    let routine = from
+        .create_routine(
+            None,
+            Some(&a.id),
+            "m8fd2kqo",
+            Some(&rule),
+            "2026-11-27 12:00",
+        )
+        .unwrap();
+    malakt_core::archive::export_to_path(&from, &file).unwrap();
+    drop(from);
+
+    let path = dir.path().join("j4ld8uqr");
+    let mut to = Store::open(&path).unwrap();
+    malakt_core::archive::import_from_path(&mut to, &file).unwrap();
+    assert_eq!(to.ai_bot(&a.id).unwrap(), a);
+    assert_eq!(to.routine(&routine.id).unwrap().bot_id, a.id);
+    to.remember_ai_bot(&a.id, "薄暗いじめじめした所").unwrap();
+    drop(to);
+
+    let to = Store::open(&path).unwrap();
+    assert_eq!(
+        to.ai_bot(&a.id).unwrap().memories().collect::<Vec<_>>(),
+        [
+            "名前はまだ無い",
+            "どこで生れたかとんと見当がつかぬ",
+            "薄暗いじめじめした所"
+        ]
+    );
+    assert_eq!(to.routine(&routine.id).unwrap().name, "m8fd2kqo");
+}
+
+#[test]
+fn a_bot_deleted_in_one_window_is_not_brought_back_by_a_memory_added_in_the_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("n3ua9xkb");
+    let mut here = Store::open(&path).unwrap();
+    let mut there = Store::open(&path).unwrap();
+    let a = here.create_ai_bot("q7xk2mvp", "").unwrap();
+    let main = here.main_ai_bot().unwrap();
+    there.delete_ai_bot(&a.id).unwrap();
+    assert!(here.remember_ai_bot(&a.id, "名前はまだ無い").is_err());
+    assert_eq!(here.ai_bot_or_main(Some(&a.id)).unwrap(), main);
+    drop(here);
+    drop(there);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.ai_bots().unwrap(), [main]);
+    assert!(s.ai_bot(&a.id).is_err());
+}

@@ -1,9 +1,11 @@
 mod common;
 
 use common::far::{alone, ran_in_its_own_process, until, Far};
+use malakt_core::Scope;
 use malakt_core::{snapshot, Store};
 use malakt_link::Keys;
 use malakt_mobile::request;
+use malakt_mobile::Client;
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -185,4 +187,135 @@ fn a_talk_ends_when_the_pc_moved_on_or_its_end_was_never_told() {
     });
     unheard.join().unwrap();
     mirror.ask(json!({"far": "forget"}));
+}
+
+fn run(client: &mut Client, mut req: Value) -> Value {
+    req["op"] = json!("act");
+    let said: Value = serde_json::from_str(&client.call(&req.to_string())).unwrap();
+    assert!(said.get("error").is_none(), "{said}");
+    said
+}
+
+fn made_by(client: &mut Client, req: Value) -> String {
+    run(client, req)["id"].as_str().unwrap().to_owned()
+}
+
+fn listed_titles(path: &std::path::Path) -> Vec<String> {
+    let store = Store::open(path).unwrap();
+    let mut titles: Vec<String> = store
+        .tasks(Scope::All, &Default::default())
+        .unwrap()
+        .into_iter()
+        .map(|task| task.title)
+        .collect();
+    titles.sort();
+    titles
+}
+
+fn send(client: &mut Client, req: Value) -> Value {
+    let said: Value = serde_json::from_str(&client.call(&req.to_string())).unwrap();
+    assert!(said.get("error").is_none(), "{said}");
+    said
+}
+
+fn wait_for(client: &mut Client, key: &str) -> Value {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(8) {
+        let event = send(client, json!({"op": "poll"}));
+        if event.get(key).is_some() {
+            return event[key].clone();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timeout");
+}
+
+fn pair_and_apply(host: &mut Client, guest: &mut Client) {
+    let (host_said, guest_said) = pair_and_try_apply(host, guest);
+    assert!(host_said.get("error").is_none(), "{host_said}");
+    assert!(guest_said.get("error").is_none(), "{guest_said}");
+}
+
+fn pair_and_try_apply(host: &mut Client, guest: &mut Client) -> (Value, Value) {
+    let host_addr = send(
+        host,
+        json!({"op": "start", "address": "127.0.0.1:0", "listen": true, "selection": "work"}),
+    );
+    send(
+        guest,
+        json!({"op": "start", "address": host_addr["address"], "listen": false, "selection": "work"}),
+    );
+    let code = wait_for(host, "code");
+    assert_eq!(code, wait_for(guest, "code"));
+    send(host, json!({"op": "approve", "code": code}));
+    send(guest, json!({"op": "approve", "code": code}));
+    wait_for(host, "changes");
+    wait_for(guest, "changes");
+    let host_said = host.call(r#"{"op":"apply","choices":[]}"#);
+    let guest_said = guest.call(r#"{"op":"apply","choices":[]}"#);
+    (
+        serde_json::from_str(&host_said).unwrap(),
+        serde_json::from_str(&guest_said).unwrap(),
+    )
+}
+
+#[test]
+fn a_task_the_phone_adds_while_the_link_is_down_is_kept_on_both_sides_after_reconnecting() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("r7pw2m");
+    let target = root.path().join("d5yx8k");
+    let mut phone = Client::open(&path).unwrap();
+    let mut pc = Client::open(&target).unwrap();
+    made_by(
+        &mut phone,
+        json!({"act": "add_task", "scope": "unfiled", "title": "吾輩は猫である。"}),
+    );
+    pair_and_apply(&mut phone, &mut pc);
+    assert_eq!(listed_titles(&path), ["吾輩は猫である。"]);
+    assert_eq!(listed_titles(&target), ["吾輩は猫である。"]);
+
+    drop(phone);
+    drop(pc);
+    let mut phone = Client::open(&path).unwrap();
+    made_by(
+        &mut phone,
+        json!({"act": "add_task", "scope": "unfiled", "title": "名前はまだ無い。"}),
+    );
+    let mut pc = Client::open(&target).unwrap();
+    pair_and_apply(&mut phone, &mut pc);
+
+    let expected = ["名前はまだ無い。", "吾輩は猫である。"];
+    assert_eq!(listed_titles(&path), expected);
+    assert_eq!(listed_titles(&target), expected);
+}
+
+#[test]
+fn a_task_deleted_on_the_pc_is_not_made_again_on_the_pc_when_the_phone_edit_is_synced() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("k8wq3d");
+    let target = root.path().join("m2ht7c");
+    let mut phone = Client::open(&path).unwrap();
+    let mut pc = Client::open(&target).unwrap();
+    let task = made_by(
+        &mut phone,
+        json!({"act": "add_task", "scope": "unfiled", "title": "吾輩は猫である。"}),
+    );
+    pair_and_apply(&mut phone, &mut pc);
+    drop(pc);
+
+    let mut pc = Client::open(&target).unwrap();
+    run(
+        &mut pc,
+        json!({"act": "delete_tasks", "ids": [task.clone()]}),
+    );
+    drop(pc);
+    run(
+        &mut phone,
+        json!({"act": "title", "id": task, "text": "名前はまだ無い。"}),
+    );
+
+    let mut pc = Client::open(&target).unwrap();
+    let (_, guest_said) = pair_and_try_apply(&mut phone, &mut pc);
+    assert!(guest_said.get("error").is_some(), "{guest_said}");
+    assert!(listed_titles(&target).is_empty());
 }
