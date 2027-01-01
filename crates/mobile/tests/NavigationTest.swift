@@ -6412,7 +6412,8 @@ private let turnLimit = 120
             let remove = "\(tag)-remove:" + place
             await seek(remove)
             await settle(0.9)
-            let account = EKEventStore().calendar(withIdentifier: place)?.source.title ?? ""
+            let store = EKEventStore()
+            let account = withExtendedLifetime(store) { store.calendar(withIdentifier: place)?.source?.title ?? "" }
             let whole = account.uppercased().replacingOccurrences(of: " ", with: "")
             let lines = try linesBeside(remove)
             check(!whole.isEmpty && lines.contains { $0.contains(whole) }, "account of the \(tag) link on one line")
