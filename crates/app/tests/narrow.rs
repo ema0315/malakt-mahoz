@@ -496,6 +496,7 @@ fn phone_wide_calendars_show_the_workspace_under_the_name(cx: &mut TestAppContex
     });
 }
 
+#[cfg(unix)]
 #[gpui_kit::test]
 fn a_phone_shell_keeps_each_tabs_half_line_and_its_screen_inside_the_phone_width(
     cx: &mut TestAppContext,
@@ -565,6 +566,7 @@ fn a_phone_shell_keeps_each_tabs_half_line_and_its_screen_inside_the_phone_width
     });
 }
 
+#[cfg(unix)]
 fn show_tab_in_strip(window: &mut Window, id: (&'static str, usize), cx: &mut gpui_kit::App) {
     let strip = window.find("term-tabs").bounds();
     let tab = window.find(id).bounds();
