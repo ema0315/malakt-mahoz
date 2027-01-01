@@ -2500,7 +2500,7 @@ fn an_artifact_the_ai_edits_twice_goes_back_to_its_first_version_and_stays_under
             .collect::<Vec<_>>()
     };
     assert_eq!(body_of(cx), "吾輩は猫である");
-    assert_eq!(under_task(cx), [id.clone()]);
+    assert_eq!(under_task(cx), std::slice::from_ref(&id));
 
     world.call(
         "update_artifact",
