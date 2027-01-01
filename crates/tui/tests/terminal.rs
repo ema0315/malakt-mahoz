@@ -2227,3 +2227,200 @@ fn the_notices_pane_is_duplicated_beside_itself() {
         s.matches("╭ 通知").count() == 2
     });
 }
+
+fn comment_bodies(db: &Path, task: &str) -> Vec<String> {
+    let store = Store::open(db).unwrap();
+    store
+        .comments(task)
+        .unwrap()
+        .into_iter()
+        .map(|comment| comment.body)
+        .collect()
+}
+
+#[test]
+fn a_comment_added_edited_and_deleted_here_reads_the_same_from_another_store_each_time() {
+    let desk = Desk::new();
+    assert!(desk.run(&["add", "k3v8x1"]));
+    let task = Store::open(desk.db())
+        .unwrap()
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap()[0]
+        .id
+        .clone();
+    let terminal = desk.open();
+    wait(&terminal, "タスクが出る", |s| s.contains("k3v8x1"));
+    press_and_wait(&terminal, &["\r"], "詳細が開く", |s| {
+        s.contains("未着手")
+    });
+    type_and_enter(&terminal, &["c", "h3vz8n"]);
+    wait(&terminal, "コメントが詳細に出る", |s| {
+        s.contains("h3vz8n") && !s.contains("Esc キャンセル")
+    });
+    assert_eq!(comment_bodies(&desk.db(), &task), ["h3vz8n"]);
+
+    press(&terminal, &["J"]);
+    press_and_wait(&terminal, &["E"], "コメントの編集が出る", |s| {
+        s.contains("h3vz8n") && s.contains("未着手")
+    });
+    let erase = "\x7f".repeat(6);
+    type_and_enter(&terminal, &[&erase, "q7xk2m"]);
+    wait(&terminal, "編集したコメントが出る", |s| {
+        s.contains("q7xk2m") && !s.contains("h3vz8n")
+    });
+    wait(
+        &terminal,
+        "編集したコメントが保存される",
+        |_| comment_bodies(&desk.db(), &task) == ["q7xk2m"],
+    );
+
+    press_and_wait(&terminal, &["\x7f"], "コメントが消える", |s| {
+        !s.contains("q7xk2m") && s.contains("未着手")
+    });
+    assert!(comment_bodies(&desk.db(), &task).is_empty());
+
+    press_and_wait(&terminal, &["\x1b"], "詳細が閉じる", |s| {
+        s.contains("Enter 詳細")
+    });
+    press_and_wait(&terminal, &["\r"], "もう一度開く", |s| {
+        s.contains("未着手") && !s.contains("q7xk2m")
+    });
+    assert!(comment_bodies(&desk.db(), &task).is_empty());
+}
+
+#[test]
+fn a_searched_task_deleted_and_undone_keeps_the_search_rows_right_and_clearing_the_search_shows_all(
+) {
+    let desk = Desk::new();
+    let titles = ["k3v8x1", "w5t2n6", "g6p1s4"];
+    for title in titles {
+        assert!(desk.run(&["add", title]));
+    }
+    let terminal = desk.open();
+    wait(&terminal, "三つのタスクが出る", |s| {
+        titles.iter().all(|title| s.contains(title))
+    });
+    type_and_enter(&terminal, &["/", "w5t2"]);
+    wait(&terminal, "検索で一つに絞られる", |s| {
+        s.contains("検索: w5t2") && s.contains("w5t2n6") && !s.contains("k3v8x1")
+    });
+    press_and_wait(&terminal, &["\x7f"], "削除の選択が出る", |s| {
+        s.contains("削除する")
+    });
+    press_and_wait(
+        &terminal,
+        &["\x1b[B", "\r"],
+        "検索の結果が空になる",
+        |s| s.contains("条件に合うタスクはありません。") && !s.contains("w5t2n6"),
+    );
+    let titles_saved = |db: &Path| -> Vec<String> {
+        Store::open(db)
+            .unwrap()
+            .tasks(Scope::All, &TaskFilter::default())
+            .unwrap()
+            .into_iter()
+            .map(|task| task.title)
+            .collect()
+    };
+    assert_eq!(titles_saved(&desk.db()).len(), 2);
+    assert!(!titles_saved(&desk.db()).contains(&"w5t2n6".to_owned()));
+
+    press_and_wait(
+        &terminal,
+        &["u"],
+        "取り消すと検索の中に戻る",
+        |s| s.contains("検索: w5t2") && s.contains("w5t2n6") && !s.contains("k3v8x1"),
+    );
+    assert_eq!(titles_saved(&desk.db()).len(), 3);
+
+    press_and_wait(
+        &terminal,
+        &["/", "\x1b"],
+        "検索を解くと三つ出る",
+        |s| !s.contains("検索:") && titles.iter().all(|title| s.contains(title)),
+    );
+    let open = Store::open(desk.db())
+        .unwrap()
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .filter(|task| task.status.is_open())
+        .count();
+    assert_eq!(open, 3);
+}
+
+#[test]
+fn a_due_and_priority_changed_in_the_detail_show_in_the_list_and_undo_takes_each_back() {
+    let desk = Desk::new();
+    assert!(desk.run(&["add", "k3v8x1"]));
+    let who = Store::open(desk.db())
+        .unwrap()
+        .create_person("n2f7d", false)
+        .unwrap();
+    let task = |db: &Path| -> malakt_core::Task {
+        Store::open(db)
+            .unwrap()
+            .tasks(Scope::All, &TaskFilter::default())
+            .unwrap()
+            .remove(0)
+    };
+    let terminal = desk.open();
+    wait(&terminal, "タスクが出る", |s| s.contains("k3v8x1"));
+    press_and_wait(&terminal, &["\r"], "詳細が開く", |s| {
+        s.contains("未着手")
+    });
+    press_and_wait(&terminal, &["p"], "優先度が高になる", |s| {
+        s.contains("高")
+    });
+    wait(&terminal, "優先度が保存される", |_| {
+        task(&desk.db()).priority == 1
+    });
+    type_and_enter(&terminal, &["d", "2099-12-01"]);
+    wait(&terminal, "期限が詳細に出る", |s| {
+        s.contains("2099/12/1")
+    });
+    wait(&terminal, "期限が保存される", |_| {
+        task(&desk.db()).due.as_deref() == Some("2099-12-01")
+    });
+    press_and_wait(
+        &terminal,
+        &["\x1b"],
+        "詳細が閉じて一覧に期限が出る",
+        |s| s.contains("Enter 詳細") && s.contains("2099/12/1"),
+    );
+
+    press_and_wait(
+        &terminal,
+        &["u"],
+        "期限を取り消すと一覧から消える",
+        |s| !s.contains("2099/12/1") && s.contains("k3v8x1"),
+    );
+    let after_first = task(&desk.db());
+    assert_eq!(after_first.due, None);
+    assert_eq!(after_first.priority, 1);
+
+    press_and_wait(
+        &terminal,
+        &["u"],
+        "優先度を取り消すと戻る",
+        |s| s.contains("k3v8x1") && !s.contains("高"),
+    );
+    assert_eq!(task(&desk.db()).priority, 0);
+
+    let before = task(&desk.db()).assignee_ids;
+    type_and_enter(&terminal, &["w", "n2f7d"]);
+    wait(&terminal, "担当が一覧に出る", |s| {
+        s.contains("n2f7d") && s.contains("k3v8x1")
+    });
+    wait(&terminal, "担当が保存される", |_| {
+        task(&desk.db()).assignee_ids.contains(&who.id)
+    });
+    press(&terminal, &["\x1b"]);
+    press_and_wait(
+        &terminal,
+        &["u"],
+        "担当を取り消すと外れる",
+        |s| !s.contains("n2f7d"),
+    );
+    assert_eq!(task(&desk.db()).assignee_ids, before);
+}
