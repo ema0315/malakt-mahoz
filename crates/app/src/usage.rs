@@ -8,6 +8,7 @@ use chrono::Datelike;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -32,6 +33,7 @@ use crate::ai_pick::access_badge;
 use crate::fonts::MonoFont;
 use crate::press::button;
 use crate::render::app_icon;
+use crate::usage_help::{help, Help};
 
 const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * crate::UI_SCALE)
@@ -42,6 +44,7 @@ pub const RETRY_SHOWN: Duration = Duration::from_millis(600);
 const RECORDED_NOTE: &str = "usage.recorded";
 const METER_NOTE: &str = "usage.meter";
 const ASK_NOTE: &str = "usage.ask";
+const CLAUDE_STATUS_FILE: &str = "claude-statusline.json";
 const ASK_USED: &str = "used";
 const ASK_RETRY: &str = "retry";
 const ASK_OPENED: &str = "opened";
@@ -63,6 +66,8 @@ pub struct Usage {
     _codex_watch: Option<Subscription>,
     agent_profiles: HashMap<Plan, Option<String>>,
     run: Arc<RunFn>,
+    help: Option<Plan>,
+    copied: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +95,8 @@ pub fn init(config: AiConfig, cx: &mut App) {
         agent_profiles: HashMap::new(),
         run: Arc::new(meter::run_in),
         _codex_watch: None,
+        help: None,
+        copied: false,
     });
     cx.set_global(SharedUsage(usage));
     crate::ipc::on_note(
@@ -351,6 +358,12 @@ impl Usage {
         }
     }
 
+    fn toggle_help(&mut self, plan: Plan, cx: &mut Context<Self>) {
+        self.help = (self.help != Some(plan)).then_some(plan);
+        self.copied = false;
+        cx.notify();
+    }
+
     pub fn retry(&mut self, billing: Billing, cx: &mut Context<Self>) {
         match billing {
             Billing::Plan(plan) => self.read(plan, ASK_RETRY, RETRY_SHOWN, cx),
@@ -564,7 +577,7 @@ fn read_meter(
     match plan {
         Plan::Codex => meter::codex(env!("CARGO_PKG_VERSION"), None, shell, talk),
         Plan::ClaudeCode => {
-            let path = config.files.join("claude-statusline.json");
+            let path = config.files.join(CLAUDE_STATUS_FILE);
             let snapshot = || {
                 let meta = path.symlink_metadata().ok()?;
                 if !meta.is_file() || meta.len() > 4096 {
@@ -968,7 +981,13 @@ pub fn pill(
                 .items_center()
                 .gap_1p5()
                 .map(|d| {
-                    if meter.is_none() && plan.needs_official_usage() {
+                    if plan.unreadable() {
+                        d.child(
+                            context
+                                .as_ref()
+                                .map_or_else(|| say!("使用量").to_string(), |c| c.text()),
+                        )
+                    } else if meter.is_none() && plan.needs_official_usage() {
                         d.child(if shown.meter_error(plan).is_some() {
                             meter::unavailable()
                         } else {
@@ -1017,7 +1036,10 @@ pub fn pill(
                     .w(px(300.))
                     .on_open_change(move |open, _, cx| {
                         if *open {
-                            let _ = opened.update(cx, |u, cx| u.opened(billing, cx));
+                            let _ = opened.update(cx, |u, cx| {
+                                u.help = None;
+                                u.opened(billing, cx)
+                            });
                         }
                     })
                     .trigger(
@@ -1077,6 +1099,7 @@ fn tip_lines(
                 }
                 lines
             }
+            None if plan.unreadable() => vec![(say!("使用量").to_owned(), None)],
             None => vec![(
                 usage
                     .meter_error(plan)
@@ -1270,7 +1293,7 @@ fn panel(
     talk: &WeakEntity<Session>,
     cx: &App,
 ) -> AnyElement {
-    let usage = usage_panel(provider, billing, conversation, cx);
+    let usage = usage_panel(provider, billing, conversation, shell, cx);
     if context.is_none() && shell.is_none() {
         return usage;
     }
@@ -1293,7 +1316,84 @@ fn panel(
         .into_any_element()
 }
 
-fn usage_panel(provider: Provider, billing: Billing, conversation: &str, cx: &App) -> AnyElement {
+fn help_button(plan: Plan) -> AnyElement {
+    button("ai-usage-help")
+        .ghost()
+        .xsmall()
+        .flex_none()
+        .icon(app_icon("circle-question-mark"))
+        .tooltip(say!("取得できない理由"))
+        .on_click(move |_, _, cx| shared(cx).update(cx, |usage, cx| usage.toggle_help(plan, cx)))
+        .into_any_element()
+}
+
+fn help_block(help: Help, copied: bool, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let Help { why, prompt } = help;
+    let copy = button("ai-usage-copy")
+        .outline()
+        .xsmall()
+        .icon(app_icon(if copied { "check" } else { "copy" }))
+        .label(say!("コピー"))
+        .on_click({
+            let prompt = prompt.clone();
+            move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(prompt.clone()));
+                shared(cx).update(cx, |usage, cx| {
+                    usage.copied = true;
+                    cx.notify();
+                });
+            }
+        });
+    div()
+        .id("ai-usage-help-block")
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .id("ai-usage-why")
+                .aria_label(why.clone())
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(why)
+                .test_support(),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_2()
+                .rounded(px(8.))
+                .bg(theme.muted)
+                .child(line(say!("AI に送るプロンプト"), copy, cx))
+                .child(
+                    div()
+                        .id("ai-usage-prompt")
+                        .h(px(140.))
+                        .aria_label(prompt.clone())
+                        .overflow_y_scrollbar()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .text_xs()
+                                .children(prompt.lines().map(|line| div().child(line.to_owned()))),
+                        ),
+                ),
+        )
+        .test_support()
+}
+
+fn usage_panel(
+    provider: Provider,
+    billing: Billing,
+    conversation: &str,
+    agent: Option<&AgentShell>,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme().clone();
     let usage = shared(cx).read(cx);
     let body = div()
@@ -1304,49 +1404,58 @@ fn usage_panel(provider: Provider, billing: Billing, conversation: &str, cx: &Ap
         .px_4()
         .py_3()
         .test_support();
-    let error_line = |text: SharedString, note: Option<SharedString>, loading: bool| {
-        div()
-            .id("ai-usage-error")
-            .aria_label(text.clone())
-            .flex()
-            .items_start()
-            .gap_2()
-            .text_sm()
-            .text_color(theme.muted_foreground)
-            .child(
-                app_icon("circle-alert")
-                    .size(px(14.))
-                    .mt(px(3.))
-                    .flex_none()
-                    .text_color(theme.muted_foreground),
-            )
-            .child(
-                div()
-                    .id("ai-usage-error-text")
-                    .flex_1()
-                    .min_w_0()
-                    .child(text)
-                    .when_some(note, |text, note| {
-                        text.tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(note.clone())
-                                .build(window, cx)
-                        })
-                    }),
-            )
-            .child(
-                button("ai-usage-retry")
-                    .ghost()
-                    .xsmall()
-                    .flex_none()
-                    .icon(app_icon("rotate-cw"))
-                    .tooltip(say!("再読み込み"))
-                    .loading(loading)
-                    .on_click(move |_, _, cx| {
-                        shared(cx).update(cx, |usage, cx| usage.retry(billing, cx))
-                    }),
-            )
-            .test_support()
-    };
+    let error_line =
+        |text: SharedString, note: Option<SharedString>, loading: bool, ask: Option<AnyElement>| {
+            div()
+                .id("ai-usage-error")
+                .aria_label(text.clone())
+                .flex()
+                .items_start()
+                .gap_2()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(
+                    app_icon("circle-alert")
+                        .size(px(14.))
+                        .mt(px(3.))
+                        .flex_none()
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_start()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id("ai-usage-error-text")
+                                .min_w_0()
+                                .child(text)
+                                .when_some(note, |text, note| {
+                                    text.tooltip(move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(note.clone())
+                                            .build(window, cx)
+                                    })
+                                }),
+                        )
+                        .children(ask),
+                )
+                .child(
+                    button("ai-usage-retry")
+                        .ghost()
+                        .xsmall()
+                        .flex_none()
+                        .icon(app_icon("rotate-cw"))
+                        .tooltip(say!("再読み込み"))
+                        .loading(loading)
+                        .on_click(move |_, _, cx| {
+                            shared(cx).update(cx, |usage, cx| usage.retry(billing, cx))
+                        }),
+                )
+                .test_support()
+        };
     let access = provider.access();
     match billing {
         Billing::Plan(plan) => {
@@ -1360,8 +1469,25 @@ fn usage_panel(provider: Provider, billing: Billing, conversation: &str, cx: &Ap
                     Some(plan.page().into()),
                     cx,
                 ));
+                if plan.unreadable() {
+                    return body.into_any_element();
+                }
                 return match usage.meter_error(plan) {
-                    Some(e) => body.child(error_line(e, usage.meter_error_note(plan), loading)),
+                    Some(e) => {
+                        let shell = crate::term::agent_shell(
+                            agent.and_then(|agent| agent.runs.as_deref()),
+                            cx,
+                        );
+                        let file = usage.config.files.join(CLAUDE_STATUS_FILE);
+                        let help = help(plan, &file, &shell)
+                            .filter(|_| e == SharedString::from(meter::unavailable()));
+                        let ask = help.as_ref().map(|_| help_button(plan));
+                        let note = usage.meter_error_note(plan);
+                        body.child(error_line(e, note, loading, ask))
+                            .when_some(help.filter(|_| usage.help == Some(plan)), |body, help| {
+                                body.child(help_block(help, usage.copied, cx))
+                            })
+                    }
                     None => body.child(
                         div()
                             .text_sm()
@@ -1409,7 +1535,7 @@ fn usage_panel(provider: Provider, billing: Billing, conversation: &str, cx: &Ap
                 body = body.child(priced("ai-usage-spend", say!("従量"), text, cx).test_support());
             }
             if let Some(e) = usage.meter_error(plan) {
-                body = body.child(error_line(e, usage.meter_error_note(plan), loading));
+                body = body.child(error_line(e, usage.meter_error_note(plan), loading, None));
             }
             body.into_any_element()
         }
@@ -1422,7 +1548,9 @@ fn usage_panel(provider: Provider, billing: Billing, conversation: &str, cx: &Ap
                 cx,
             ));
             match usage.bill(service) {
-                Err(e) => body.child(error_line(e, None, false)).into_any_element(),
+                Err(e) => body
+                    .child(error_line(e, None, false, None))
+                    .into_any_element(),
                 Ok(None) => body
                     .child(
                         div()
@@ -1446,7 +1574,7 @@ fn usage_panel(provider: Provider, billing: Billing, conversation: &str, cx: &Ap
                             )
                             .test_support(),
                         ),
-                        Err(e) => body.child(error_line(e, None, false)),
+                        Err(e) => body.child(error_line(e, None, false, None)),
                     };
                     body = body
                         .child(

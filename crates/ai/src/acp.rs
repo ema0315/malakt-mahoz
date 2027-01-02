@@ -1386,7 +1386,7 @@ pub fn spec(command: &str, shell: &Shell) -> Spec {
     agent_spec(command, shell, shell::installed)
 }
 
-fn unified_install(shell: &Shell) -> &'static str {
+pub fn unified_install(shell: &Shell) -> &'static str {
     match cfg!(windows) && !shell.is_wsl() {
         // https://docs.grok.com/build/overview
         true => "irm https://x.ai/cli/unified/install.ps1 | iex",
