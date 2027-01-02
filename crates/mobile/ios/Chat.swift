@@ -1673,12 +1673,13 @@ extension SendOrb: Equatable {
 
 private struct Abouts: View {
     let talk: Talk
+    let key: String
     @ObservedObject var drafts: Drafts
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        let about = drafts.about(talk.draft)
+        let about = drafts.about(key)
         if !about.isEmpty { chips(about) }
     }
 
@@ -1721,7 +1722,7 @@ private struct Talkbox: View {
                     }
                     .padding(.horizontal, s(1)).padding(.top, s(1))
                 }
-                Abouts(talk: talk, drafts: m.drafts)
+                Abouts(talk: talk, key: talk.draft, drafts: m.drafts)
                 Calls(drafts: m.drafts, caret: caret, key: talk.draft, skills: talk.form?.rows("calls") ?? [])
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", tr("ファイルを添付"), plain: true, place: attach)

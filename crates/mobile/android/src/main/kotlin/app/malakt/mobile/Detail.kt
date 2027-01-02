@@ -134,13 +134,22 @@ private fun TitleRow(m: Mobile, task: JSONObject) {
     val id = task.text("id")
     val title = task.text("title")
     var text by remember(id) { mutableStateOf<String?>(null) }
+    var begun by remember(id) { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val fresh = m.naming == id
-    LaunchedEffect(fresh) { if (fresh) text = title }
+    LaunchedEffect(fresh) {
+        if (fresh) {
+            begun = title
+            text = title
+        }
+    }
     val now = text
     if (now == null) {
         Row(
-            Modifier.offset(x = -u(8)).press("detail-title", "", active = C.accent.copy(alpha = .4f), corner = Round.md) { text = title }.padding(1.dp).padding(horizontal = s(2), vertical = s(1)),
+            Modifier.offset(x = -u(8)).press("detail-title", "", active = C.accent.copy(alpha = .4f), corner = Round.md) {
+                begun = title
+                text = title
+            }.padding(1.dp).padding(horizontal = s(2), vertical = s(1)),
             Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
         ) {
             Txt(title, Modifier.weight(1f, fill = false), Size.XL, bold = true)
@@ -152,7 +161,7 @@ private fun TitleRow(m: Mobile, task: JSONObject) {
         if (text != null) {
             text = null
             if (m.naming == id) m.naming = ""
-            if (now.isNotBlank() && now.trim() != title) m.act("title", "id" to id, "text" to now.trim())
+            if (now.isNotBlank() && now.trim() != begun && now.trim() != title) m.act("title", "id" to id, "text" to now.trim())
         }
     }
     WhenGone(done)

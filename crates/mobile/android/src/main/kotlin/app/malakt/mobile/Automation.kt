@@ -175,7 +175,10 @@ fun Unfold(open: Boolean, inside: @Composable () -> Unit) {
     AnimatedVisibility(open, Modifier.fillMaxWidth(), enter = expandVertically(motion) + fadeIn(tween(time)), exit = shrinkVertically(motion) + fadeOut(tween(time))) { inside() }
 }
 
-class Rolled<T>(val id: String, var row: T, shown: Boolean) { val state = MutableTransitionState(shown) }
+class Rolled<T>(val id: String, row: T, shown: Boolean) {
+    var row by mutableStateOf(row)
+    val state = MutableTransitionState(shown)
+}
 
 fun <T> roll(held: List<Rolled<T>>, rows: List<Pair<String, T>>, first: Boolean): List<Rolled<T>> {
     val known = held.associateBy { it.id }
