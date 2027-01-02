@@ -473,9 +473,14 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
         for (id in made.strings("removes")) {
             if (removeEvent(resolver, pair.calendar, id)) links.edit().remove(prefix + id).apply()
         }
+        val before = found.associateBy { it.text("id") }
+        val latest = if (made.rows("writes").any { it.text("id").isNotEmpty() }) events(resolver, pair.calendar, known.keys).associateBy { it.text("id") } else emptyMap()
         for (write in made.rows("writes")) {
             val id = write.text("id")
             if (id.isNotEmpty() && !alive(resolver, pair.calendar, id)) continue
+            val old = before[id]
+            val new = latest[id]
+            if (old != null && new != null && listOf("title", "description", "start", "due").any { old.text(it) != new.text(it) }) continue
             val rings = write.getJSONArray("alarms").let { all -> List(all.length(), all::getInt) }
             val written = writeEvent(resolver, pair.calendar, write.obj("entry"), id, rings)
             if (written.isNotEmpty()) links.edit().putString(prefix + written, write.text("link")).apply()
