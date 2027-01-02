@@ -2,6 +2,7 @@ pub mod console;
 pub mod drop;
 pub mod env_path;
 pub mod keys;
+mod launch;
 pub mod links;
 pub mod place;
 pub mod profile;
@@ -218,6 +219,7 @@ struct Shared {
     typed: AtomicBool,
     line_open: AtomicBool,
     unprompted: Arc<AtomicBool>,
+    launch: Arc<launch::Launch>,
     first_sent: OnceLock<SystemTime>,
     on_event: Box<dyn Fn(Event) + Send + Sync>,
 }
@@ -494,12 +496,15 @@ impl Terminal {
         let taps = Arc::new(settle::Taps::default());
         let place = Arc::new(Mutex::new(None));
         let unprompted = Arc::new(AtomicBool::new(false));
+        let launch = Arc::new(launch::Launch::default());
         taps.add(u64::MAX, {
             let (place, seen) = (place.clone(), Mutex::new(place::Reported::default()));
-            let unprompted = unprompted.clone();
+            let (unprompted, launch) = (unprompted.clone(), launch.clone());
             Box::new(move |feed| {
                 if let Feed::Bytes(bytes) = feed {
-                    heard(&mut seen.lock().unwrap(), bytes, &place, &unprompted);
+                    if heard(&mut seen.lock().unwrap(), bytes, &place, &unprompted) {
+                        launch.prompted();
+                    }
                 }
             })
         });
@@ -508,6 +513,7 @@ impl Terminal {
             pid,
             place,
             unprompted,
+            launch,
             remote: None,
             taps: taps.clone(),
             size: Mutex::new(size),
@@ -553,6 +559,7 @@ impl Terminal {
             pid: None,
             place: Default::default(),
             unprompted: Default::default(),
+            launch: Default::default(),
             remote: Some(Box::new(out)),
             taps: Default::default(),
             size: Mutex::new(window_size(cols, rows, (8, 16))),
@@ -710,7 +717,20 @@ impl Terminal {
         Some(first.elapsed().map_or(u32::MAX.into(), |ago| ago.as_secs()))
     }
 
+    pub fn mark_launch(&self) {
+        self.shared.launch.mark();
+    }
+
+    pub fn launch_ended(&self) -> bool {
+        self.shared.launch.ended(|| self.shell_in_front())
+    }
+
+    fn shell_in_front(&self) -> Option<bool> {
+        self.shared.pid.and_then(launch::shell_in_front)
+    }
+
     fn note_line(&self, bytes: &[u8]) {
+        self.shared.launch.look(|| self.shell_in_front());
         if sends_a_line(bytes) {
             self.shared.first_sent.get_or_init(SystemTime::now);
             self.shared.unprompted.store(true, Ordering::SeqCst);
@@ -1124,11 +1144,13 @@ fn heard(
     bytes: &[u8],
     at: &Mutex<Option<String>>,
     unprompted: &AtomicBool,
-) {
-    if let Some(dir) = seen.feed(bytes) {
-        *at.lock().unwrap() = Some(dir);
-        unprompted.store(false, Ordering::SeqCst);
-    }
+) -> bool {
+    let Some(dir) = seen.feed(bytes) else {
+        return false;
+    };
+    *at.lock().unwrap() = Some(dir);
+    unprompted.store(false, Ordering::SeqCst);
+    true
 }
 
 const PASTE: &[u8] = b"\x1b[200~";

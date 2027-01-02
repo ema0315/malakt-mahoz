@@ -18559,6 +18559,53 @@ fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn an_agent_talk_is_closed_once_its_cli_is_left_and_the_next_launch_is_its_own(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let claude = world.files.path().join("claude");
+    executable::write(
+        &claude,
+        "#!/bin/sh\necho ready-q7xk\nread x\necho \"bye-$x\"\n",
+    );
+    let ask = |cx: &mut TestAppContext, call: &str, args: serde_json::Value| {
+        world.tool(call, "terminal", args);
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "名前はまだ無い");
+        wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    };
+    let note = |cx: &mut TestAppContext| {
+        let runs = read(cx, |s| s.agent_runs());
+        cx.update(|cx| malakt_mahoz::term::bot::ai_note(&runs, cx).unwrap())
+    };
+
+    ask(cx, "t1", json!({"action": "open", "command": claude}));
+    let id = terminal_tabs(cx)[0].0;
+    let opened = format!("ターミナル {id} で開いている");
+    assert!(note(cx).contains(&opened));
+    ask(
+        cx,
+        "t2",
+        json!({"action": "send", "id": id, "text": "h3nd"}),
+    );
+    wait_terminal(cx, id, "bye-h3nd");
+    assert!(!note(cx).contains(&opened));
+
+    ask(
+        cx,
+        "t3",
+        json!({"action": "send", "id": id, "text": claude}),
+    );
+    let runs = read(cx, |s| s.agent_runs());
+    assert_eq!(runs.len(), 2);
+    assert_ne!(runs[0].id, runs[1].id);
+    assert!(note(cx).contains(&opened));
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn arrow_keys_and_enter_reach_a_program_that_reads_single_keys(cx: &mut TestAppContext) {
     let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
