@@ -33,6 +33,32 @@ pub fn pixels_of(bytes: &[u8], px: u32) -> Option<image::RgbaImage> {
         .map(|picture| picture.into_rgba8())
 }
 
+fn fitted(picture: image::RgbaImage, px: u32) -> image::RgbaImage {
+    let (w, h) = picture.dimensions();
+    let long = w.max(h);
+    if long <= px {
+        return picture;
+    }
+    let side = |n: u32| (u64::from(n) * u64::from(px) / u64::from(long)).max(1) as u32;
+    image::imageops::thumbnail(&picture, side(w), side(h))
+}
+
+fn squared(picture: image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = picture.dimensions();
+    if w == h || picture.pixels().all(|p| p.0[3] == 255) {
+        return picture;
+    }
+    let side = w.max(h);
+    let mut out = image::RgbaImage::new(side, side);
+    image::imageops::overlay(
+        &mut out,
+        &picture,
+        i64::from((side - w) / 2),
+        i64::from((side - h) / 2),
+    );
+    out
+}
+
 type Pictures = Mutex<HashMap<(String, u32, bool), Arc<RenderImage>>>;
 
 pub fn custom_picture(name: &str, px: u32, cx: &App) -> Option<Arc<RenderImage>> {
@@ -51,9 +77,9 @@ fn load_picture(name: &str, px: u32, centered: bool, cx: &App) -> Option<Arc<Ren
         .store
         .custom_icon(name)
         .ok()??;
-    let mut pixels = pixels_of(&bytes, px)?;
+    let mut pixels = fitted(pixels_of(&bytes, px)?, px);
     if centered {
-        pixels = center_drawing(pixels);
+        pixels = center_drawing(squared(pixels));
     }
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);

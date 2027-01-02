@@ -11,6 +11,8 @@
   const schemes = new Map();
   const elements = new Map();
   const lists = new Set();
+  const held = new Set();
+  const follows = new WeakMap();
   const media = (list) => {
     if (!list) return;
     const kept = medias.get(list);
@@ -105,6 +107,7 @@
     let from;
     let was;
     let handler = null;
+    const heard = new Set();
     const tell = () => {
       if (from.matches === was) return;
       was = from.matches;
@@ -115,26 +118,59 @@
     const follow = () => {
       if (from) from.removeEventListener("change", tell);
       from = native(fixed(text));
-      from.addEventListener("change", tell);
+      if (held.has(list)) from.addEventListener("change", tell);
+    };
+    const hook = () => {
+      const wanted = heard.size > 0 || typeof handler === "function";
+      if (wanted === held.has(list)) return;
+      if (wanted) {
+        held.add(list);
+        was = from.matches;
+        from.addEventListener("change", tell);
+      } else {
+        held.delete(list);
+        from.removeEventListener("change", tell);
+      }
     };
     follow();
     was = from.matches;
+    const add = list.addEventListener.bind(list);
+    const drop = list.removeEventListener.bind(list);
     Object.defineProperties(list, {
       matches: { get: () => from.matches },
       media: { get: () => text },
-      onchange: { get: () => handler, set: (next) => { handler = next; } },
+      onchange: { get: () => handler, set: (next) => { handler = next; hook(); } },
+      addEventListener: {
+        value: (type, one, options) => {
+          add(type, one, options);
+          if (type === "change" && one) { heard.add(one); hook(); }
+        },
+      },
+      removeEventListener: {
+        value: (type, one, options) => {
+          drop(type, one, options);
+          if (type === "change") { heard.delete(one); hook(); }
+        },
+      },
       addListener: { value: (heard) => list.addEventListener("change", heard) },
       removeListener: { value: (heard) => list.removeEventListener("change", heard) },
     });
-    lists.add(() => { follow(); tell(); });
+    follows.set(list, () => { follow(); tell(); });
+    lists.add(new WeakRef(list));
     return list;
   };
   const wear = (next) => {
     if (next !== tone) {
+      for (const [style] of schemes) scheme(style);
+      for (const [list] of medias) media(list);
       tone = next;
       for (const map of [medias, schemes, elements]) for (const [item, kept] of map) put(map, item, kept);
       read();
-      for (const again of lists) again();
+      for (const ref of lists) {
+        const list = ref.deref();
+        if (list) follows.get(list)();
+        else lists.delete(ref);
+      }
     }
     for (let at = 0; at < frames.length; at++) frames[at].postMessage({ malaktTone: next }, "*");
   };
