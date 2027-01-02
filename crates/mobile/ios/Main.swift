@@ -58,13 +58,13 @@ final class WorkScreen: UIWindow {
     }
 
     private func drawn(_ view: UIView, _ point: CGPoint) -> UIView? {
-        guard !view.isHidden, view.alpha > 0.01 else { return nil }
+        guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return nil }
         let inside = view.bounds.contains(view.convert(point, from: self))
         if view.clipsToBounds && !inside { return nil }
         for part in view.subviews.reversed() {
             if let found = drawn(part, point) { return found }
         }
-        guard inside, view.isUserInteractionEnabled, view is TouchView || view is UIScrollView || view is UIControl || view is FocusArea || view is FocusField else { return nil }
+        guard inside, view is TouchView || view is UIScrollView || view is UIControl || view is FocusArea || view is FocusField else { return nil }
         #if NAVIGATION_TEST
         if view.accessibilityIdentifier != "scrim" { print("Drawn over the scrim: \(type(of: view)) \(view.accessibilityIdentifier ?? "")") }
         #endif

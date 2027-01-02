@@ -374,6 +374,7 @@ extension UIScrollView {
 final class Presses: NSObject, UIGestureRecognizerDelegate {
     private static let shared = Presses()
     private static var away = false
+    static var dismissals = 0
 
     static func watch(_ view: UIView) {
         let press = UITapGestureRecognizer(target: shared, action: #selector(pressed))
@@ -404,8 +405,11 @@ final class Presses: NSObject, UIGestureRecognizerDelegate {
             InputKeeper.turning = true
             focusTrail("keyboard away, turning")
             view.resignFirstResponder()
+            let dismissed = dismissals
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak view] in
-                if let field = view as? FocusField { field.take() } else { view?.becomeFirstResponder() }
+                if dismissed == dismissals && (UIResponder.writing == nil || UIResponder.writing === view) {
+                    if let field = view as? FocusField { field.take() } else { view?.becomeFirstResponder() }
+                }
                 InputKeeper.turning = false
             }
         }

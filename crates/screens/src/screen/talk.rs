@@ -294,9 +294,12 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
         Some(id) => ctx.s.notice(id)?.into_iter().collect(),
         None => ctx.s.notices(NOTICES)?,
     };
-    let reports = notices
-        .iter()
-        .any(|n| n.is_unread() && n.kind == NoticeKind::BotCheckIn);
+    let reports = match id {
+        Some(_) => notices
+            .iter()
+            .any(|n| n.is_unread() && n.kind == NoticeKind::BotCheckIn),
+        None => ctx.s.unread_bot_reports()?,
+    };
     let chats = crate::native::talk::list(ctx.s)?;
     let rows: Vec<Value> = notices
         .iter()
