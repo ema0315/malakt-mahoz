@@ -4480,7 +4480,10 @@ fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
             })
             .collect()
     };
-    assert_eq!(under("サブスクリプション"), [Provider::ChatGpt]);
+    assert_eq!(
+        under("サブスクリプション"),
+        [Provider::ChatGpt, Provider::GrokBuild]
+    );
     assert_eq!(under("未設定"), [Provider::Local]);
     let agents = under("ACP エージェント");
     assert_eq!(agents.first().unwrap().label(), "Claude Code");
@@ -4494,7 +4497,7 @@ fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
         .into_iter()
         .filter(|e| matches!(e, Entry::Service(_)))
         .collect();
-    assert_eq!(found.len(), 1);
+    assert_eq!(found.len(), 2);
 }
 
 #[gpui_kit::test]
