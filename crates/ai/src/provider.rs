@@ -1361,6 +1361,7 @@ mod tests {
                 ),
                 ("opencode-go", "OpenCode Go", "OPENCODE_API_KEY", "glm-5.4"),
                 ("cursor", "Grok Build", "CURSOR_API_KEY", ""),
+                ("grok-build", "Grok Build", "", ""),
                 ("local", "ローカル AI", "LOCAL_AI_API_KEY", ""),
                 ("gemini", "Gemini", "GEMINI_API_KEY", ""),
                 ("openrouter", "OpenRouter", "OPENROUTER_API_KEY", ""),
