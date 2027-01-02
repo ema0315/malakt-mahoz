@@ -442,11 +442,7 @@ impl Remote {
             .as_str()
             .filter(|id| !id.is_empty() && *id != "unfiled")
             .map(str::to_owned);
-        let place = if line.from.is_some() {
-            tell(PHONE)
-        } else {
-            tell(TERMINAL)
-        };
+        let place = if line.from.is_some() { PHONE } else { TERMINAL };
         let counts = |session: &Entity<Session>, cx: &App| {
             let session = session.read(cx);
             let seen = session.glance(chat);

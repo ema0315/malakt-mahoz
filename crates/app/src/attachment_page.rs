@@ -40,7 +40,8 @@ const TEXTS: [&str; 40] = [
 
 fn extension(name: &str) -> Option<String> {
     let (stem, ext) = name.rsplit_once('.')?;
-    (!stem.is_empty() && !ext.is_empty()).then(|| ext.to_lowercase())
+    let ext = ext.to_lowercase();
+    (!ext.is_empty() && (!stem.is_empty() || TEXTS.contains(&ext.as_str()))).then_some(ext)
 }
 
 pub fn shown_as(name: &str) -> Option<Shown> {

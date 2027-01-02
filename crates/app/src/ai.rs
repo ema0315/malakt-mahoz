@@ -2712,7 +2712,7 @@ impl Session {
     }
 
     pub fn own_choice(&self) -> Option<Choice> {
-        if self.items.is_empty() {
+        if self.items.is_empty() || self.front.is_some() {
             self.chat_ai.clone()
         } else {
             Some(self.choice())
@@ -8798,11 +8798,11 @@ impl Session {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(catalog) => {
+                        this.keep_listed(provider, Some(&catalog), cx);
                         if this.provider == provider {
                             this.catalog_fresh = true;
+                            this.catalog = Some((provider, Arc::new(catalog)));
                         }
-                        this.keep_listed(provider, Some(&catalog), cx);
-                        this.catalog = Some((provider, Arc::new(catalog)));
                     }
                     Err(e) => {
                         this.error = Some(say!("モデルの一覧を取得できませんでした: {e}", e).into())
@@ -12359,7 +12359,7 @@ impl Session {
                 false => prompt.clone(),
             };
             if let Some(other) = seat.other.as_ref().filter(|_| !retried) {
-                sent.insert_str(0, &side::note(&seat.shell, other));
+                malakt_ai::talk::put_note(&mut sent, &side::note(&seat.shell, other));
             }
             let ask = CliAsk {
                 key,

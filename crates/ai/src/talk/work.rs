@@ -30,6 +30,17 @@ pub fn is_worker_prompt(prompt: &str) -> bool {
     prompt.starts_with(WORKER_PROMPT)
 }
 
+pub fn put_note(prompt: &mut String, note: &str) {
+    let mut at = 0;
+    if is_worker_prompt(prompt) {
+        at = WORKER_PROMPT.len();
+        if prompt[at..].starts_with("\n\n") {
+            at += 2;
+        }
+    }
+    prompt.insert_str(at, note);
+}
+
 const WORKER_HANDOVER: &str = concat!(
     "From here you are your own tool worker: do the job just asked with the tools now. Your reply goes to your talking self, who alone answers the user. Do not call delegate or ask_choice. These override the earlier instructions about replying:\n",
     worker_rules!()

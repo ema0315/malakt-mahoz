@@ -2044,6 +2044,10 @@ impl AiPane {
         let doing = self.session.read(cx).live_line();
         let seen = (fed, doing);
         if seen == self.stream_seen {
+            if self.session.read(cx).shell_rev != self.rows_key.1 {
+                self.follow_shell(cx);
+                crate::part::quiet_redraw(&self.pulse, cx);
+            }
             return;
         }
         self.stream_seen = seen;
@@ -6083,7 +6087,9 @@ impl AiPane {
                         ))
                         .style(crate::render::md_style())
                         .follow_text_color(true)
-                        .markdown_extensions(crate::task_chip::extensions())
+                        .markdown_extensions(crate::task_chip::extensions_in(
+                            &cx.entity().downgrade(),
+                        ))
                         .on_link_click(crate::browser::on_link),
                     )
                     .test_support(),
