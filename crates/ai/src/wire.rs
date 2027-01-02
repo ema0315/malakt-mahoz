@@ -886,6 +886,7 @@ fn responses_body(request: &Request) -> Value {
                 "name": t.name,
                 "description": t.description,
                 "parameters": t.schema,
+                "strict": false,
             })
         })
         .collect();
