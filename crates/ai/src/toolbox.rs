@@ -475,7 +475,7 @@ fn delegate() -> ToolDef {
     }
 }
 
-fn asked_names(value: &Value) -> Vec<String> {
+pub(crate) fn asked_names(value: &Value) -> Vec<String> {
     match value {
         Value::Array(all) => all.iter().flat_map(asked_names).collect(),
         Value::String(text) => match serde_json::from_str(text) {
