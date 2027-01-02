@@ -1334,6 +1334,25 @@ mod tests {
     }
 
     #[test]
+    fn removing_one_notice_keeps_its_task_and_other_notices() {
+        let (mut s, me, _) = setup();
+        let linked = task(&mut s, "吾輩は", None, &[&me]);
+        let add = |s: &mut Store| {
+            s.add_bot_comment_notice("名前は", "", "w9tz4bnc", "h5pk7qse", &linked.id)
+                .unwrap()
+        };
+        assert!(add(&mut s));
+        let id = s.notices(1).unwrap()[0].id.clone();
+        s.put_fault_notice("q7xk2mvp", "m2vx8rjd").unwrap();
+        s.remove_notice(&id).unwrap();
+        assert!(!add(&mut s));
+        let left = s.notices(10).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_ne!(left[0].id, id);
+        assert_eq!(s.task(&linked.id).unwrap().title, linked.title);
+    }
+
+    #[test]
     fn a_removed_failure_stays_away_until_it_changes() {
         let mut s = Store::open_in_memory().unwrap();
         let failure = |count| Failure {

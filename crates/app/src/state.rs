@@ -743,6 +743,8 @@ pub struct MainView {
     notices_read_for: Option<Id>,
     pub unread_notices: u32,
     pub(crate) fresh_notices: std::collections::HashSet<String>,
+    pub(crate) notice_pan: Option<(String, Point<Pixels>)>,
+    pub(crate) notice_press: Option<(String, std::time::Instant)>,
     pub(crate) opened_notice: Option<String>,
     pub defaults_draft: TaskDefaults,
     ws_settings_opened: WorkspaceForm,
@@ -1537,6 +1539,8 @@ impl MainView {
             notices_read_for: None,
             unread_notices: 0,
             fresh_notices: Default::default(),
+            notice_pan: None,
+            notice_press: None,
             opened_notice: None,
             defaults_draft: TaskDefaults::default(),
             ws_settings_opened: WorkspaceForm::default(),
@@ -5656,7 +5660,19 @@ impl MainView {
         }
     }
 
+    pub(crate) fn remove_notice(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.modal == Modal::Notices && self.write(cx, |s| s.remove_notice(id)).is_some() {
+            self.fresh_notices.remove(id);
+            if self.opened_notice.as_deref() == Some(id) {
+                self.opened_notice = None;
+            }
+            cx.notify();
+        }
+    }
+
     pub fn open_notices(&mut self, cx: &mut Context<Self>) {
+        self.notice_pan = None;
+        self.notice_press = None;
         self.modal = Modal::Notices;
         self.opened_notice = None;
         self.fresh_notices = malakt_core::notice::unread_ids(&self.notices);
