@@ -154,6 +154,8 @@ mise run api      # 从 api/*.tsp 生成工具列表
 - [自动更新](docs/update.md)
 - [导出格式](docs/export.md)
 
+Android 版的页面翻译通过 ML Kit 使用 [Google Translate](https://cloud.google.com/translate)。ML Kit 的使用指标会发送给 Google。
+
 ## 许可证
 
 Apache-2.0
