@@ -98,6 +98,7 @@ enum Passkeys {
             made.observe(\.estimatedProgress) { _, _ in change() }, made.observe(\.title) { _, _ in change() }, made.observe(\.url) { _, _ in change() },
             made.observe(\.isLoading) { _, _ in change() }, made.observe(\.canGoBack) { _, _ in change() }, made.observe(\.canGoForward) { _, _ in change() },
             made.observe(\.underPageBackgroundColor) { _, _ in change() },
+            made.scrollView.observe(\.contentOffset, options: .initial) { scroll, _ in MainActor.assumeIsolated { scroll.clearAtTop() } },
         ]
         return made
     }()
@@ -595,6 +596,13 @@ private struct FindBar: View {
 
 func spare(_ room: EdgeInsets) -> UIEdgeInsets {
     UIEdgeInsets(top: room.top, left: 0, bottom: room.bottom > Look.foot + Dock.height + 40 ? 0 : room.bottom, right: 0)
+}
+
+extension UIScrollView {
+    func clearAtTop() {
+        guard #available(iOS 26.0, *) else { return }
+        topEdgeEffect.isHidden = contentOffset.y <= 1 - contentInset.top
+    }
 }
 
 extension WKWebView {
