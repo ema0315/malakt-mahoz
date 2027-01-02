@@ -436,7 +436,7 @@ struct Browser: View {
     private var field: some View {
         Entry(
             typing ?? (browsing.away.isEmpty ? browsing.page?.absoluteString ?? "" : browsing.away), hint: tr("URL を入力、または検索"), tip: "URL", tag: "browser-url", small: true, focus: focus, all: true,
-            kind: .webSearch, action: .go, leave: { typing = nil },
+            kind: .webSearch, action: .go, framed: false, leave: { typing = nil },
             done: {
                 if let text = typing, !text.isEmpty { browsing.go(text) }
                 focus.leave()
