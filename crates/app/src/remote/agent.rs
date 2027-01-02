@@ -436,7 +436,7 @@ impl Remote {
             _ => {
                 let mut sent = request.asked.prompt.clone();
                 if let Some(other) = &request.other {
-                    sent.insert_str(0, &side::note(&request.shell, other));
+                    malakt_ai::talk::put_note(&mut sent, &side::note(&request.shell, other));
                 }
                 let mut turn = acp::Turn::reply(
                     compat.name,

@@ -12359,7 +12359,7 @@ impl Session {
                 false => prompt.clone(),
             };
             if let Some(other) = seat.other.as_ref().filter(|_| !retried) {
-                sent.insert_str(0, &side::note(&seat.shell, other));
+                malakt_ai::talk::put_note(&mut sent, &side::note(&seat.shell, other));
             }
             let ask = CliAsk {
                 key,

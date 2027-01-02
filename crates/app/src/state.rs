@@ -6150,13 +6150,15 @@ impl MainView {
         let Some(task_id) = self.compose_task(which) else {
             return;
         };
+        let edited = self.editing_comment.clone();
         let files = self.read_in_background(incoming, cx);
         cx.spawn_in(window, async move |this, cx| {
             let files = files.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.attaching -= 1;
                 let added = this.add_files(&task_id, files, cx);
-                if this.compose_task(which).as_ref() == Some(&task_id) {
+                let same = which != Compose::Edit || this.editing_comment == edited;
+                if same && this.compose_task(which).as_ref() == Some(&task_id) {
                     this.put_snippets(which, &added, window, cx);
                 }
             });
