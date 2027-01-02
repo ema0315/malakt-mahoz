@@ -81,6 +81,7 @@ class Plan(private val m: Mobile) {
         ask("cancel")
     }
 
+    // https://developers.openai.com/siwc/ui-ux-guidelines
     fun usage() = m.browse("https://chatgpt.com/settings/usage")
 
     private fun hand(secret: String) = m.act("put", "kind" to "settings", "id" to "", "key" to "AiChatGpt", "value" to secret)

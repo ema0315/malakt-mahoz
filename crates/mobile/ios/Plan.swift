@@ -92,6 +92,7 @@ extension Connections {
         }
     }
 
+    // https://developers.openai.com/siwc/ui-ux-guidelines
     func usage() { m.browse("https://chatgpt.com/settings/usage") }
 
     private func hand(_ secret: String) { m.put(["id": "AiChatGpt", "put": ["kind": "settings", "id": ""] as Record], secret) }

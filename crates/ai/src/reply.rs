@@ -1,6 +1,7 @@
 use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 
+// https://developers.openai.com/siwc/ui-ux-guidelines
 pub const USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 
 pub const SIGNED_OUT: &str =
