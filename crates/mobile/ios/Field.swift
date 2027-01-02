@@ -90,6 +90,7 @@ struct Entry: View {
     private let small: Bool
     private let clear: Bool
     private let bare: Bool
+    private let framed: Bool
     private let focus: Focus?
     private let leave: (() -> Void)?
     private let done: (() -> Void)?
@@ -98,7 +99,7 @@ struct Entry: View {
     init(
         _ value: String, hint: String = "", tip: String? = nil, tag: String? = nil, icon: String = "", small: Bool = false, clear: Bool = false,
         secret: Bool = false, mono: Bool = false, enabled: Bool = true, focus: Focus? = nil, all: Bool = false, kind: UIKeyboardType = .default,
-        action: UIReturnKeyType = .done, lines: Int = 1, most: Int? = nil, high: CGFloat = 0, bare: Bool = false, size: CGFloat = Size.SM, bold: Bool = false,
+        action: UIReturnKeyType = .done, lines: Int = 1, most: Int? = nil, high: CGFloat = 0, bare: Bool = false, framed: Bool = true, size: CGFloat = Size.SM, bold: Bool = false,
         align: NSTextAlignment = .natural, color: Color? = nil,
         leave: (() -> Void)? = nil, done: (() -> Void)? = nil, change: @escaping (String) -> Void
     ) {
@@ -113,6 +114,7 @@ struct Entry: View {
         self.small = small
         self.clear = clear
         self.bare = bare
+        self.framed = framed
         self.focus = focus
         self.leave = leave
         self.done = done
@@ -121,7 +123,7 @@ struct Entry: View {
 
     var body: some View {
         FieldFrame(
-            draft: Draft(value, range), given: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done
+            draft: Draft(value, range), given: look, icon: icon, small: small, clear: clear, bare: bare, framed: framed, focus: focus, leave: leave, done: done
         ) { next in
             range = next.range
             if next.text != value { change(next.text) }
@@ -182,6 +184,7 @@ private struct FieldFrame: View {
     let small: Bool
     let clear: Bool
     let bare: Bool
+    var framed = true
     let focus: Focus?
     let leave: (() -> Void)?
     let done: (() -> Void)?
@@ -210,7 +213,7 @@ private struct FieldFrame: View {
         }
         .padding(.leading, side).padding(.trailing, clear && !draft.text.isEmpty ? 0 : side)
         .frame(minHeight: bare ? clear ? TOUCH : nil : max(look.least, small ? rem(1.5) : rem(2), clear ? TOUCH : 0), alignment: single ? .center : .top)
-        .modifier(Box(bare: bare, lit: lit) { (focus ?? own).request() })
+        .modifier(Box(bare: bare, framed: framed, lit: lit) { (focus ?? own).request() })
         .opacity(look.enabled ? 1 : 0.5)
     }
 
@@ -230,11 +233,12 @@ private struct FieldFrame: View {
 
     private struct Box: ViewModifier {
         let bare: Bool
+        let framed: Bool
         let lit: Bool
         let run: () -> Void
 
         func body(content: Content) -> some View {
-            if bare { content } else {
+            if bare { content } else if !framed { content.background(Touch { _ in run() }) } else {
                 content
                     .background(Touch { _ in run() })
                     .background(C.field)

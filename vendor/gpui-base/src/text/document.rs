@@ -320,6 +320,7 @@ impl ParsedDocument {
                         .filter(|(seen, _)| Some(*seen) == span);
                     let is_far = known
                         && ix + 2 < blocks_len
+                        && !self.blocks[ix].has_selection()
                         && measured
                             .zip(state.seen)
                             .is_some_and(|((_, height), (from, to))| {

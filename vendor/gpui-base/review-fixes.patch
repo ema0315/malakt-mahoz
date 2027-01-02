@@ -1,0 +1,39 @@
+diff --git a/src/text/document.rs b/src/text/document.rs
+index e425fc3a..7cd5c96a 100644
+--- a/src/text/document.rs
++++ b/src/text/document.rs
+@@ -320,6 +320,7 @@ impl ParsedDocument {
+                         .filter(|(seen, _)| Some(*seen) == span);
+                     let is_far = known
+                         && ix + 2 < blocks_len
++                        && !self.blocks[ix].has_selection()
+                         && measured
+                             .zip(state.seen)
+                             .is_some_and(|((_, height), (from, to))| {
+diff --git a/src/text/node.rs b/src/text/node.rs
+index 761b0535..5087f297 100644
+--- a/src/text/node.rs
++++ b/src/text/node.rs
+@@ -579,7 +579,7 @@ impl BlockNode {
+                     {
+                         source()
+                     }
+-                    BlockNode::Paragraph(_) => None,
++                    BlockNode::Paragraph(text) => text.whole_run_source(),
+                     part => part.whole_element_source(),
+                 }
+             }
+diff --git a/src/text_selection.rs b/src/text_selection.rs
+index c7c4a968..f8ebf50e 100644
+--- a/src/text_selection.rs
++++ b/src/text_selection.rs
+@@ -2448,6 +2448,9 @@ impl WindowSelectionState {
+         let endpoint = self.endpoint_within(position, window.as_deref(), Some(&region), cx);
+         let previous_anchor = previous_anchor
+             .filter(|anchor| self.region_of(anchor).as_ref() == Some(&region));
++        if previous_anchor.is_none() {
++            self.unit = None;
++        }
+         let focus_participant = endpoint
+             .inside
+             .then(|| endpoint.participant.clone())

@@ -579,7 +579,7 @@ impl BlockNode {
                     {
                         source()
                     }
-                    BlockNode::Paragraph(_) => None,
+                    BlockNode::Paragraph(text) => text.whole_run_source(),
                     part => part.whole_element_source(),
                 }
             }

@@ -111,13 +111,14 @@ pub fn told(error: &anyhow::Error) -> String {
         eprintln!("hidden error: {error:#}");
         return tell(UNKNOWN).to_owned();
     }
+    let wrong = say!("入力が正しくありません: {why}", why = "");
     while let Some((said, raw)) = line.rsplit_once(": ") {
-        if written_here(raw) || !leads_to_a_value(said) {
+        let names_the_fault = wrong.strip_suffix(": ") == Some(said) && leads_to_a_value(raw);
+        if written_here(raw) || names_the_fault || !leads_to_a_value(said) {
             break;
         }
         line = said;
     }
-    let wrong = say!("入力が正しくありません: {why}", why = "");
     tell(line.strip_prefix(&wrong).unwrap_or(line)).to_owned()
 }
 
