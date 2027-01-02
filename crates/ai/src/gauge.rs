@@ -67,6 +67,25 @@ impl Plan {
         }
     }
 
+    pub fn needs_official_usage(self) -> bool {
+        matches!(
+            self,
+            Plan::ClaudeCode | Plan::GrokBuild | Plan::CursorAgent | Plan::Cursor | Plan::OpenCode
+        )
+    }
+
+    pub fn page(self) -> &'static str {
+        match self {
+            Plan::ChatGpt | Plan::Codex => meter::CODEX_PAGE,
+            Plan::Cursor | Plan::CursorAgent => meter::CURSOR_PAGE,
+            Plan::Go | Plan::OpenCode => meter::GO_PAGE,
+            Plan::ClaudeCode => meter::CLAUDE_PAGE,
+            Plan::GrokBuild => meter::GROK_PAGE,
+            Plan::Antigravity => meter::AGY_PAGE,
+            Plan::Muse => meter::MUSE_PAGE,
+        }
+    }
+
     pub fn runs_agent(self) -> bool {
         matches!(
             self,
@@ -431,7 +450,7 @@ impl Gauge {
                 let text = size.text();
                 json!({"face": {"text": text}, "label": format!("{} {text}", tell(CONTEXT_LABEL))})
             }
-            Billing::Plan(_) => self.plan_drawn(),
+            Billing::Plan(plan) => self.plan_drawn(plan),
             Billing::Api(_) => self.bill_drawn(),
         };
         if billing != Billing::Free {
@@ -450,12 +469,17 @@ impl Gauge {
         json!({"name": name, "badge": access.badge(), "mark": access.icon(), "tint": access.tint(), "sub": sub, "page": page})
     }
 
-    fn plan_drawn(&self) -> Value {
+    fn plan_drawn(&self, plan: Plan) -> Value {
         let Some(meter) = &self.meter else {
+            let face = if plan.needs_official_usage() {
+                json!({"text": if self.fault.is_some() { meter::unavailable() } else { "…".into() }})
+            } else {
+                json!({"ring": 0., "tone": tone(0.)})
+            };
             return json!({
-                "face": {"ring": 0., "tone": tone(0.)},
+                "face": face,
                 "label": say!("使用量"),
-                "head": self.head(self.provider.label(), None, None),
+                "head": self.head(self.provider.label(), None, Some(plan.page())),
                 "rows": [],
                 "waiting": self.fault.is_none(),
             });
@@ -542,6 +566,7 @@ mod tests {
 
     fn meter() -> Meter {
         Meter {
+            valid_until: None,
             service: "q7xk2mvp".into(),
             plan: Some("r4tn".into()),
             windows: vec![

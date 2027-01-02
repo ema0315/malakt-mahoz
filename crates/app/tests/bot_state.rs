@@ -118,7 +118,6 @@ fn usage_does_not_start_programs(cx: &mut gpui_kit::App) {
         Arc::new(|_, _| Err(std::io::ErrorKind::NotFound.into())),
         cx,
     );
-    usage::set_claude_credentials(Arc::new(|_, _| Err("名前はまだ無い。".into())), cx);
     usage::set_shell_run(Arc::new(|_, _| Err("名前はまだ無い。".into())), cx);
 }
 
@@ -132,8 +131,8 @@ fn start_with(cx: &mut TestAppContext, mut store: Store, bots: (AiBot, AiBot, Ai
     let model_lists: Arc<Mutex<std::collections::HashMap<String, Vec<String>>>> = Arc::default();
     let keys = Arc::new(MemoryKeys::default());
     keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    if let Some(key) = CURSOR_KEY_AT_START.with(|k| k.take()) {
-        keys.set(Provider::Cursor, &key).unwrap();
+    if let Some(key) = GO_KEY_AT_START.with(|k| k.take()) {
+        keys.set(Provider::OpenCodeGo, &key).unwrap();
     }
     let config = AiConfig {
         cursor: None,
@@ -141,37 +140,7 @@ fn start_with(cx: &mut TestAppContext, mut store: Store, bots: (AiBot, AiBot, Ai
         env: Arc::new(|_| None),
         post: Arc::new({
             let (sent, replies, routes) = (sent.clone(), replies.clone(), routes.clone());
-            move |url, headers, body, _| {
-                if let Some(method) = url.strip_prefix("https://api2.cursor.sh/") {
-                    let key = headers
-                        .iter()
-                        .find(|(name, _)| *name == "authorization")
-                        .map(|(_, value)| value.clone())
-                        .unwrap_or_default();
-                    if method == "auth/exchange_user_api_key"
-                        && CURSOR_DOWN
-                            .lock()
-                            .unwrap()
-                            .iter()
-                            .any(|down| key == format!("Bearer {down}"))
-                    {
-                        return Err("w3pq".into());
-                    }
-                    return Ok(match method {
-                        "auth/exchange_user_api_key" => {
-                            json!({"accessToken": format!("{}-w8dz", key.trim_start_matches("Bearer "))})
-                        }
-                        "aiserver.v1.DashboardService/GetCurrentPeriodUsage" => {
-                            *CURSOR_READS.lock().unwrap().entry(key.clone()).or_default() += 1;
-                            json!({
-                                "billingCycleEnd": "1766880000000",
-                                "planUsage": {"totalPercentUsed": 62, "autoPercentUsed": 40, "apiPercentUsed": cursor_api_percent(&key)},
-                                "spendLimitUsage": {"individualUsed": 320, "individualLimit": 2000}
-                            })
-                        }
-                        _ => json!({"planInfo": {"planName": "Pro"}}),
-                    });
-                }
+            move |_, _, body, _| {
                 if body["system"]
                     .to_string()
                     .contains(ROUTE_PROMPT.lines().next().unwrap())
@@ -189,7 +158,22 @@ fn start_with(cx: &mut TestAppContext, mut store: Store, bots: (AiBot, AiBot, Ai
         }),
         get: Arc::new({
             let model_lists = model_lists.clone();
-            move |url, _| {
+            move |url, headers| {
+                if url == malakt_ai::usage::GO_USAGE_URL {
+                    let key = headers[0].1.strip_prefix("Bearer ").unwrap();
+                    if GO_DOWN.lock().unwrap().contains(key) {
+                        return Err("w3pq".into());
+                    }
+                    *GO_READS.lock().unwrap().entry(key.to_owned()).or_default() += 1;
+                    let percent = if GO_USED_MORE.lock().unwrap().contains(key) {
+                        91
+                    } else {
+                        85
+                    };
+                    return Ok(json!({"usage": {
+                        "rolling": {"percent":62}, "weekly":{"percent":40}, "monthly":{"percent":percent}
+                    }}).to_string());
+                }
                 if let Some(ids) = model_lists.lock().unwrap().get(url) {
                     let rows: Vec<Value> = ids.iter().map(|id| json!({"id": id})).collect();
                     return Ok(json!({"data": rows}).to_string());
@@ -3627,19 +3611,18 @@ every_place!(
 
 fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
+    world
+        .config
+        .keys
+        .set(Provider::OpenCodeGo, "cur-1")
+        .unwrap();
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenCodeGo, cx)));
     wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
     click_here(cx, &here, "ai-usage");
-    for label in [
-        "プラン 残り 38%",
-        "Auto 残り 60%",
-        "API 残り 15%",
-        "従量 $3.20 / $20.00",
-    ] {
+    for label in ["5 時間 残り 38%", "週間 残り 60%", "月間 残り 15%"] {
         wait_label_here(cx, &here, label, false, spot);
     }
 }
@@ -3741,22 +3724,21 @@ fn hover_usage_here(
 
 fn shows_plan_usage_on_hover_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
+    world
+        .config
+        .keys
+        .set(Provider::OpenCodeGo, "cur-1")
+        .unwrap();
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenCodeGo, cx)));
     wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
     assert!(usage_tip_here(cx, &here).is_empty(), "{spot:?}");
     hover_usage_here(cx, &here, None);
     assert_eq!(
         usage_tip_here(cx, &here),
-        [
-            "プラン 残り 38%",
-            "Auto 残り 60%",
-            "API 残り 15%",
-            "従量 $3.20 / $20.00"
-        ],
+        ["5 時間 残り 38%", "週間 残り 60%", "月間 残り 15%",],
         "{spot:?}"
     );
     hover_usage_here(cx, &here, Some(gpui_kit::point(px(1.), px(1.))));
@@ -3790,14 +3772,18 @@ every_place!(
 
 fn fills_the_used_part_of_the_usage_bars_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
+    world
+        .config
+        .keys
+        .set(Provider::OpenCodeGo, "cur-1")
+        .unwrap();
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenCodeGo, cx)));
     wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
     click_here(cx, &here, "ai-usage");
-    wait_label_here(cx, &here, "API 残り 15%", false, spot);
+    wait_label_here(cx, &here, "月間 残り 15%", false, spot);
     for (ix, used) in [(0usize, 0.62), (1, 0.40), (2, 0.85)] {
         let mut shares = (0., 0.);
         ui(&mut here.cx(cx), here.window, |window, _| {
@@ -3822,11 +3808,15 @@ every_place!(
 
 fn keeps_the_usage_inside_its_button_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
+    world
+        .config
+        .keys
+        .set(Provider::OpenCodeGo, "cur-1")
+        .unwrap();
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenCodeGo, cx)));
     wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
     let wide = bounds_here(cx, &here, "ai-usage-face");
     for width in [900., 640., 480., 360.] {
@@ -3855,71 +3845,53 @@ every_place!(
 );
 
 thread_local! {
-    static CURSOR_KEY_AT_START: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static GO_KEY_AT_START: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 #[gpui_kit::test]
 fn plan_usage_is_read_at_start_before_any_window_is_drawn(cx: &mut TestAppContext) {
-    CURSOR_KEY_AT_START.with(|k| k.replace(Some("cur-start".into())));
+    GO_KEY_AT_START.with(|k| k.replace(Some("cur-start".into())));
     start(cx);
     cx.run_until_parked();
     let percent = cx.update(|cx| {
         malakt_mahoz::usage::shared(cx)
             .read(cx)
-            .meter(malakt_mahoz::usage::Plan::Cursor)
+            .meter(malakt_mahoz::usage::Plan::Go)
             .map(|m| m.peak())
     });
     assert_eq!(percent, Some(85.));
     assert!(cx.windows().is_empty());
 }
 
-static CURSOR_USED_MORE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+static GO_USED_MORE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
 
-static CURSOR_READS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, usize>>> =
+static GO_READS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, usize>>> =
     std::sync::LazyLock::new(Mutex::default);
 
-fn cursor_reads(key: &str) -> usize {
-    CURSOR_READS
-        .lock()
-        .unwrap()
-        .get(&format!("Bearer {key}-w8dz"))
-        .copied()
-        .unwrap_or(0)
-}
-
-fn cursor_api_percent(authorization: &str) -> u32 {
-    let more = CURSOR_USED_MORE
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|key| authorization == format!("Bearer {key}-w8dz"));
-    if more {
-        91
-    } else {
-        85
-    }
+fn go_reads(key: &str) -> usize {
+    GO_READS.lock().unwrap().get(key).copied().unwrap_or(0)
 }
 
 fn reads_plan_usage_again_after_a_reply_here(cx: &mut TestAppContext, spot: Spot) {
     let key = format!("cur-more-{spot:?}");
     let world = start(cx);
-    world.config.keys.set(Provider::Cursor, &key).unwrap();
+    world.config.keys.set(Provider::OpenCodeGo, &key).unwrap();
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenCodeGo, cx)));
     wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
-    assert_eq!(cursor_reads(&key), 1, "{spot:?}");
+    assert_eq!(go_reads(&key), 1, "{spot:?}");
     assert_eq!(
         here.cx(cx).update(|cx| malakt_mahoz::ipc::is_child(cx)),
         matches!(spot, Spot::Child)
     );
-    CURSOR_USED_MORE.lock().unwrap().insert(key.clone());
-    let before = cursor_reads(&key);
+    GO_USED_MORE.lock().unwrap().insert(key.clone());
+    let before = go_reads(&key);
     for _ in 0..3 {
         here.cx(cx)
-            .update(|cx| malakt_mahoz::usage::used(malakt_mahoz::usage::Plan::Cursor, cx));
+            .update(|cx| malakt_mahoz::usage::used(malakt_mahoz::usage::Plan::Go, cx));
         cx.run_until_parked();
         here.cx(cx).run_until_parked();
         cx.executor().advance_clock(malakt_mahoz::usage::SETTLE);
@@ -3930,7 +3902,7 @@ fn reads_plan_usage_again_after_a_reply_here(cx: &mut TestAppContext, spot: Spot
     cx.run_until_parked();
     here.cx(cx).run_until_parked();
     assert!(labeled_here(cx, &here, "使用量 残り 15%", true));
-    assert_eq!(cursor_reads(&key), before, "{spot:?}");
+    assert_eq!(go_reads(&key), before, "{spot:?}");
     cx.executor().advance_clock(malakt_mahoz::usage::GAP);
     here.cx(cx)
         .executor()
@@ -3941,30 +3913,29 @@ fn reads_plan_usage_again_after_a_reply_here(cx: &mut TestAppContext, spot: Spot
         here.cx(cx).run_until_parked();
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(cursor_reads(&key), before + 1, "{spot:?}");
+    assert_eq!(go_reads(&key), before + 1, "{spot:?}");
 }
 every_place!(
     every_place_reads_plan_usage_again_after_a_reply_here,
     reads_plan_usage_again_after_a_reply_here
 );
 
-static CURSOR_DOWN: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+static GO_DOWN: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
 
 fn reads_plan_usage_once_while_it_is_opened_again_here(cx: &mut TestAppContext, spot: Spot) {
     use malakt_mahoz::usage::{Billing, Plan};
     let key = format!("cur-once-{spot:?}");
     let world = start(cx);
-    world.config.keys.set(Provider::Cursor, &key).unwrap();
+    world.config.keys.set(Provider::OpenCodeGo, &key).unwrap();
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenCodeGo, cx)));
     for _ in 0..3 {
         here.cx(cx).update(|cx| {
-            malakt_mahoz::usage::shared(cx).update(cx, |usage, cx| {
-                usage.opened(Billing::Plan(Plan::Cursor), cx)
-            })
+            malakt_mahoz::usage::shared(cx)
+                .update(cx, |usage, cx| usage.opened(Billing::Plan(Plan::Go), cx))
         });
     }
     wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
@@ -3973,7 +3944,7 @@ fn reads_plan_usage_once_while_it_is_opened_again_here(cx: &mut TestAppContext, 
         here.cx(cx).run_until_parked();
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(cursor_reads(&key), 1, "{spot:?}");
+    assert_eq!(go_reads(&key), 1, "{spot:?}");
 }
 every_place!(
     every_place_reads_plan_usage_once_while_it_is_opened_again_here,
@@ -3982,21 +3953,21 @@ every_place!(
 
 fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     let key = format!("cur-down-{spot:?}");
-    CURSOR_DOWN.lock().unwrap().insert(key.clone());
+    GO_DOWN.lock().unwrap().insert(key.clone());
     let world = start(cx);
-    world.config.keys.set(Provider::Cursor, &key).unwrap();
+    world.config.keys.set(Provider::OpenCodeGo, &key).unwrap();
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenCodeGo, cx)));
     wait_label_here(cx, &here, "使用量", true, spot);
     click_here(cx, &here, "ai-usage");
-    wait_label_here(cx, &here, "Grok Build に接続できません", false, spot);
+    wait_label_here(cx, &here, "OpenCode Go に接続できません", false, spot);
     let reading = |cx: &mut TestAppContext| {
         here.cx(cx).update(|cx| {
             malakt_mahoz::usage::shared(cx)
                 .read(cx)
-                .meter_loading(malakt_mahoz::usage::Plan::Cursor)
+                .meter_loading(malakt_mahoz::usage::Plan::Go)
         })
     };
     let settle = |cx: &mut TestAppContext| {
@@ -4019,20 +3990,20 @@ fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     settle(cx);
     assert!(reading(cx), "{spot:?}");
     assert!(
-        labeled_here(cx, &here, "Grok Build に接続できません", false),
+        labeled_here(cx, &here, "OpenCode Go に接続できません", false),
         "{spot:?}"
     );
     shown(cx);
     settle(cx);
     assert!(!reading(cx), "{spot:?}");
-    wait_label_here(cx, &here, "Grok Build に接続できません", false, spot);
-    CURSOR_DOWN.lock().unwrap().remove(&key);
+    wait_label_here(cx, &here, "OpenCode Go に接続できません", false, spot);
+    GO_DOWN.lock().unwrap().remove(&key);
     ui(&mut here.cx(cx), here.window, |window, cx| {
         window.click("ai-usage-retry", cx)
     });
     settle(cx);
     shown(cx);
-    for label in ["プラン 残り 38%", "Auto 残り 60%", "API 残り 15%"] {
+    for label in ["5 時間 残り 38%", "週間 残り 60%", "月間 残り 15%"] {
         wait_label_here(cx, &here, label, false, spot);
     }
     wait_label_here(cx, &here, "使用量 残り 15%", true, spot);

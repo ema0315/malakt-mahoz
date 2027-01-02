@@ -1,6 +1,5 @@
 use malakt_words::say;
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use malakt_core::ai_usage::{Spent, UsageRow};
@@ -8,52 +7,21 @@ use malakt_core::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::gauge::Plan;
 use crate::provider::{Provider, Wire};
 
 pub const PRICES_URL: &str = "https://models.dev/api.json";
 pub const CODEX_PAGE: &str = "https://chatgpt.com/codex/settings/usage";
 pub const CURSOR_PAGE: &str = "https://cursor.com/dashboard?tab=usage";
-pub const GO_PAGE: &str = "https://opencode.ai";
+pub const GO_PAGE: &str = "https://opencode.ai/console";
 pub const GO_USAGE_URL: &str = "https://opencode.ai/inference/go/v1/usage";
-pub const CURSOR_API: &str = "https://api2.cursor.sh";
 pub const CLAUDE_PAGE: &str = "https://claude.ai/settings/usage";
-pub const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-pub const CLAUDE_BETA: &str = "oauth-2025-04-20";
-pub const GROK_PAGE: &str = "https://grok.com";
+pub const GROK_PAGE: &str = "https://grok.com/dashboard/usage";
 pub const AGY_PAGE: &str = "https://antigravity.google";
 pub const AGY_USAGE: &str = "agy usage --json";
 pub const MUSE_PAGE: &str = "https://dev.meta.ai/usage";
 pub const MUSE_USAGE: &str = "muse usage --json";
 const MUSE_WINDOW_MINUTES: i64 = 300;
-pub const GROK_USAGE: &str = "npx -y @xai-official/grok@latest usage --json";
-pub const UNIFIED_USAGE: &str = "agent-host usage --json";
-pub const CURSOR_USAGE: &str = "cursor-agent usage --json";
-pub const GROK_USAGE_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
-pub const CLAUDE_KEYCHAIN: [&str; 4] = [
-    "find-generic-password",
-    "-s",
-    "Claude Code-credentials",
-    "-w",
-];
-
-pub const CURSOR_KEYCHAIN: [&str; 6] = [
-    "find-generic-password",
-    "-a",
-    "cursor-user",
-    "-s",
-    "cursor-access-token",
-    "-w",
-];
-#[cfg(feature = "desktop")]
-const CURSOR_DPAPI: &str = "$ErrorActionPreference='Stop'; \
-    Add-Type -AssemblyName System.Security; \
-    $f = Join-Path $env:APPDATA 'Cursor\\auth.dpapi'; \
-    $b = [Convert]::FromBase64String((Get-Content -Raw -LiteralPath $f | ConvertFrom-Json).dpapi); \
-    $p = [Security.Cryptography.ProtectedData]::Unprotect($b, $null, 'CurrentUser'); \
-    [Console]::Out.Write([Text.Encoding]::UTF8.GetString($p))";
-
-pub type PostDyn<'a> =
-    dyn Fn(&str, &[(&'static str, String)], &Value) -> Result<Value, String> + 'a;
 pub type GetDyn<'a> = dyn Fn(&str, &[(&'static str, String)]) -> Result<String, String> + 'a;
 
 pub fn asks_usage(provider: Provider) -> bool {
@@ -255,6 +223,8 @@ pub struct Meter {
     pub windows: Vec<Window>,
     pub spend: Option<Spend>,
     pub page: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_until: Option<i64>,
 }
 
 impl Meter {
@@ -291,11 +261,19 @@ pub struct Reading {
 }
 
 impl Reading {
+    pub fn expired(&self) -> bool {
+        self.meter
+            .as_ref()
+            .and_then(|meter| meter.valid_until)
+            .is_some_and(|at| at <= crate::gauge::now_unix())
+    }
+
     pub fn wants(&self, how: How, now: Instant) -> bool {
         match (how, self.at) {
             (How::Now, _) => false,
             (How::Retry, _) => true,
             _ if self.loading => false,
+            _ if self.expired() => true,
             (_, None) => true,
             (How::See, Some(_)) => self.due.is_some_and(|due| now >= due),
             (How::Open, Some(at)) => now.saturating_duration_since(at) >= GAP,
@@ -319,12 +297,22 @@ impl Reading {
         !std::mem::replace(&mut self.loading, true)
     }
 
-    pub fn took(&mut self, read: Result<Meter, (String, Option<String>)>, now: Instant) {
+    pub fn took(
+        &mut self,
+        plan: Plan,
+        read: Result<Meter, (String, Option<String>)>,
+        now: Instant,
+    ) {
         self.at = Some(now);
         self.loading = false;
         match read {
             Ok(meter) => (self.meter, self.fault, self.note) = (Some(meter), None, None),
-            Err((fault, note)) => (self.fault, self.note) = (Some(fault), note),
+            Err((fault, note)) => {
+                if plan.needs_official_usage() {
+                    self.meter = None;
+                }
+                (self.fault, self.note) = (Some(fault), note);
+            }
         }
     }
 
@@ -333,8 +321,13 @@ impl Reading {
     }
 
     pub fn show(&self, gauge: &mut crate::gauge::Gauge, now: Instant) {
-        gauge.meter = self.meter.clone();
-        gauge.fault = self.fault.clone();
+        if self.expired() {
+            gauge.meter = None;
+            gauge.fault = Some(unavailable());
+        } else {
+            gauge.meter = self.meter.clone();
+            gauge.fault = self.fault.clone();
+        }
         gauge.note = self.note.clone();
         gauge.loading |= self.loading || self.at.is_none();
         let due = self.due.map(|due| due.saturating_duration_since(now));
@@ -490,6 +483,7 @@ pub fn codex_meter(lines: &[String], email: Option<&str>) -> Result<Meter, Strin
         .or_else(|| account["planType"].as_str())
         .map(plan_name);
     Ok(Meter {
+        valid_until: None,
         service: "ChatGPT".into(),
         plan,
         windows,
@@ -541,68 +535,13 @@ fn number(value: &Value) -> Option<f64> {
         .or_else(|| value.as_str().and_then(|s| s.parse().ok()))
 }
 
-pub fn cursor_meter(usage: &Value, plan: &Value) -> Result<Meter, String> {
-    let included = usage
-        .get("planUsage")
-        .filter(|p| p.is_object())
-        .ok_or(say!("この Grok Build のプランでは使用量を読めません"))?;
-    let resets_at = number(&usage["billingCycleEnd"])
-        .map(|ms| (ms / 1000.) as i64)
-        .filter(|s| *s > 0);
-    let total = number(&included["totalPercentUsed"]).unwrap_or_else(|| {
-        let limit = number(&included["limit"]).unwrap_or(0.);
-        let used = number(&included["includedSpend"]).unwrap_or(0.);
-        if limit > 0. {
-            used / limit * 100.
-        } else {
-            0.
-        }
-    });
-    let mut windows = vec![Window {
-        label: say!("プラン").into(),
-        percent: total,
-        resets_at,
-    }];
-    for (key, label) in [("autoPercentUsed", "Auto"), ("apiPercentUsed", "API")] {
-        if let Some(percent) = number(&included[key]) {
-            windows.push(Window {
-                label: label.into(),
-                percent,
-                resets_at: None,
-            });
-        }
-    }
-    let limits = &usage["spendLimitUsage"];
-    let spend = limits.is_object().then(|| Spend {
-        used: number(&limits["individualUsed"]).unwrap_or(0.) / 100.,
-        limit: number(&limits["individualLimit"])
-            .filter(|l| *l > 0.)
-            .map(|l| l / 100.),
-    });
-    Ok(Meter {
-        service: "Grok Build".into(),
-        plan: plan["planInfo"]["planName"]
-            .as_str()
-            .filter(|n| !n.is_empty())
-            .map(str::to_owned),
-        windows,
-        spend,
-        page: CURSOR_PAGE.into(),
-    })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gap<'a> {
     CodexMissing(&'a str),
     Unstartable(&'a str),
     CodexEnded(&'a str),
-    GrokKey,
-    GrokOffline,
-    GrokExpired,
     GoKey,
     GoOffline,
-    ClaudeExpired,
-    ClaudeSignIn,
     Unmetered(&'a str),
 }
 
@@ -612,21 +551,8 @@ impl Gap<'_> {
             Self::CodexMissing(place) => say!("{place} に codex がありません", place),
             Self::Unstartable(place) => say!("{place} を起動できません", place),
             Self::CodexEnded(place) => say!("{place} の codex が途中で終了しました", place),
-            Self::GrokKey => say!("Grok Build の API キーが無効です").into(),
-            Self::GrokOffline => say!("Grok Build に接続できません").into(),
-            Self::GrokExpired => {
-                say!("Grok Build のサインインの期限が切れています。Grok Build を一度開いてください")
-                    .into()
-            }
             Self::GoKey => say!("OpenCode Go の API キーが無効です").into(),
             Self::GoOffline => say!("OpenCode Go に接続できません").into(),
-            Self::ClaudeExpired => say!(
-                "Claude Code のサインインの期限が切れています。Claude Code を一度開いてください"
-            )
-            .into(),
-            Self::ClaudeSignIn => {
-                say!("Claude Code のサインインが無効です。Claude Code を一度開いてください").into()
-            }
             Self::Unmetered(service) => say!("{service} の返事に使用量がありません", service),
         }
     }
@@ -638,88 +564,6 @@ impl Gap<'_> {
 
 pub fn key_rejected(error: &str) -> bool {
     error.contains("（401）") || error.contains("（403）")
-}
-
-fn cursor_tokens() -> &'static Mutex<HashMap<String, String>> {
-    static TOKENS: std::sync::LazyLock<Mutex<HashMap<String, String>>> =
-        std::sync::LazyLock::new(Mutex::default);
-    &TOKENS
-}
-
-fn cursor_token(key: &str, post: &PostDyn<'_>, fresh: bool) -> Result<String, String> {
-    let mut tokens = cursor_tokens()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !fresh {
-        if let Some(token) = tokens.get(key) {
-            return Ok(token.clone());
-        }
-    }
-    let reply = post(
-        &format!("{CURSOR_API}/auth/exchange_user_api_key"),
-        &[("authorization", format!("Bearer {key}"))],
-        &json!({}),
-    )
-    .map_err(|e| {
-        if key_rejected(&e) {
-            Gap::GrokKey.headline()
-        } else {
-            Gap::GrokOffline.headline()
-        }
-    })?;
-    let token = reply["accessToken"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .ok_or(say!("Grok Build の API キーでログインできません"))?
-        .to_owned();
-    tokens.insert(key.to_owned(), token.clone());
-    Ok(token)
-}
-
-fn cursor_call(token: &str, method: &str, post: &PostDyn<'_>) -> Result<Value, String> {
-    post(
-        &format!("{CURSOR_API}/aiserver.v1.DashboardService/{method}"),
-        &[
-            ("authorization", format!("Bearer {token}")),
-            ("connect-protocol-version", "1".into()),
-        ],
-        &json!({}),
-    )
-}
-
-pub fn cursor(key: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
-    let mut token = cursor_token(key, post, false)?;
-    let usage = match cursor_call(&token, "GetCurrentPeriodUsage", post) {
-        Ok(usage) => usage,
-        Err(_) => {
-            token = cursor_token(key, post, true)?;
-            cursor_call(&token, "GetCurrentPeriodUsage", post)
-                .map_err(|_| say!("Grok Build の使用量を読めません").to_owned())?
-        }
-    };
-    let plan = cursor_call(&token, "GetPlanInfo", post).unwrap_or(Value::Null);
-    cursor_meter(&usage, &plan)
-}
-
-pub fn cursor_signed_in(credentials: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
-    let saved: Value = serde_json::from_str(credentials.trim())
-        .map_err(|_| say!("Grok Build のサインインの情報を読めませんでした").to_owned())?;
-    let token = saved["accessToken"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .ok_or(say!(
-            "Grok Build がサインインしていません。Grok Build の CLI を開いてサインインしてください"
-        ))?;
-    let usage = cursor_call(token, "GetCurrentPeriodUsage", post).map_err(|e| {
-        if key_rejected(&e) {
-            say!("Grok Build のサインインの期限が切れています。Grok Build の CLI を一度開いてください")
-                .to_owned()
-        } else {
-            say!("Grok Build の使用量を読めません").to_owned()
-        }
-    })?;
-    let plan = cursor_call(token, "GetPlanInfo", post).unwrap_or(Value::Null);
-    cursor_meter(&usage, &plan)
 }
 
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
@@ -779,6 +623,7 @@ pub fn go_meter(value: &Value) -> Result<Meter, String> {
         return Err(say!("OpenCode Go の返事に使用量がありません").into());
     }
     Ok(Meter {
+        valid_until: None,
         service: "OpenCode Go".into(),
         plan: None,
         windows,
@@ -800,193 +645,36 @@ pub fn opencode_go(key: &str, get: &GetDyn<'_>) -> Result<Meter, String> {
     go_meter(&value)
 }
 
-pub fn claude_token(credentials: &str, now_ms: i64) -> Result<(String, Option<String>), String> {
-    let value: Value = serde_json::from_str(credentials.trim())
-        .map_err(|_| say!("Claude Code のサインインの情報を読めませんでした").to_owned())?;
-    let oauth = &value["claudeAiOauth"];
-    let token = oauth["accessToken"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .ok_or(say!(
-            "Claude Code が Claude のアカウントでサインインしていません"
-        ))?;
-    if oauth["expiresAt"].as_i64().is_some_and(|at| at <= now_ms) {
-        return Err(Gap::ClaudeExpired.headline());
-    }
-    let plan = oauth["subscriptionType"].as_str().map(plan_name);
-    Ok((token.to_owned(), plan))
+pub fn unavailable() -> String {
+    say!("未取得").into()
 }
 
-pub fn claude_meter(usage: &Value, plan: Option<String>) -> Result<Meter, String> {
-    let windows = [
-        ("five_hour", window_label(300)),
-        ("seven_day", window_label(10080)),
-        ("seven_day_opus", format!("{} Opus", window_label(10080))),
-        (
-            "seven_day_sonnet",
-            format!("{} Sonnet", window_label(10080)),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(key, label)| {
-        let w = usage.get(key).filter(|w| w.is_object())?;
-        Some(Window {
-            label,
-            percent: number(&w["utilization"])?,
-            resets_at: w["resets_at"].as_str().and_then(parse_time),
+pub fn claude_meter(status: &Value, now: i64) -> Result<Meter, String> {
+    let limits = &status["rate_limits"];
+    let windows: Vec<_> = [("five_hour", 300), ("seven_day", 10080)]
+        .into_iter()
+        .filter_map(|(key, minutes)| {
+            let window = &limits[key];
+            let percent = window["used_percentage"].as_f64()?;
+            let reset = window["resets_at"].as_i64()?;
+            (reset > now && (0.0..=100.0).contains(&percent)).then(|| Window {
+                label: window_label(minutes),
+                percent,
+                resets_at: Some(reset),
+            })
         })
-    })
-    .collect::<Vec<_>>();
+        .collect();
     if windows.is_empty() {
-        return Err(say!("Claude の返事に使用量の枠がありません").into());
+        return Err(unavailable());
     }
     Ok(Meter {
+        valid_until: windows.iter().filter_map(|w| w.resets_at).min(),
         service: "Claude".into(),
-        plan,
+        plan: None,
         windows,
         spend: None,
         page: CLAUDE_PAGE.into(),
     })
-}
-
-pub fn claude_code(credentials: &str, now_ms: i64, get: &GetDyn<'_>) -> Result<Meter, String> {
-    let (token, plan) = claude_token(credentials, now_ms)?;
-    let text = get(
-        CLAUDE_USAGE_URL,
-        &[
-            ("authorization", format!("Bearer {token}")),
-            ("anthropic-beta", CLAUDE_BETA.to_owned()),
-        ],
-    )
-    .map_err(|e| {
-        if key_rejected(&e) {
-            Gap::ClaudeSignIn.headline()
-        } else {
-            say!("Claude の使用量を読めません").to_owned()
-        }
-    })?;
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|_| say!("Claude の使用量の返事を読めませんでした").to_owned())?;
-    claude_meter(&value, plan)
-}
-
-pub struct SignIn {
-    pub env: &'static str,
-    pub dir: &'static str,
-    pub file: &'static str,
-    pub name: &'static str,
-}
-
-pub const CLAUDE_SIGN_IN: SignIn = SignIn {
-    env: "CLAUDE_CONFIG_DIR",
-    dir: ".claude",
-    file: ".credentials.json",
-    name: "Claude Code",
-};
-
-pub const GROK_SIGN_IN: SignIn = SignIn {
-    env: "GROK_HOME",
-    dir: ".grok",
-    file: "auth.json",
-    name: "Grok Build",
-};
-
-pub const OPENCODE_SIGN_IN: SignIn = SignIn {
-    env: "XDG_DATA_HOME",
-    dir: ".local/share",
-    file: "opencode/auth.json",
-    name: "OpenCode",
-};
-
-pub fn opencode_key(credentials: &str) -> Option<String> {
-    let saved: Value = serde_json::from_str(credentials.trim()).ok()?;
-    ["opencode-go", "opencode"].iter().find_map(|service| {
-        let entry = &saved[*service];
-        let key = entry["key"].as_str().or_else(|| entry["access"].as_str());
-        key.filter(|key| !key.is_empty()).map(str::to_owned)
-    })
-}
-
-pub const CURSOR_SIGN_IN: SignIn = SignIn {
-    env: "XDG_CONFIG_HOME",
-    dir: ".config",
-    file: "cursor/auth.json",
-    name: "Grok Build",
-};
-
-#[cfg(feature = "desktop")]
-fn cursor_saved() -> Option<String> {
-    let said = |program: &str, args: &[&str]| {
-        let args = args.iter().map(|a| (*a).to_owned()).collect();
-        match crate::shell::run(&crate::shell::Spec::direct(program, args)) {
-            Ok((Some(0), out, _)) => Some(out),
-            _ => None,
-        }
-    };
-    if cfg!(target_os = "macos") {
-        let token = said("security", &CURSOR_KEYCHAIN)?;
-        return Some(json!({"accessToken": token.trim()}).to_string());
-    }
-    if !cfg!(windows) {
-        return None;
-    }
-    let file = std::path::PathBuf::from(std::env::var_os("APPDATA")?)
-        .join("Cursor")
-        .join("auth.json");
-    let plain = std::fs::read_to_string(file)
-        .ok()
-        .filter(|text| text.contains("\"accessToken\""));
-    plain.or_else(|| {
-        let args = ["-NoProfile", "-NonInteractive", "-Command", CURSOR_DPAPI];
-        said("powershell", &args)
-    })
-}
-
-impl SignIn {
-    pub fn command(&self) -> String {
-        format!(
-            "cat \"${{{}:-$HOME/{}}}/{}\"",
-            self.env, self.dir, self.file
-        )
-    }
-
-    #[cfg(feature = "desktop")]
-    pub fn read(&self, shell: &crate::shell::Shell) -> Result<String, String> {
-        let place = shell.label();
-        let missing = || {
-            say!(
-                "{name} がサインインしていません。{app} を開いてサインインしてください",
-                name = self.name,
-                app = self.name
-            )
-        };
-        if shell.is_wsl() {
-            return match crate::shell::run(&shell.spec(&self.command())) {
-                Ok((Some(0), out, _)) => Ok(out),
-                Ok(_) => Err(say!("{place} の{why}", why = missing(), place)),
-                Err(e) => Err(crate::fault(&say!("{place} を起動できません", place), e)),
-            };
-        }
-        if cfg!(target_os = "macos") && self.env == CLAUDE_SIGN_IN.env {
-            let spec = crate::shell::Spec::direct(
-                "security",
-                CLAUDE_KEYCHAIN.iter().map(|a| (*a).to_owned()).collect(),
-            );
-            if let Ok((Some(0), out, _)) = crate::shell::run(&spec) {
-                return Ok(out);
-            }
-        }
-        if self.name == CURSOR_SIGN_IN.name {
-            if let Some(saved) = cursor_saved() {
-                return Ok(saved);
-            }
-        }
-        let dir = std::env::var_os(self.env)
-            .map(std::path::PathBuf::from)
-            .or_else(|| dirs::home_dir().map(|home| home.join(self.dir)))
-            .ok_or(say!("ホームのフォルダーが見つかりません"))?;
-        std::fs::read_to_string(dir.join(self.file)).map_err(|_| missing())
-    }
 }
 
 fn seconds_of(value: &Value) -> Option<i64> {
@@ -995,87 +683,6 @@ fn seconds_of(value: &Value) -> Option<i64> {
         value => value.as_i64(),
     }
     .map(|n| if n > 100_000_000_000 { n / 1000 } else { n })
-}
-
-pub fn grok_token(credentials: &str, now: i64) -> Result<String, String> {
-    let value: Value = serde_json::from_str(credentials.trim())
-        .map_err(|_| say!("Grok Build のサインインの情報を読めませんでした").to_owned())?;
-    let entries: Vec<(&str, Option<i64>)> = value
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(_, entry)| {
-            let key = entry["key"].as_str().filter(|k| !k.is_empty())?;
-            Some((key, seconds_of(&entry["expires_at"])))
-        })
-        .collect();
-    if entries.is_empty() {
-        return Err(say!(
-            "Grok Build がサインインしていません。Grok Build を開いてサインインしてください"
-        )
-        .into());
-    }
-    entries
-        .iter()
-        .find(|(_, at)| at.is_none_or(|at| at > now))
-        .map(|(key, _)| (*key).to_owned())
-        .ok_or_else(|| Gap::GrokExpired.headline())
-}
-
-pub fn grok_meter(billing: &Value) -> Result<Meter, String> {
-    let config = billing
-        .get("config")
-        .filter(|c| c.is_object())
-        .unwrap_or(billing);
-    let product = config["productUsage"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|p| p["product"] == "GrokBuild")
-        .and_then(|p| number(&p["usagePercent"]));
-    let percent = product
-        .or_else(|| number(&config["creditUsagePercent"]))
-        .ok_or(say!("Grok Build の返事に使用量の枠がありません"))?;
-    let weekly = config["currentPeriod"]["type"] == "USAGE_PERIOD_TYPE_WEEKLY";
-    let resets_at = seconds_of(&config["currentPeriod"]["end"])
-        .or_else(|| seconds_of(&config["billingPeriodEnd"]));
-    Ok(Meter {
-        service: "Grok".into(),
-        plan: None,
-        windows: vec![Window {
-            label: if weekly {
-                window_label(10080)
-            } else {
-                say!("上限").into()
-            },
-            percent: percent.clamp(0., 100.),
-            resets_at,
-        }],
-        spend: None,
-        page: GROK_PAGE.into(),
-    })
-}
-
-pub fn grok_build(credentials: &str, now: i64, get: &GetDyn<'_>) -> Result<Meter, String> {
-    let token = grok_token(credentials, now)?;
-    let text = get(
-        GROK_USAGE_URL,
-        &[
-            ("authorization", format!("Bearer {token}")),
-            ("accept", "application/json".to_owned()),
-            ("x-grok-client-mode", "cli".to_owned()),
-        ],
-    )
-    .map_err(|e| {
-        if key_rejected(&e) {
-            say!("Grok Build のサインインが無効です。Grok Build を一度開いてください").to_owned()
-        } else {
-            say!("Grok の使用量を読めません").to_owned()
-        }
-    })?;
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|_| say!("Grok の使用量の返事を読めませんでした").to_owned())?;
-    grok_meter(&value)
 }
 
 fn printed_json(output: &str) -> Option<Value> {
@@ -1088,6 +695,20 @@ fn printed_json(output: &str) -> Option<Value> {
         }
     }
     None
+}
+
+pub fn lists_usage(help: &str) -> bool {
+    help.lines()
+        .any(|line| line.split_whitespace().next() == Some("usage"))
+}
+
+pub fn offers_usage(help: &str) -> bool {
+    help.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("Usage:") && words.nth(1) == Some("usage")
+    }) && help
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some("--json"))
 }
 
 pub fn agent_usage(output: &str, service: &str, page: &str) -> Option<Result<Meter, String>> {
@@ -1128,6 +749,7 @@ pub fn agent_usage(output: &str, service: &str, page: &str) -> Option<Result<Met
         _ => say!("プラン").into(),
     };
     Some(Ok(Meter {
+        valid_until: None,
         service: service.into(),
         plan: None,
         windows: vec![Window {
@@ -1143,7 +765,16 @@ pub fn agent_usage(output: &str, service: &str, page: &str) -> Option<Result<Met
 #[cfg(feature = "desktop")]
 pub fn run_in(command: &str, shell: &crate::shell::Shell) -> Result<String, String> {
     let spec = crate::acp::spec(command, shell);
-    let done = |lines: &[String]| printed_json(&lines.join("\n")).is_some();
+    let done = |lines: &[String]| {
+        let output = lines.join("\n");
+        if command.ends_with(" usage --help") {
+            offers_usage(&output)
+        } else if command.ends_with(" --help") {
+            lists_usage(&output)
+        } else {
+            printed_json(&output).is_some()
+        }
+    };
     crate::shell::converse(&spec, &[], done, CODEX_WAIT)
         .map(|lines| lines.join("\n"))
         .map_err(|_| {
@@ -1244,6 +875,7 @@ pub fn antigravity_meter(output: &str) -> Result<Meter, String> {
         return Err(say!("Antigravity の返事に使用量の枠がありません").into());
     }
     Ok(Meter {
+        valid_until: None,
         service: "Antigravity".into(),
         plan: None,
         windows,
@@ -1272,6 +904,7 @@ pub fn muse_meter(output: &str) -> Result<Meter, String> {
         return Err(Gap::Unmetered("Muse Code").headline());
     }
     Ok(Meter {
+        valid_until: None,
         service: "Muse Code".into(),
         plan: None,
         windows,
@@ -1288,6 +921,7 @@ mod tests {
 
     fn empty() -> Meter {
         Meter {
+            valid_until: None,
             service: "q7xk2mvp".into(),
             plan: None,
             windows: Vec::new(),
@@ -1298,7 +932,7 @@ mod tests {
 
     fn read_at(at: Instant) -> Reading {
         let mut reading = Reading::default();
-        reading.took(Err(("q7xk2mvp".into(), None)), at);
+        reading.took(Plan::Antigravity, Err(("q7xk2mvp".into(), None)), at);
         reading
     }
 
@@ -1339,7 +973,7 @@ mod tests {
         let mut read = read_at(at);
         read.used(at + GAP);
         let took = at + GAP + TICK;
-        read.took(Ok(empty()), took);
+        read.took(Plan::Antigravity, Ok(empty()), took);
         read.put_off(took);
         assert!(!read.wants(How::See, took + GAP - TICK));
         assert!(read.wants(How::See, took + GAP));
@@ -1352,20 +986,24 @@ mod tests {
         assert!(!reading.wants(How::Open, Instant::now()));
         assert!(!reading.begin());
         assert!(reading.again);
-        reading.took(Ok(empty()), Instant::now());
+        reading.took(Plan::Antigravity, Ok(empty()), Instant::now());
         assert!(reading.begin());
         assert!(!reading.again);
     }
 
     #[test]
-    fn a_failed_reading_keeps_the_last_meter() {
+    fn a_failed_antigravity_reading_keeps_the_last_meter() {
         let now = Instant::now();
         let mut reading = Reading::default();
         let mut gauge = crate::gauge::Gauge::of(Provider::Local);
         reading.show(&mut gauge, now);
         assert!(gauge.loading && gauge.again.is_none());
-        reading.took(Ok(empty()), now);
-        reading.took(Err(("q7xk2mvp".into(), Some("k3vn8rtc".into()))), now);
+        reading.took(Plan::Antigravity, Ok(empty()), now);
+        reading.took(
+            Plan::Antigravity,
+            Err(("q7xk2mvp".into(), Some("k3vn8rtc".into()))),
+            now,
+        );
         reading.used(now);
         let mut gauge = crate::gauge::Gauge::of(Provider::Local);
         reading.show(&mut gauge, now);
@@ -1566,12 +1204,6 @@ mod tests {
 
     #[test]
     fn a_rejected_key_is_told_apart_from_other_failures() {
-        let post: &PostDyn<'_> = &|_, _, _| Err("サーバーがエラーを返しました（401）。q7xk".into());
-        let error = cursor("k9vb3rmt", post).unwrap_err();
-        assert!(Gap::GrokKey.shows(&error), "{error}");
-        let post: &PostDyn<'_> = &|_, _, _| Err("r4tn".into());
-        let error = cursor("w3pq8zkd", post).unwrap_err();
-        assert!(Gap::GrokOffline.shows(&error), "{error}");
         let get: &GetDyn<'_> = &|_, _| Err("サーバーがエラーを返しました（403）。q7xk".into());
         let error = opencode_go("q7xk2mvp", get).unwrap_err();
         assert!(Gap::GoKey.shows(&error), "{error}");
@@ -1675,90 +1307,11 @@ mod tests {
     }
 
     #[test]
-    fn cursor_shows_the_plan_its_parts_and_on_demand_spend() {
-        let usage = json!({
-            "billingCycleEnd": "1766880000000",
-            "planUsage": {"totalPercentUsed": 62.5, "autoPercentUsed": 40, "apiPercentUsed": 85},
-            "spendLimitUsage": {"individualUsed": 320, "individualLimit": 2000}
-        });
-        let plan = json!({"planInfo": {"planName": "Pro"}});
-        let meter = cursor_meter(&usage, &plan).unwrap();
-        assert_eq!(meter.plan.as_deref(), Some("Pro"));
-        assert_eq!(meter.windows.len(), 3);
-        assert_eq!(meter.windows[0].resets_at, Some(1_766_880_000));
-        assert_eq!(meter.windows[2].label, "API");
-        assert_eq!(
-            meter.spend,
-            Some(Spend {
-                used: 3.2,
-                limit: Some(20.)
-            })
-        );
-        let spent = json!({"planUsage": {"includedSpend": 500, "limit": 2000}});
-        assert_eq!(
-            cursor_meter(&spent, &Value::Null).unwrap().windows[0].percent,
-            25.
-        );
-        assert!(cursor_meter(&json!({}), &Value::Null).is_err());
-    }
-
-    #[test]
-    fn cursor_logs_in_with_the_api_key_and_reads_the_dashboard() {
-        let calls = std::sync::Arc::new(Mutex::new(Vec::new()));
-        let seen = calls.clone();
-        let post = move |url: &str, headers: &[(&'static str, String)], _: &Value| {
-            seen.lock()
-                .unwrap()
-                .push((url.to_owned(), headers[0].1.clone()));
-            Ok(if url.ends_with("exchange_user_api_key") {
-                json!({"accessToken": "w8dz"})
-            } else if url.ends_with("GetCurrentPeriodUsage") {
-                json!({"planUsage": {"totalPercentUsed": 10}})
-            } else {
-                json!({"planInfo": {"planName": "Ultra"}})
-            })
-        };
-        let meter = cursor("q7xk2mvp-cursor-key", &post).unwrap();
-        assert_eq!(meter.plan.as_deref(), Some("Ultra"));
-        let calls = calls.lock().unwrap();
-        assert_eq!(calls[0].1, "Bearer q7xk2mvp-cursor-key");
-        assert!(calls[1]
-            .0
-            .ends_with("/aiserver.v1.DashboardService/GetCurrentPeriodUsage"));
-        assert_eq!(calls[1].1, "Bearer w8dz");
-    }
-
-    #[test]
-    fn cursor_reads_the_dashboard_with_the_sign_in_of_its_cli() {
-        let post = |url: &str, headers: &[(&'static str, String)], _: &Value| {
-            assert_eq!(headers[0].1, "Bearer h3nd8wzr");
-            Ok(if url.ends_with("GetCurrentPeriodUsage") {
-                json!({"planUsage": {"totalPercentUsed": 10}})
-            } else {
-                json!({"planInfo": {"planName": "Pro"}})
-            })
-        };
-        let saved = json!({"accessToken": "h3nd8wzr", "refreshToken": "k3vn8rtc"}).to_string();
-        let meter = cursor_signed_in(&saved, &post).unwrap();
-        assert_eq!(meter.plan.as_deref(), Some("Pro"));
-        assert_eq!(meter.windows[0].percent, 10.);
-        assert_eq!(
-            CURSOR_SIGN_IN.command(),
-            "cat \"${XDG_CONFIG_HOME:-$HOME/.config}/cursor/auth.json\""
-        );
-    }
-
-    #[test]
-    fn the_key_of_go_is_read_from_the_sign_in_of_opencode() {
-        let saved = r#"{"opencode":{"type":"api","key":"t6wy8k"},"opencode-go":{"type":"api","key":"q7xk2m"}}"#;
-        assert_eq!(opencode_key(saved).as_deref(), Some("q7xk2m"));
-        let zen = r#"{"opencode":{"type":"oauth","access":"t6wy8k"}}"#;
-        assert_eq!(opencode_key(zen).as_deref(), Some("t6wy8k"));
-        assert_eq!(opencode_key("{}"), None);
-    }
-
-    #[test]
     fn the_usage_command_of_the_agent_gives_its_plan_window() {
+        assert!(lists_usage("  usage [options]"));
+        assert!(!lists_usage("  --json  q7xk2mvp usage"));
+        assert!(offers_usage("Usage: q7xk2mvp usage [options]\n  --json"));
+        assert!(!offers_usage("Usage: q7xk2mvp [options]\n  --json"));
         let said = json!({"status": "planUsage", "period": "weekly", "usedPercent": 35.5,
             "resetsAtMs": 1_797_238_800_000_i64});
         let meter = agent_usage(&format!("q7xk2mvp\n{said}\n"), "Cursor", CURSOR_PAGE)
@@ -1816,58 +1369,41 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_reads_its_plan_windows_with_its_sign_in() {
-        let credentials = json!({"claudeAiOauth": {
-            "accessToken": "q7xk2mvp", "refreshToken": "h3nd8wzr",
-            "expiresAt": 2_000, "subscriptionType": "max"
-        }})
-        .to_string();
-        let body = json!({
-            "five_hour": {"utilization": 12.0, "resets_at": "2026-12-14T09:00:00Z"},
-            "seven_day": {"utilization": 40, "resets_at": null},
-            "seven_day_opus": null,
-            "seven_day_sonnet": {"utilization": 5.5, "resets_at": "2026-12-14T09:00:00Z"}
-        });
-        let get = move |url: &str, headers: &[(&'static str, String)]| {
-            assert_eq!(url, CLAUDE_USAGE_URL);
-            assert_eq!(
-                headers,
-                [
-                    ("authorization", "Bearer q7xk2mvp".to_owned()),
-                    ("anthropic-beta", CLAUDE_BETA.to_owned())
-                ]
-            );
-            Ok(body.to_string())
-        };
-        let meter = claude_code(&credentials, 1_000, &get).unwrap();
-        assert_eq!(meter.service, "Claude");
-        assert_eq!(meter.plan.as_deref(), Some("Max"));
+    fn status_line_only_shows_reported_windows_until_their_reset() {
+        let status = json!({"rate_limits": {
+            "five_hour": {"used_percentage": 0, "resets_at": 120},
+            "seven_day": {"used_percentage": 45.5, "resets_at": 240}
+        }});
+        let meter = claude_meter(&status, 110).unwrap();
+        assert_eq!(meter.windows.len(), 2);
+        assert_eq!(meter.windows[0].percent, 0.);
+        assert_eq!(meter.windows[1].percent, 45.5);
         assert_eq!(meter.page, CLAUDE_PAGE);
+        let now = Instant::now();
+        let mut reading = Reading::default();
+        reading.took(Plan::ClaudeCode, Ok(meter.clone()), now);
+        assert!(reading.wants(How::Open, now));
+        let mut gauge = crate::gauge::Gauge::of(crate::gauge::Plan::ClaudeCode.provider());
+        gauge.keyed = true;
+        reading.show(&mut gauge, now);
+        let drawn = gauge.drawn();
+        assert_eq!(drawn["fault"], unavailable());
+        assert_eq!(drawn["face"]["text"], unavailable());
+        assert!(drawn["face"]["ring"].is_null());
+        assert_eq!(drawn["head"]["page"], CLAUDE_PAGE);
+        assert_eq!(drawn["rows"], json!([]));
+        reading.took(Plan::ClaudeCode, Err((unavailable(), None)), now);
+        assert!(reading.meter.is_none());
         assert_eq!(
-            meter.windows,
-            [
-                Window {
-                    label: "5 時間".into(),
-                    percent: 12.0,
-                    resets_at: Some(1_797_238_800)
-                },
-                Window {
-                    label: "週間".into(),
-                    percent: 40.0,
-                    resets_at: None
-                },
-                Window {
-                    label: "週間 Sonnet".into(),
-                    percent: 5.5,
-                    resets_at: Some(1_797_238_800)
-                },
-            ]
+            claude_meter(&status, 120).unwrap().windows,
+            meter.windows[1..]
         );
-        let error = claude_code(&credentials, 3_000, &get).unwrap_err();
-        assert!(Gap::ClaudeExpired.shows(&error), "{error}");
-        let refused = |_: &str, _: &[(&'static str, String)]| Err("拒否（401）".to_owned());
-        let error = claude_code(&credentials, 1_000, &refused).unwrap_err();
-        assert!(Gap::ClaudeSignIn.shows(&error), "{error}");
+        assert_eq!(claude_meter(&status, 240), Err(unavailable()));
+        assert_eq!(claude_meter(&json!({}), 110), Err(unavailable()));
+        assert_eq!(
+            claude_meter(&json!({"rate_limits":{"five_hour":{"resets_at":120}}}), 110),
+            Err(unavailable())
+        );
     }
 
     #[test]
@@ -1895,50 +1431,6 @@ mod tests {
         let none = json!({"schemaVersion": 1, "allowance": null, "reason": "api_key"});
         let error = muse_meter(&none.to_string()).unwrap_err();
         assert!(Gap::Unmetered("Muse Code").shows(&error), "{error}");
-    }
-
-    #[test]
-    fn grok_build_reads_its_weekly_window_with_its_sign_in() {
-        let credentials = json!({
-            "q7xk2mvp": {"key": "old", "expires_at": "1970-01-01T00:00:10Z"},
-            "h3nd8wzr": {"key": "q7xk2mvp-grok", "expires_at": 5_000_000}
-        })
-        .to_string();
-        let body = json!({"config": {
-            "creditUsagePercent": 80,
-            "productUsage": [{"product": "Grok", "usagePercent": 10},
-                             {"product": "GrokBuild", "usagePercent": 35.5}],
-            "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "2026-12-14T09:00:00Z"}
-        }});
-        let get = move |url: &str, headers: &[(&'static str, String)]| {
-            assert_eq!(url, GROK_USAGE_URL);
-            assert_eq!(
-                headers[0],
-                ("authorization", "Bearer q7xk2mvp-grok".to_owned())
-            );
-            assert_eq!(headers[2], ("x-grok-client-mode", "cli".to_owned()));
-            Ok(body.to_string())
-        };
-        let meter = grok_build(&credentials, 100, &get).unwrap();
-        assert_eq!(meter.service, "Grok");
-        assert_eq!(
-            meter.windows,
-            [Window {
-                label: "週間".into(),
-                percent: 35.5,
-                resets_at: Some(1_797_238_800)
-            }]
-        );
-        let error = grok_build(&credentials, 6_000_000, &get).unwrap_err();
-        assert!(Gap::GrokExpired.shows(&error), "{error}");
-        assert_eq!(
-            GROK_SIGN_IN.command(),
-            "cat \"${GROK_HOME:-$HOME/.grok}/auth.json\""
-        );
-        assert_eq!(
-            CLAUDE_SIGN_IN.command(),
-            "cat \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json\""
-        );
     }
 
     #[test]

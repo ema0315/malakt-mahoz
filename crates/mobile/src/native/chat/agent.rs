@@ -1,6 +1,7 @@
 use super::{work, Result, Store, Turn, Values};
 use crate::pc::{self, Caller};
 use anyhow::{bail, ensure, Context};
+use malakt_ai::gauge::Plan;
 use malakt_ai::provider::{Effort, Provider};
 use malakt_ai::speed::Speed;
 use malakt_ai::tools::SLACK_FETCH;
@@ -31,8 +32,12 @@ pub(super) fn is_agent(v: &Values) -> bool {
     v.get("endpoint").is_some_and(|url| url == PC)
 }
 
-pub(super) fn meter(s: &Store, v: &Values, plan: &str, email: Option<String>) -> Result<Value> {
-    let more = json!({"usage": plan, "email": email});
+pub(super) fn meter(s: &Store, v: &Values, plan: Plan, email: Option<String>) -> Result<Value> {
+    let more = if plan.needs_official_usage() {
+        json!({"officialUsage": plan.name(), "agent": ""})
+    } else {
+        json!({"usage": plan.name(), "email": email})
+    };
     Place::find(s, v)?.ask(v, "", more, &|| true, &|_| {})
 }
 
