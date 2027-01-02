@@ -3,6 +3,11 @@ use malakt_words::{mark, tell};
 
 pub const TRANSLATE_LABEL: &str = mark!("ページを翻訳");
 pub const ORIGINAL_LABEL: &str = mark!("原文に戻す");
+pub const PAGE_SCRIPT: &str = include_str!("translate_page.js");
+
+pub fn page_call(call: &str) -> String {
+    format!("{PAGE_SCRIPT};window.__malaktTranslation.{call}")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Service {
@@ -29,6 +34,14 @@ fn service() -> Service {
 
 pub fn label(url: &str) -> &'static str {
     if original(url).is_some() {
+        tell(ORIGINAL_LABEL)
+    } else {
+        tell(TRANSLATE_LABEL)
+    }
+}
+
+pub fn state_label(translated: bool) -> &'static str {
+    if translated {
         tell(ORIGINAL_LABEL)
     } else {
         tell(TRANSLATE_LABEL)

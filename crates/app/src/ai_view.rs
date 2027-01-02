@@ -8511,25 +8511,24 @@ impl AiPane {
                 built
                     .right_menu(move |menu, window, cx| {
                         let menu = group_menu(menu, window, cx);
-                        let url = shared
-                            .read(cx)
-                            .page(id)
-                            .map(|p| p.url.clone())
-                            .unwrap_or_default();
+                        let choice = shared.read(cx).translate_choice(id);
                         let (translate, close, end) =
                             (shared.clone(), shared.clone(), shared.clone());
+                        let menu = match choice {
+                            Some((label, can)) => menu.item(
+                                PopupMenuItem::new(label)
+                                    .icon(app_icon("languages"))
+                                    .disabled(!can)
+                                    .on_click(move |_, _, cx| {
+                                        translate.update(cx, |terms, cx| {
+                                            terms.activate(Some(id), cx);
+                                            terms.translate_page(id, cx);
+                                        })
+                                    }),
+                            ),
+                            None => menu,
+                        };
                         menu.item(
-                            PopupMenuItem::new(crate::browser::translate::label(&url))
-                                .icon(app_icon("languages"))
-                                .disabled(!crate::browser::translate::can_toggle(&url))
-                                .on_click(move |_, _, cx| {
-                                    translate.update(cx, |terms, cx| {
-                                        terms.activate(Some(id), cx);
-                                        terms.translate_page(id, cx);
-                                    })
-                                }),
-                        )
-                        .item(
                             PopupMenuItem::new(say!("タブを閉じる"))
                                 .icon(app_icon("x"))
                                 .on_click(move |_, _, cx| {

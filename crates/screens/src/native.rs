@@ -200,6 +200,7 @@ pub enum Action {
     PageMenu {
         url: String,
     },
+    PageScript,
     PageNet(page_net::Net),
     Bundle {
         id: String,
@@ -614,6 +615,15 @@ impl Action {
             Self::PageMenu { url } => {
                 let to = malakt_core::translate::toggled(&url);
                 json!({"name":malakt_core::translate::label(&url),"to":to})
+            }
+            Self::PageScript => {
+                use malakt_core::translate::{ORIGINAL_LABEL, PAGE_SCRIPT, TRANSLATE_LABEL};
+                json!({
+                    "script": PAGE_SCRIPT,
+                    "to": malakt_words::shown().code(),
+                    "translate": malakt_words::tell(TRANSLATE_LABEL),
+                    "original": malakt_words::tell(ORIGINAL_LABEL),
+                })
             }
             Self::PageNet(net) => return net.run(s),
             Self::Bundle { id, path, stamp } => return documents::bundle(s, &id, &path, &stamp),

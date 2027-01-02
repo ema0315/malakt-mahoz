@@ -102,6 +102,9 @@ pub enum Cmd {
     EditPage {
         id: u64,
     },
+    TranslatePage {
+        id: u64,
+    },
     PageStep {
         id: u64,
         step: crate::browser::Step,
@@ -467,6 +470,7 @@ impl ipc::Shared for Terms {
             }
             Cmd::Navigate { id, input } => self.navigate(id, &input, cx),
             Cmd::EditPage { id } => self.edit_page(id, cx),
+            Cmd::TranslatePage { id } => self.translate_page(id, cx),
             Cmd::PageStep { id, step } => self.page_step(id, step, cx),
             Cmd::ZoomPage { id, step } => self.zoom_page(id, step, cx),
             Cmd::ReopenPage => {

@@ -63,7 +63,7 @@ xcrun --sdk "$sdk" swiftc -parse-as-library -module-name Malakt -whole-module-op
     -Xfrontend -const-gather-protocols-file -Xfrontend "$work/protocols.json" -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
-    "target/$rust/$made/libmalakt_mobile.a" "$gh" -framework AppIntents -Xlinker -weak_framework -Xlinker FoundationModels -Xlinker -weak_framework -Xlinker ActivityKit -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
+    "target/$rust/$made/libmalakt_mobile.a" "$gh" -framework AppIntents -Xlinker -weak_framework -Xlinker FoundationModels -Xlinker -weak_framework -Xlinker ActivityKit -Xlinker -weak_framework -Xlinker Translation -Xlinker -weak_framework -Xlinker _Translation_SwiftUI -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
     -framework MediaPlayer -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
     -liconv -lz -lc++ -lresolv -o "$out/Malakt"
 ls crates/mobile/ios/*.swift > "$work/sources"
