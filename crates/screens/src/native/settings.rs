@@ -15,14 +15,13 @@ use malakt_core::{
 };
 use malakt_words::say;
 
-const SWITCHES: [Switch; 10] = [
+const SWITCHES: [Switch; 9] = [
     settings::CARDS,
     settings::FLOAT,
     settings::ARRANGE,
     settings::TRACK,
     settings::WATCH,
     settings::BROWSER_LINKS,
-    settings::SLACK_BROWSER,
     settings::AUTO_RUN,
     settings::CATCH_OS,
     settings::CATCH_BROWSER,
@@ -54,7 +53,6 @@ pub fn switched(s: &Store, row: Switch) -> Result<bool> {
     }
     let earlier = match row {
         settings::BROWSER_LINKS => s.setting("ai.browser_links")?,
-        settings::SLACK_BROWSER => s.setting("ai.slack_browser")?,
         _ => None,
     };
     row.read_or(s, earlier.as_deref() == Some("1"))

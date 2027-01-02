@@ -35,7 +35,6 @@ pub trait Commands {
         &mut self,
         link: &forge::Link,
         urls: Vec<String>,
-        credential: Option<(String, String)>,
     ) -> impl Future<Output = Result<Vec<String>, String>>;
 }
 
@@ -108,21 +107,20 @@ async fn read_github(by: &mut impl Commands, link: &github::Link) -> Result<Snap
 }
 
 async fn read_forge(by: &mut impl Commands, link: &forge::Link) -> Result<Snapshot, String> {
-    use forge::Service::{Bitbucket, BitbucketServer, Gitea};
+    use forge::Service::Gitea;
     let cli = link.service.cli();
     let said = match by.login(link) {
         Some(spec) => by.quiet(spec).await,
         None => None,
     };
     let said = said.as_deref();
-    let (credential, login) = match link.service {
-        Bitbucket | BitbucketServer => (said.and_then(forge::parse_credential), None),
-        Gitea => (None, said.and_then(|out| forge::parse_tea_login(out, link))),
-        _ => (None, None),
+    let login = match link.service {
+        Gitea => said.and_then(|out| forge::parse_tea_login(out, link)),
+        _ => None,
     };
     let specs = by.forge(link, login.as_deref());
     if specs.is_empty() {
-        let bodies = by.bodies(link, link.watch_requests(), credential).await?;
+        let bodies = by.bodies(link, link.watch_requests()).await?;
         return link.watch_snapshot(&bodies);
     }
     let mut outputs = Vec::new();
@@ -135,7 +133,7 @@ async fn read_forge(by: &mut impl Commands, link: &forge::Link) -> Result<Snapsh
                     return Err(say!("{cli} コマンドが見つかりませんでした", cli));
                 }
                 let bodies = by
-                    .bodies(link, urls, None)
+                    .bodies(link, urls)
                     .await
                     .map_err(|e| Shortfall::Unread(cli, &e.to_string()).headline())?;
                 return link.watch_snapshot(&bodies);
@@ -162,9 +160,8 @@ impl Commands for Here {
         &mut self,
         link: &forge::Link,
         urls: Vec<String>,
-        credential: Option<(String, String)>,
     ) -> Result<Vec<String>, String> {
-        link.bodies(&urls, credential, &http::get_text)
+        link.bodies(&urls, &http::get_text)
     }
 }
 
@@ -199,7 +196,6 @@ mod tests {
             &mut self,
             _: &forge::Link,
             urls: Vec<String>,
-            _: Option<(String, String)>,
         ) -> Result<Vec<String>, String> {
             self.fetched = urls;
             Err("p2syj7".into())
@@ -254,22 +250,13 @@ mod tests {
     }
 
     #[test]
-    fn a_link_that_needs_a_sign_in_asks_for_it_with_its_own_command() {
+    fn a_bitbucket_link_is_read_without_a_sign_in_command() {
         let link =
             forge::parse_link("https://bitbucket.org/h8mk45/w4n9zt/pull-requests/3").unwrap();
         let by = Fake {
             runs: Vec::new(),
             fetched: Vec::new(),
         };
-        let command = by.login(&link).unwrap();
-        assert_eq!(command.program, "git");
-        assert_eq!(command.args, ["-c", "core.askPass=", "credential", "fill"]);
-        assert_eq!(
-            command.stdin.as_deref(),
-            Some("protocol=https\nhost=bitbucket.org\n\n")
-        );
-        assert!(command
-            .env
-            .contains(&("GIT_TERMINAL_PROMPT".into(), "0".into())));
+        assert!(by.login(&link).is_none());
     }
 }

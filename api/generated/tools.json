@@ -3356,7 +3356,7 @@
     {
       "name": "repo_fetch",
       "group": "data",
-      "description": "GitHub 以外の Git ホスティングのリンクと、Subversion の URL の中身を取ってくる。Git ホスティングは GitLab・Bitbucket・Codeberg を含む Gitea / Forgejo・Azure DevOps で、issue、マージリクエスト・プルリクエスト、作業項目、リポジトリ、ファイル、コミットを読む。ユーザーがログイン済みの glab、tea、az、svn の CLI か、Bitbucket では git の認証情報で読む。",
+      "description": "GitHub 以外の Git ホスティングのリンクと、Subversion の URL の中身を取ってくる。Git ホスティングは GitLab・Bitbucket・Codeberg を含む Gitea / Forgejo・Azure DevOps で、issue、マージリクエスト・プルリクエスト、作業項目、リポジトリ、ファイル、コミットを読む。ユーザーがログイン済みの glab、tea、az、svn の CLI か、Bitbucket では公開の API で読む。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -5062,11 +5062,7 @@
           },
           "browser_links": {
             "type": "boolean",
-            "description": "gh や Slack CLI で読めなかったリンクを、アプリ内ブラウザのログインで読む"
-          },
-          "slack_browser": {
-            "type": "boolean",
-            "description": "Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインだけで読む。「Slack CLI は使わない」と言われたらオンにする"
+            "description": "gh や Git ホスティングの CLI で読めなかったリンクを、アプリ内ブラウザのログインで読む"
           },
           "watch_enabled": {
             "type": "boolean",

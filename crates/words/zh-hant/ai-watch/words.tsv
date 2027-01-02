@@ -2,17 +2,13 @@
 AI の答え「{said}」に合うアイコンがありません	沒有與 AI 的回答「{said}」相符的圖示
 CLI の変更をアーティファクトに取り込む	將 CLI 的變更匯入 Artifact
 CLI の変更をアーティファクトに取り込む: {count} 件	將 CLI 的變更匯入 Artifact ：{count} 項
-GitHub ではないページに移りました: {url}	跳轉到了非 GitHub 頁面：{url}
-GitHub にページがありませんでした: {url}	GitHub 上沒有該頁面：{url}
 PR を作った時刻（createdAt）がありません	缺少 PR 的建立時間（createdAt）
 SVG を読めませんでした。{error}	無法讀取 SVG。{error}
 Slack CLI が失敗しました（終了コード {code}）: {output}	Slack CLI 執行失敗（退出碼 {code}）：{output}
 Slack CLI を起動できませんでした: {e}	無法啟動 Slack CLI：{e}
 Slack CLI（slack-cli）が見つかりませんでした	找不到 Slack CLI（slack-cli）
 Slack が読み取りを断りました	Slack 拒絕了讀取
-Slack ではないページに移りました	跳轉到了非 Slack 頁面
 Slack にサインインし直してください	請重新登入 Slack
-Slack に接続できませんでした	無法連線 Slack
 Slack のチャンネルが見つかりません	找不到 Slack 頻道
 Slack のチャンネルに参加していません	未加入 Slack 頻道
 Slack のトークンにメッセージを読む権限がありません	Slack 權杖沒有讀取訊息的權限
@@ -20,8 +16,6 @@ Slack のメッセージが空でした	Slack 訊息為空
 Slack のメッセージが見つかりません	找不到 Slack 訊息
 Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確認してください	無法讀取 Slack 負責人姓名（{names}）。請確認權杖具有 users:read 權限
 Slack の読み取りが多すぎて断られました	Slack 讀取過於頻繁，請求被拒絕
-Slack の返事を読めませんでした	無法讀取 Slack 的回應
-Slack を読むスクリプトが失敗しました	讀取 Slack 的指令碼執行失敗
 Slack リストを読めませんでした	無法讀取 Slack 清單
 Subversion のリンクは定期チェックで見ません	定期檢查不檢視 Subversion 連結
 args はオブジェクトにしてください	args 須為物件
@@ -71,8 +65,6 @@ url が必要です	需要 url
 ここには、表示の上で書き換えられる文がありません	這裡沒有可在顯示介面上改寫的文字
 この p12 の暗号の形式は読めません	無法讀取此 p12 的加密格式
 この名前のファイルは取り込めません: {path}	無法匯入此名稱的檔案：{path}
-アプリ内ブラウザで Slack にログインしてください	請在內建瀏覽器中登入 Slack
-アプリ内ブラウザで {name} にログインしていません	尚未在內建瀏覽器中登入 {name}
 アーティファクト {id} は、この会話で書き出していません	Artifact {id} 未在此對話中匯出
 アーティファクトが見つかりません	找不到 Artifact
 クリップボードは読めません	無法讀取剪貼簿

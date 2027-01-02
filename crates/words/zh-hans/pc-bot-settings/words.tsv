@@ -6,7 +6,6 @@ ChatGPT アカウント	ChatGPT 账户
 新しいタスクを整える	整理新任务
 コメントから進捗を更新する	根据评论更新进展
 リンクのブラウザ取得	用浏览器读取链接
-Slack をブラウザで読む	用浏览器读取 Slack
 AI のタブのシェル	AI 标签页的 Shell
 ACP のシェル	ACP Shell
 最近の通知	最近的通知
@@ -17,7 +16,6 @@ bot への指示を定期実行	定期执行给 bot 的指令
 リンクを読んでタイトルと説明を整える	读取链接并整理标题和说明
 状態と期限も更新	同时更新状态和期限
 CLI で読めないリンクを、アプリ内ブラウザのログインで読む	用内置浏览器的登录读取 CLI 无法读取的链接
-アプリ内ブラウザのログインが必要	需要在内置浏览器中登录
 issue・プルリクエストの進展をコメント	评论 issue 和拉取请求的进展
 上から最初に一致したルールを使う	使用从上往下第一个匹配的规则
 AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと	AI bot 机器人 角色 名称 指令 指示 图标 动效 动画 气泡 记忆 已记住的内容
@@ -32,8 +30,7 @@ AI キー 鍵	AI 密钥
 AI ACP エージェント ターミナル シェル WSL PowerShell	AI ACP 代理 终端 Shell WSL PowerShell
 AI ChatGPT codex 使用量 ターミナル シェル WSL	AI ChatGPT codex 用量 终端 Shell WSL
 gh ログイン	gh 登录
-AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得	AI GitHub Slack gh slack-cli CLI 链接 浏览器 登录 获取
-AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web	AI Slack slack-cli CLI 链接 浏览器 登录 获取 Web
+AI GitHub gh CLI リンク ブラウザ ログイン 取得	AI GitHub gh CLI 链接 浏览器 登录 获取
 AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース	AI 技能 规则 SKILL.md 步骤 指示 前提 提示词 工作区
 AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース	AI bot 例行任务 定时 定期 每周 每天 每月 总结 报告 立即执行 工作区
 定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース	定时 定期 每周 每天 每月 报告 重复 日程 工作区
@@ -278,8 +275,7 @@ API 料金	API 费用
 決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する	在设定时间创建新任务，如有给 AI 的指示则由 AI 执行
 タスクを作ると、AI がリンクを読んでタイトルと説明を整える	创建任务后，AI 会读取链接并整理标题和说明
 タスクにコメントを書くと、AI が進捗・状態・期限を更新する	在任务中写评论后，AI 会更新进展、状态和截止日期
-gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む	用内置浏览器的登录状态读取 gh 和 Slack CLI 无法读取的 GitHub 和 Slack 链接
-Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む	不使用 Slack CLI，用内置浏览器的登录状态读取 Slack 链接
+gh で読めない GitHub のリンクを、アプリ内ブラウザのログインで読む	用内置浏览器的登录状态读取 gh 无法读取的 GitHub 链接
 AI のコマンドを動かすシェル	运行 AI 命令的 Shell
 ACP エージェントを起動する標準のシェル	启动 ACP 代理的默认 Shell
 使用量を読む codex を動かすシェル	运行 codex 读取用量的 Shell

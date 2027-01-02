@@ -117,8 +117,7 @@
       {"id": "AiAutonomy", "name": "自動の範囲", "look": "autonomy", "folds": true, "words": "AI 許可 確認 拒否 コマンド 権限"},
       {"id": "AiArrange", "name": "新しいタスクを整える", "look": "switch", "note": "リンクを読んでタイトルと説明を整える", "search": ["タスクを作ると、AI がリンクを読んでタイトルと説明を整える"]},
       {"id": "AiTrack", "name": "コメントから進捗を更新する", "look": "switch", "note": "状態と期限も更新", "search": ["タスクにコメントを書くと、AI が進捗・状態・期限を更新する"]},
-      {"id": "AiBrowserLinks", "name": "リンクのブラウザ取得", "look": "switch", "folds": true, "words": "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得", "note": "CLI で読めないリンクを、アプリ内ブラウザのログインで読む", "search": ["gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む"]},
-      {"id": "AiSlackBrowser", "name": "Slack をブラウザで読む", "look": "switch", "folds": true, "words": "AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web", "note": "アプリ内ブラウザのログインが必要", "search": ["Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む"]},
+      {"id": "AiBrowserLinks", "name": "リンクのブラウザ取得", "look": "switch", "folds": true, "words": "AI GitHub gh CLI リンク ブラウザ ログイン 取得", "note": "CLI で読めないリンクを、アプリ内ブラウザのログインで読む", "search": ["gh で読めない GitHub のリンクを、アプリ内ブラウザのログインで読む"]},
       {"id": "AiShell", "name": "AI のタブのシェル", "look": "shell", "folds": true, "words": "ターミナル シェル PC パソコン リモート", "phone": "シェル", "search": ["AI のコマンドを動かすシェル"]},
       {"id": "AiAcpShell", "name": "ACP のシェル", "look": "text", "folds": true, "words": "AI ACP エージェント ターミナル シェル WSL PowerShell", "phoneHidden": true, "search": ["ACP エージェントを起動する標準のシェル"]}
     ]},

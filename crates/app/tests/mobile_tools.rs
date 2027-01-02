@@ -65,10 +65,7 @@ const DONE_BY_ANOTHER_TOOL_ON_THE_PHONE: &[(&str, &str)] = &[
     ("run_agents", "run_shell"),
 ];
 
-const STILL_MISSING_ON_THE_PHONE: &[&str] = &[
-    "set_ai_settings.browser_links",
-    "set_ai_settings.slack_browser",
-];
+const STILL_MISSING_ON_THE_PHONE: &[&str] = &["set_ai_settings.browser_links"];
 
 fn args(schema: &Value) -> BTreeSet<String> {
     let fields = schema["properties"].as_object();

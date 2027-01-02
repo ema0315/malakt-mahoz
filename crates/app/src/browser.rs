@@ -6989,7 +6989,7 @@ async fn watch_reader(
             continue;
         }
         let settled = loaded.get_or_insert(Duration::ZERO);
-        if read.settle && *settled < READER_SETTLE {
+        if *settled < READER_SETTLE {
             *settled += READER_STEP;
             continue;
         }

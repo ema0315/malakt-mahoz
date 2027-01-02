@@ -94,12 +94,11 @@ pub const ARRANGE: Switch = Switch::kept("AiArrange", "ai.arrange", true);
 pub const TRACK: Switch = Switch::kept("AiTrack", "ai.track", true);
 pub const WATCH: Switch = Switch::kept("AiWatch", "ai.watch.enabled", true);
 pub const BROWSER_LINKS: Switch = Switch::kept("AiBrowserLinks", "ai.links.browser", false);
-pub const SLACK_BROWSER: Switch = Switch::kept("AiSlackBrowser", "ai.links.slack_browser", false);
 pub const AUTO_RUN: Switch = Switch::kept("AiAutoRun", "ai.auto_run", false);
 pub const CATCH_OS: Switch = Switch::marked("AiCatchOs", crate::catch::OS_SETTING);
 pub const CATCH_BROWSER: Switch = Switch::marked("AiCatchBrowser", crate::catch::BROWSER_SETTING);
 
-pub const SWITCHES: [Switch; 12] = [
+pub const SWITCHES: [Switch; 11] = [
     CARDS,
     FLOAT,
     OVERLAY,
@@ -108,7 +107,6 @@ pub const SWITCHES: [Switch; 12] = [
     TRACK,
     WATCH,
     BROWSER_LINKS,
-    SLACK_BROWSER,
     AUTO_RUN,
     CATCH_OS,
     CATCH_BROWSER,

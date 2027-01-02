@@ -404,7 +404,7 @@ fn the_ai_changes_its_own_settings(cx: &mut TestAppContext) {
 
     world.call(
         "set_ai_settings",
-        json!({"track": false, "arrange": false, "watch_minutes": 60, "slack_browser": true}),
+        json!({"track": false, "arrange": false, "watch_minutes": 60}),
         "うだこの書。",
     );
     say(
@@ -419,7 +419,6 @@ fn the_ai_changes_its_own_settings(cx: &mut TestAppContext) {
         assert!(!s.track);
         assert!(!s.arrange);
         assert_eq!(s.watch.minutes, 60);
-        assert!(s.slack_browser);
     });
 
     world.call(

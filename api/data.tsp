@@ -995,7 +995,7 @@ op set_done_notices(
 @inAppOnly
 op github_fetch(url: string): void;
 
-@doc("GitHub 以外の Git ホスティングのリンクと、Subversion の URL の中身を取ってくる。Git ホスティングは GitLab・Bitbucket・Codeberg を含む Gitea / Forgejo・Azure DevOps で、issue、マージリクエスト・プルリクエスト、作業項目、リポジトリ、ファイル、コミットを読む。ユーザーがログイン済みの glab、tea、az、svn の CLI か、Bitbucket では git の認証情報で読む。")
+@doc("GitHub 以外の Git ホスティングのリンクと、Subversion の URL の中身を取ってくる。Git ホスティングは GitLab・Bitbucket・Codeberg を含む Gitea / Forgejo・Azure DevOps で、issue、マージリクエスト・プルリクエスト、作業項目、リポジトリ、ファイル、コミットを読む。ユーザーがログイン済みの glab、tea、az、svn の CLI か、Bitbucket では公開の API で読む。")
 @inAppOnly
 op repo_fetch(url: string): void;
 

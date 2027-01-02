@@ -299,7 +299,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             fetched.lock().unwrap().push(url.to_owned());
             if let Some(path) = url.strip_prefix("https://api.bitbucket.org/2.0/repositories/ws/r/")
             {
-                if !headers.contains(&("authorization", "Basic azp0b2s=".into())) {
+                if !headers.is_empty() {
                     return Err("401 Unauthorized".into());
                 }
                 return Ok(match path {
@@ -419,9 +419,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 r#"[{"name":"cb","url":"https://codeberg.org","default":"false"}]"#,
                 Spec::default(),
             )),
-            forge::Service::Bitbucket => {
-                Some(forge_login.print("username=k\npassword=tok", Spec::default()))
-            }
             _ => None,
         }),
         forge_progress: Arc::new(move |link, login| {
@@ -1676,9 +1673,9 @@ fn other_git_host_links_are_fetched_with_their_own_login(cx: &mut TestAppContext
     ));
     let lines = read(cx, |s| s.shell.clone());
     assert!(lines.iter().all(|l| !l.text.contains("tok")));
-    assert!(lines.iter().any(|l| l
-        .text
-        .contains("git の認証情報で Bitbucket の API を読みます")));
+    assert!(lines
+        .iter()
+        .any(|l| l.text.contains("Bitbucket の公開の API を読みます")));
 }
 
 #[gpui_kit::test]
@@ -16649,26 +16646,23 @@ fn reveal_whole(
 }
 
 #[gpui_kit::test]
-fn the_switches_in_ai_settings_turn_arrange_links_and_slack_on_and_off(cx: &mut TestAppContext) {
+fn the_switches_in_ai_settings_turn_arrange_and_links_on_and_off(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     open_settings(cx, window, &pane);
-    let now = |cx: &mut TestAppContext| read(cx, |s| (s.arrange, s.browser_links, s.slack_browser));
-    let (arrange, links, slack) = now(cx);
+    let now = |cx: &mut TestAppContext| read(cx, |s| (s.arrange, s.browser_links));
+    let (arrange, links) = now(cx);
 
     reveal_whole(cx, window, "ai-chat", "ai-arrange");
     click(cx, window, "ai-arrange");
-    assert_eq!(now(cx), (!arrange, links, slack));
+    assert_eq!(now(cx), (!arrange, links));
     reveal_whole(cx, window, "ai-chat", "ai-browser-links");
     click(cx, window, "ai-browser-links");
-    assert_eq!(now(cx), (!arrange, !links, slack));
-    reveal_whole(cx, window, "ai-chat", "ai-slack-browser");
-    click(cx, window, "ai-slack-browser");
-    assert_eq!(now(cx), (!arrange, !links, !slack));
+    assert_eq!(now(cx), (!arrange, !links));
     reveal_whole(cx, window, "ai-chat", "ai-arrange");
     click(cx, window, "ai-arrange");
-    assert_eq!(now(cx), (arrange, !links, !slack));
+    assert_eq!(now(cx), (arrange, !links));
 }
 
 #[gpui_kit::test]
@@ -21127,13 +21121,7 @@ fn the_switches_of_the_ai_behavior_stay_flipped_after_a_restart(
     first: &mut TestAppContext,
     second: &mut TestAppContext,
 ) {
-    let ids = [
-        "ai-arrange",
-        "ai-track",
-        "ai-browser-links",
-        "ai-slack-browser",
-        "ai-auto",
-    ];
+    let ids = ["ai-arrange", "ai-track", "ai-browser-links", "ai-auto"];
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("q7xk2mvp.sqlite3");
     let launch = |cx: &mut TestAppContext| {

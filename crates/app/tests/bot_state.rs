@@ -8667,7 +8667,6 @@ fn switches_and_attachments_changed_in_another_process_reach_the_owner(cx: &mut 
             s.arrange,
             s.track,
             s.browser_links,
-            s.slack_browser,
             s.auto_run,
             s.chats_shown,
             s.effort,
@@ -8675,16 +8674,15 @@ fn switches_and_attachments_changed_in_another_process_reach_the_owner(cx: &mut 
     });
     let effort = malakt_ai::Effort::ALL
         .into_iter()
-        .find(|e| *e != before.6)
+        .find(|e| *e != before.5)
         .unwrap();
     child.update(|cx| {
         far.update(cx, |s, cx| {
             s.set_arrange(!before.0, cx);
             s.set_track(!before.1, cx);
             s.set_browser_links(!before.2, cx);
-            s.set_slack_browser(!before.3, cx);
-            s.set_auto_run(!before.4, cx);
-            s.set_chats_shown(!before.5, cx);
+            s.set_auto_run(!before.3, cx);
+            s.set_chats_shown(!before.4, cx);
             s.set_effort(effort, cx);
             s.attach_task("q7xk2mvp", "吾輩は猫である".into(), cx);
             s.attach_workspace("x4mq9tbn", "名前はまだ無い".into(), cx);
@@ -8698,7 +8696,6 @@ fn switches_and_attachments_changed_in_another_process_reach_the_owner(cx: &mut 
             s.arrange,
             s.track,
             s.browser_links,
-            s.slack_browser,
             s.auto_run,
             s.chats_shown,
             s.effort,
@@ -8706,7 +8703,7 @@ fn switches_and_attachments_changed_in_another_process_reach_the_owner(cx: &mut 
     });
     assert_eq!(
         after,
-        (!before.0, !before.1, !before.2, !before.3, !before.4, !before.5, effort)
+        (!before.0, !before.1, !before.2, !before.3, !before.4, effort)
     );
     let attached = read(cx, |s| {
         (
@@ -14112,30 +14109,25 @@ fn a_bot_in_a_pane_changes_only_the_asked_app_settings(cx: &mut TestAppContext) 
                 ..s.watch.clone()
             };
             s.set_watch(watch, cx);
-            s.set_slack_browser(true, cx);
         })
     });
     cx.run_until_parked();
-    let args = json!({"watch_enabled": true, "watch_minutes": 180, "slack_browser": false});
+    let args = json!({"watch_enabled": true, "watch_minutes": 180});
     let told =
         cx.update(|cx| guest.update(cx, |s, cx| s.run_setting_tool("set_ai_settings", &args, cx)));
     cx.run_until_parked();
     let told: Value = serde_json::from_str(&told.unwrap()).unwrap();
     assert_eq!(told["watch_instruction"], "吾輩は猫である");
-    let (watch, slack) = read(cx, |s| (s.watch.clone(), s.slack_browser));
+    let watch = read(cx, |s| s.watch.clone());
     assert_eq!(watch.instruction, "吾輩は猫である");
-    assert_eq!((watch.enabled, watch.minutes, slack), (true, 180, false));
+    assert_eq!((watch.enabled, watch.minutes), (true, 180));
     for (key, value) in [
         ("ai.watch.instruction", "吾輩は猫である"),
         ("ai.watch.minutes", "180"),
-        ("ai.links.slack_browser", "0"),
     ] {
         let saved = store(cx, |s| s.setting(key).unwrap());
         assert_eq!(saved.as_deref(), Some(value), "{key}");
     }
-    cx.update(|cx| owner.update(cx, |s, cx| s.set_slack_browser(true, cx)));
-    cx.run_until_parked();
-    assert!(cx.update(|cx| guest.read(cx).slack_browser));
 }
 
 fn keeps_services_without_settings_below_and_opens_their_settings_here(

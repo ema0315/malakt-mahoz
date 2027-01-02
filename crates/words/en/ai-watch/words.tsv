@@ -2,17 +2,13 @@
 AI の答え「{said}」に合うアイコンがありません	No icon matches the AI's answer "{said}"
 CLI の変更をアーティファクトに取り込む	Import CLI changes into artifacts
 CLI の変更をアーティファクトに取り込む: {count} 件	Import CLI changes into {count} {count|artifact|artifacts}
-GitHub ではないページに移りました: {url}	Moved to a page that isn't on GitHub: {url}
-GitHub にページがありませんでした: {url}	The page wasn't found on GitHub: {url}
 PR を作った時刻（createdAt）がありません	The PR has no creation time (createdAt)
 SVG を読めませんでした。{error}	Couldn't read the SVG. {error}
 Slack CLI が失敗しました（終了コード {code}）: {output}	The Slack CLI failed (exit code {code}): {output}
 Slack CLI を起動できませんでした: {e}	Couldn't start the Slack CLI: {e}
 Slack CLI（slack-cli）が見つかりませんでした	The Slack CLI (slack-cli) wasn't found
 Slack が読み取りを断りました	Slack refused the read
-Slack ではないページに移りました	Moved to a page that isn't on Slack
 Slack にサインインし直してください	Sign in to Slack again
-Slack に接続できませんでした	Couldn't connect to Slack
 Slack のチャンネルが見つかりません	The Slack channel wasn't found
 Slack のチャンネルに参加していません	Not a member of the Slack channel
 Slack のトークンにメッセージを読む権限がありません	The Slack token doesn't have permission to read messages
@@ -20,8 +16,6 @@ Slack のメッセージが空でした	The Slack message was empty
 Slack のメッセージが見つかりません	The Slack message wasn't found
 Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確認してください	Couldn't read the names of the Slack assignees ({names}). Check that the token has the users:read scope
 Slack の読み取りが多すぎて断られました	Slack refused because there were too many reads
-Slack の返事を読めませんでした	Couldn't read the response from Slack
-Slack を読むスクリプトが失敗しました	The script that reads Slack failed
 Slack リストを読めませんでした	Couldn't read the Slack list
 Subversion のリンクは定期チェックで見ません	Subversion links aren't checked automatically
 args はオブジェクトにしてください	args must be an object
@@ -71,8 +65,6 @@ url が必要です	url is required
 ここには、表示の上で書き換えられる文がありません	Nothing here can be edited in place
 この p12 の暗号の形式は読めません	The encryption format of this p12 isn't supported
 この名前のファイルは取り込めません: {path}	Files with this name can't be imported: {path}
-アプリ内ブラウザで Slack にログインしてください	Sign in to Slack in the in-app browser
-アプリ内ブラウザで {name} にログインしていません	Not signed in to {name} in the in-app browser
 アーティファクト {id} は、この会話で書き出していません	Artifact {id} wasn't exported in this chat
 アーティファクトが見つかりません	Artifact not found
 クリップボードは読めません	The clipboard can't be read

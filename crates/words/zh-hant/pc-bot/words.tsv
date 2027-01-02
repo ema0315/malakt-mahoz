@@ -139,9 +139,7 @@ command が必要です	需要 command
 GitHub のリンクとして読めません: {url}	無法識別為 GitHub 連結：{url}
 GitLab・Bitbucket・Gitea / Forgejo・Azure DevOps・Subversion のリンクとして読めません: {url}	無法識別為 GitLab、Bitbucket、Gitea / Forgejo、Azure DevOps 或 Subversion 連結：{url}
 {failed}\nアプリ内ブラウザでも読めませんでした: {e}	{failed}\n內建瀏覽器也無法讀取：{e}
-アプリ内ブラウザで Slack を開けませんでした	無法在內建瀏覽器中開啟 Slack
-git の認証情報で {service} の API を読みます	使用 git 憑據讀取 {service} 的 API
-git の認証情報がないので、{service} の公開の API を読みます	沒有 git 憑據，讀取 {service} 的公開 API
+{service} の公開の API を読みます	正在讀取 {service} 的公開 API
 {cli} コマンドが見つかりませんでした	找不到 {cli} 命令
 {server} に tea でログインしていないので、公開の API を読みます	tea 未登入 {server}，讀取公開 API
 {cli} コマンドがないので、公開の API を読みます	沒有 {cli} 命令，讀取公開 API
