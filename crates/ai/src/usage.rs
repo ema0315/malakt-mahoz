@@ -321,6 +321,12 @@ impl Reading {
     }
 
     pub fn show(&self, gauge: &mut crate::gauge::Gauge, now: Instant) {
+        let expires = self
+            .meter
+            .as_ref()
+            .and_then(|meter| meter.valid_until)
+            .and_then(|at| u64::try_from(at - crate::gauge::now_unix()).ok())
+            .filter(|left| *left > 0);
         if self.expired() {
             gauge.meter = None;
             gauge.fault = Some(unavailable());
@@ -330,8 +336,10 @@ impl Reading {
         }
         gauge.note = self.note.clone();
         gauge.loading |= self.loading || self.at.is_none();
-        let due = self.due.map(|due| due.saturating_duration_since(now));
-        gauge.again = due.map(|left| left.as_secs() + 1);
+        let due = self
+            .due
+            .map(|due| due.saturating_duration_since(now).as_secs() + 1);
+        gauge.again = due.into_iter().chain(expires).min();
     }
 }
 
@@ -1011,6 +1019,27 @@ mod tests {
         assert_eq!(gauge.fault.as_deref(), Some("q7xk2mvp"));
         assert_eq!(gauge.note.as_deref(), Some("k3vn8rtc"));
         assert_eq!(gauge.again, Some(GAP.as_secs() + 1));
+    }
+
+    #[test]
+    fn a_meter_that_expires_is_asked_again_when_it_does() {
+        let now = Instant::now();
+        let until = |left: i64| Meter {
+            valid_until: Some(crate::gauge::now_unix() + left),
+            ..empty()
+        };
+        let shown = |reading: &Reading| {
+            let mut gauge = crate::gauge::Gauge::of(Provider::Local);
+            reading.show(&mut gauge, now);
+            gauge.again
+        };
+        let mut reading = Reading::default();
+        reading.took(Plan::ClaudeCode, Ok(until(30)), now);
+        assert!(shown(&reading).is_some_and(|secs| (28..=30).contains(&secs)));
+        reading.used(now);
+        assert!(shown(&reading).is_some_and(|secs| secs <= 30));
+        reading.took(Plan::ClaudeCode, Ok(until(3600)), now);
+        assert_eq!(shown(&reading), Some(GAP.as_secs() + 1));
     }
 
     #[test]
