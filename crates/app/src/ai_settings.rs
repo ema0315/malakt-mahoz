@@ -1199,10 +1199,6 @@ impl AiSettings {
         let error = error.clone();
         let id =
             move |chatgpt: &'static str, build: &'static str| if grok { build } else { chatgpt };
-        let plan_note = match grok {
-            true => say!("Grok Build のプランを使用中"),
-            false => say!("ChatGPT のプランを使用中"),
-        };
         let go_on = match grok {
             true => say!("Grok Build で続ける"),
             false => say!("ChatGPT で続ける"),
@@ -1265,7 +1261,15 @@ impl AiSettings {
                         )
                         .child(div().text_sm().child(masked.clone()))
                         .tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(plan_note).build(window, cx)
+                            match grok {
+                                true => gpui_kit::component::tooltip::Tooltip::new(say!(
+                                    "Grok Build のプランを使用中"
+                                )),
+                                false => gpui_kit::component::tooltip::Tooltip::new(say!(
+                                    "ChatGPT のプランを使用中"
+                                )),
+                            }
+                            .build(window, cx)
                         })
                         .test_support(),
                 )

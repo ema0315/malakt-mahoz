@@ -136,6 +136,7 @@ const GIVEN_BY_THE_OS_OF_THE_PHONE: &[&str] = &[
 
 const TOLD_BY_HOVERING_ON_THE_PC: &[&str] = &[
     "ChatGPT のプランを使用中",
+    "Grok Build のプランを使用中",
     "次に実行する日時",
     "次に作る日時",
     "次の回",
