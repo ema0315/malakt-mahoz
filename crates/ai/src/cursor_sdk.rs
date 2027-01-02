@@ -214,7 +214,7 @@ impl Installed {
         }
         let broke = |e: std::io::Error| {
             Failed::Refused(crate::fault(
-                &say!("Grok Build の SDK を入れられませんでした。"),
+                say!("Grok Build の SDK を入れられませんでした。"),
                 e,
             ))
         };
@@ -252,7 +252,7 @@ impl Node for Installed {
         }
         let gone = |e: std::io::Error| {
             Failed::Refused(crate::fault(
-                &say!("Grok Build の SDK を起動できませんでした。"),
+                say!("Grok Build の SDK を起動できませんでした。"),
                 e,
             ))
         };
