@@ -46,7 +46,7 @@ const ENV_COMMAND: &str = "MALAKT_MAHOZ_COMMAND";
 
 pub const WSL_STARTED: &str = "malakt-mahoz:wsl-started";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Shell {
     PowerShell { program: String, legacy: bool },
     Cmd,

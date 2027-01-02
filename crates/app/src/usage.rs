@@ -22,6 +22,7 @@ use malakt_ai::gauge::{
 };
 use malakt_ai::keys::{self, Source};
 use malakt_ai::provider::Access;
+use malakt_ai::shell::Shell;
 pub use malakt_ai::usage::asks_usage;
 use malakt_ai::usage::{self as meter, How, Meter, Reading, TalkFn, Tokens};
 pub use malakt_ai::usage::{GAP, SETTLE};
@@ -51,6 +52,12 @@ const ASK_USED: &str = "used";
 const ASK_RETRY: &str = "retry";
 const ASK_OPENED: &str = "opened";
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Slot {
+    plan: Plan,
+    shell: Option<Shell>,
+}
+
 #[derive(Default)]
 struct Fetch {
     reading: Reading,
@@ -61,13 +68,13 @@ struct Fetch {
 pub struct Usage {
     config: AiConfig,
     talk: Arc<TalkFn>,
-    meters: HashMap<Plan, Fetch>,
+    meters: HashMap<Slot, Fetch>,
+    latest: HashMap<Plan, Slot>,
     rows: HashMap<&'static str, Result<Vec<UsageRow>, SharedString>>,
     prices: PriceList,
     codex_profile: Option<String>,
-    acp_shell: Option<malakt_ai::shell::Shell>,
+    acp_shell: Option<Shell>,
     _codex_watch: Option<Subscription>,
-    agent_profiles: HashMap<Plan, Option<String>>,
     run: Arc<RunFn>,
     quota: Arc<QuotaFn>,
     help: Option<Plan>,
@@ -93,11 +100,11 @@ pub fn init(config: AiConfig, cx: &mut App) {
         config,
         talk: Arc::new(meter::talk),
         meters: HashMap::new(),
+        latest: HashMap::new(),
         rows: HashMap::new(),
         prices: PriceList::default(),
         codex_profile: None,
         acp_shell: None,
-        agent_profiles: HashMap::new(),
         run: Arc::new(meter::run_in),
         quota: Arc::new(malakt_ai::acp::ask_quota),
         _codex_watch: None,
@@ -133,8 +140,12 @@ pub fn init(config: AiConfig, cx: &mut App) {
                 Ok(meter) => Ok(meter),
                 Err(_) => Err(body["error"].as_str().unwrap_or_default().to_owned()),
             };
+            let slot = Slot {
+                plan,
+                shell: noted_shell(&body),
+            };
             shared(cx).update(cx, |usage, cx| {
-                usage.took(plan, read);
+                usage.took(slot, read);
                 cx.notify();
             });
         },
@@ -150,25 +161,46 @@ pub fn init(config: AiConfig, cx: &mut App) {
                 return;
             }
             let ask = body["ask"].as_str().unwrap_or_default().to_owned();
-            let profile = body["profile"].as_str().map(str::to_owned);
-            shared(cx).update(cx, |usage, cx| {
-                if plan.runs_agent() {
-                    usage.agent_profiles.insert(plan, profile);
-                }
-                match ask.as_str() {
-                    ASK_USED => usage.soon(plan, cx),
-                    ASK_RETRY => usage.retry(Billing::Plan(plan), cx),
-                    _ => {
-                        usage.opened(Billing::Plan(plan), cx);
-                        if !usage.meter_loading(plan) {
-                            usage.tell(plan, Some(from), cx);
-                        }
+            let slot = Slot {
+                plan,
+                shell: noted_shell(&body),
+            };
+            shared(cx).update(cx, |usage, cx| match ask.as_str() {
+                ASK_USED => usage.soon(slot, cx),
+                ASK_RETRY => usage.retry_at(Billing::Plan(plan), Some(slot), cx),
+                _ => {
+                    usage.open_at(Billing::Plan(plan), Some(slot.clone()), cx);
+                    if !usage.loading_at(&slot) {
+                        usage.tell(&slot, Some(from), cx);
                     }
                 }
             });
         },
         cx,
     );
+}
+
+fn noted_shell(body: &Value) -> Option<Shell> {
+    serde_json::from_value(body["shell"].clone()).ok().flatten()
+}
+
+fn slot_of(plan: Plan, runs: Option<&str>, cx: &App) -> Slot {
+    Slot {
+        plan,
+        shell: plan
+            .runs_agent()
+            .then(|| crate::term::agent_shell(runs, cx)),
+    }
+}
+
+fn slot_for(billing: Billing, agent: Option<&AgentShell>, cx: &App) -> Option<Slot> {
+    match billing {
+        Billing::Plan(plan) => {
+            let runs = agent.and_then(|agent| agent.runs.as_deref());
+            Some(slot_of(plan, runs, cx))
+        }
+        Billing::Api(_) | Billing::Free => None,
+    }
 }
 
 pub fn start(cx: &mut App) {
@@ -191,7 +223,8 @@ pub fn start(cx: &mut App) {
             }));
         }
         for plan in plans {
-            usage.ensure(Billing::Plan(plan), cx);
+            let slot = slot_of(plan, None, cx);
+            usage.ensure(Billing::Plan(plan), Some(slot), cx);
         }
     });
 }
@@ -273,13 +306,13 @@ pub fn claude_quota_on(cx: &App) -> bool {
     CLAUDE_QUOTA.read(store).unwrap_or(false)
 }
 
-pub fn heard(status: &Value, cx: &mut App) {
+pub fn heard(status: &Value, shell: &Shell, cx: &mut App) {
     if !claude_quota_on(cx) {
         return;
     }
     if let Some(usage) = present(cx) {
         usage.update(cx, |usage, cx| {
-            usage.heard(status);
+            usage.heard(status, shell);
             cx.notify();
         });
     }
@@ -287,7 +320,19 @@ pub fn heard(status: &Value, cx: &mut App) {
 
 pub fn used(plan: Plan, cx: &mut App) {
     if let Some(usage) = present(cx) {
-        usage.update(cx, |usage, cx| usage.soon(plan, cx));
+        let latest = usage.read(cx).latest.get(&plan).cloned();
+        let slot = latest.unwrap_or_else(|| slot_of(plan, None, cx));
+        usage.update(cx, |usage, cx| usage.soon(slot, cx));
+    }
+}
+
+pub fn used_in(plan: Plan, shell: &Shell, cx: &mut App) {
+    if let Some(usage) = present(cx) {
+        let slot = Slot {
+            plan,
+            shell: plan.runs_agent().then(|| shell.clone()),
+        };
+        usage.update(cx, |usage, cx| usage.soon(slot, cx));
     }
 }
 
@@ -296,15 +341,28 @@ impl Usage {
         self.config.files.join(PRICES_FILE)
     }
 
+    fn latest_of(&self, plan: Plan) -> Slot {
+        let none = Slot { plan, shell: None };
+        self.latest.get(&plan).cloned().unwrap_or(none)
+    }
+
     pub fn meter(&self, plan: Plan) -> Option<&Meter> {
+        self.meter_at(&self.latest_of(plan))
+    }
+
+    fn meter_at(&self, slot: &Slot) -> Option<&Meter> {
         self.meters
-            .get(&plan)
+            .get(slot)
             .filter(|f| !f.reading.expired())
             .and_then(|f| f.reading.meter.as_ref())
     }
 
     pub fn meter_error(&self, plan: Plan) -> Option<SharedString> {
-        let reading = &self.meters.get(&plan)?.reading;
+        self.error_at(&self.latest_of(plan))
+    }
+
+    fn error_at(&self, slot: &Slot) -> Option<SharedString> {
+        let reading = &self.meters.get(slot)?.reading;
         if reading.expired() {
             return Some(meter::unavailable().into());
         }
@@ -312,12 +370,20 @@ impl Usage {
     }
 
     pub fn meter_error_note(&self, plan: Plan) -> Option<SharedString> {
-        let reading = &self.meters.get(&plan)?.reading;
+        self.note_at(&self.latest_of(plan))
+    }
+
+    fn note_at(&self, slot: &Slot) -> Option<SharedString> {
+        let reading = &self.meters.get(slot)?.reading;
         reading.note.clone().map(Into::into)
     }
 
     pub fn meter_loading(&self, plan: Plan) -> bool {
-        self.meters.get(&plan).is_some_and(|f| f.reading.loading)
+        self.loading_at(&self.latest_of(plan))
+    }
+
+    fn loading_at(&self, slot: &Slot) -> bool {
+        self.meters.get(slot).is_some_and(|f| f.reading.loading)
     }
 
     fn reload(&mut self, service: &'static str, how: How, cx: &mut Context<Self>) {
@@ -344,16 +410,17 @@ impl Usage {
         Ok(self.prices.session(&rows))
     }
 
-    fn wants(&self, plan: Plan, how: How) -> bool {
-        let reading = self.meters.get(&plan).map(|f| &f.reading);
+    fn wants(&self, slot: &Slot, how: How) -> bool {
+        let reading = self.meters.get(slot).map(|f| &f.reading);
         reading.is_none_or(|reading| reading.wants(how, Instant::now()))
     }
 
-    fn ensure(&mut self, billing: Billing, cx: &mut Context<Self>) {
+    fn ensure(&mut self, billing: Billing, slot: Option<Slot>, cx: &mut Context<Self>) {
         match billing {
             Billing::Plan(plan) => {
-                if self.wants(plan, How::See) {
-                    self.read(plan, ASK_OPENED, Duration::ZERO, cx);
+                let slot = slot.unwrap_or_else(|| self.latest_of(plan));
+                if self.wants(&slot, How::See) {
+                    self.read(slot, ASK_OPENED, Duration::ZERO, cx);
                 }
             }
             Billing::Api(service) => {
@@ -367,10 +434,15 @@ impl Usage {
     }
 
     pub fn opened(&mut self, billing: Billing, cx: &mut Context<Self>) {
+        self.open_at(billing, None, cx);
+    }
+
+    fn open_at(&mut self, billing: Billing, slot: Option<Slot>, cx: &mut Context<Self>) {
         match billing {
             Billing::Plan(plan) => {
-                if self.wants(plan, How::Open) {
-                    self.read(plan, ASK_OPENED, Duration::ZERO, cx);
+                let slot = slot.unwrap_or_else(|| self.latest_of(plan));
+                if self.wants(&slot, How::Open) {
+                    self.read(slot, ASK_OPENED, Duration::ZERO, cx);
                 }
             }
             Billing::Api(service) => {
@@ -388,8 +460,15 @@ impl Usage {
     }
 
     pub fn retry(&mut self, billing: Billing, cx: &mut Context<Self>) {
+        self.retry_at(billing, None, cx);
+    }
+
+    fn retry_at(&mut self, billing: Billing, slot: Option<Slot>, cx: &mut Context<Self>) {
         match billing {
-            Billing::Plan(plan) => self.read(plan, ASK_RETRY, RETRY_SHOWN, cx),
+            Billing::Plan(plan) => {
+                let slot = slot.unwrap_or_else(|| self.latest_of(plan));
+                self.read(slot, ASK_RETRY, RETRY_SHOWN, cx)
+            }
             Billing::Api(service) => {
                 self.reload(service, How::Retry, cx);
                 cx.notify();
@@ -398,51 +477,47 @@ impl Usage {
         }
     }
 
-    fn asks(&self, plan: Plan, ask: &str, cx: &mut Context<Self>) -> bool {
+    fn asks(&self, slot: &Slot, ask: &str, cx: &mut Context<Self>) -> bool {
         crate::ipc::is_child(cx)
             && crate::ipc::send_note(
                 None,
                 ASK_NOTE,
                 serde_json::json!({
-                    "plan": plan.name(),
+                    "plan": slot.plan.name(),
                     "ask": ask,
-                    "profile": self.agent_profiles.get(&plan).cloned().flatten(),
+                    "shell": slot.shell,
                 }),
                 cx,
             )
     }
 
-    fn read(&mut self, plan: Plan, ask: &str, shown: Duration, cx: &mut Context<Self>) {
-        if self.asks(plan, ask, cx) {
-            self.meters.entry(plan).or_default().reading.loading = true;
+    fn read(&mut self, slot: Slot, ask: &str, shown: Duration, cx: &mut Context<Self>) {
+        self.latest.insert(slot.plan, slot.clone());
+        if self.asks(&slot, ask, cx) {
+            self.meters.entry(slot).or_default().reading.loading = true;
             cx.notify();
         } else {
-            self.fetch(plan, shown, cx);
+            self.fetch(slot, shown, cx);
         }
     }
 
-    fn tell(&self, plan: Plan, to: Option<u64>, cx: &mut Context<Self>) {
-        let Some(Fetch { reading, .. }) = self.meters.get(&plan) else {
+    fn tell(&self, slot: &Slot, to: Option<u64>, cx: &mut Context<Self>) {
+        let Some(Fetch { reading, .. }) = self.meters.get(slot) else {
             return;
         };
         let told = match (&reading.fault, &reading.meter) {
             (Some(error), _) => serde_json::json!({
-                "plan": plan.name(),
+                "plan": slot.plan.name(),
+                "shell": slot.shell,
                 "error": malakt_ai::fault(error, reading.note.as_deref().unwrap_or_default()),
             }),
-            (None, meter) => serde_json::json!({ "plan": plan.name(), "meter": meter }),
+            (None, meter) => serde_json::json!({
+                "plan": slot.plan.name(),
+                "shell": slot.shell,
+                "meter": meter,
+            }),
         };
         crate::ipc::send_note(to, METER_NOTE, told, cx);
-    }
-
-    fn use_profile(&mut self, plan: Plan, profile: Option<String>, cx: &mut Context<Self>) {
-        if self.agent_profiles.get(&plan) == Some(&profile) {
-            return;
-        }
-        let known = self.agent_profiles.insert(plan, profile).is_some();
-        if known && self.meters.contains_key(&plan) {
-            self.read(plan, ASK_OPENED, Duration::ZERO, cx);
-        }
     }
 
     fn follow_codex_shell(&mut self, wanted: Option<String>, cx: &mut Context<Self>) {
@@ -450,71 +525,71 @@ impl Usage {
             return;
         }
         self.codex_profile = wanted;
-        if self.meters.contains_key(&Plan::ChatGpt) && !crate::ipc::is_child(cx) {
-            self.fetch(Plan::ChatGpt, Duration::ZERO, cx);
+        let slot = Slot {
+            plan: Plan::ChatGpt,
+            shell: None,
+        };
+        if self.meters.contains_key(&slot) && !crate::ipc::is_child(cx) {
+            self.fetch(slot, Duration::ZERO, cx);
         }
     }
 
-    fn follow_acp_shell(&mut self, standard: malakt_ai::shell::Shell, cx: &mut Context<Self>) {
+    fn follow_acp_shell(&mut self, standard: Shell, cx: &mut Context<Self>) {
         if self.acp_shell.as_ref() == Some(&standard) {
             return;
         }
         self.acp_shell = Some(standard);
-        if crate::ipc::is_child(cx) {
-            return;
-        }
-        let moved: Vec<Plan> = self
-            .agent_profiles
-            .iter()
-            .filter(|(plan, profile)| profile.is_none() && self.meters.contains_key(plan))
-            .map(|(plan, _)| *plan)
-            .collect();
-        for plan in moved {
-            self.fetch(plan, Duration::ZERO, cx);
-        }
+        cx.notify();
     }
 
-    fn heard(&mut self, status: &Value) {
+    fn heard(&mut self, status: &Value, shell: &Shell) {
         let Ok(meter) = meter::quota_meter(status, now_unix()) else {
             return;
         };
-        let reading = &mut self.meters.entry(Plan::ClaudeCode).or_default().reading;
+        let slot = Slot {
+            plan: Plan::ClaudeCode,
+            shell: Some(shell.clone()),
+        };
+        self.latest.insert(slot.plan, slot.clone());
+        let reading = &mut self.meters.entry(slot).or_default().reading;
         (reading.meter, reading.fault, reading.note) = (Some(meter), None, None);
         reading.at = Some(Instant::now());
     }
 
-    fn took(&mut self, plan: Plan, read: Result<Meter, String>) {
+    fn took(&mut self, slot: Slot, read: Result<Meter, String>) {
         let read = read.map_err(|e| {
             let note = malakt_ai::shell::wsl_refusal_note_in(&e);
             (malakt_ai::brief(&e).to_owned(), note.map(|n| n.to_owned()))
         });
-        let entry = self.meters.entry(plan).or_default();
+        let plan = slot.plan;
+        let entry = self.meters.entry(slot).or_default();
         entry.reading.took(plan, read, Instant::now());
     }
 
-    fn soon(&mut self, plan: Plan, cx: &mut Context<Self>) {
-        if self.asks(plan, ASK_USED, cx) {
+    fn soon(&mut self, slot: Slot, cx: &mut Context<Self>) {
+        if self.asks(&slot, ASK_USED, cx) {
             return;
         }
-        let entry = self.meters.entry(plan).or_default();
+        let entry = self.meters.entry(slot.clone()).or_default();
         let Some(wait) = entry.reading.used(Instant::now()) else {
             return;
         };
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |usage, cx| {
-                if let Some(entry) = usage.meters.get_mut(&plan) {
+                if let Some(entry) = usage.meters.get_mut(&slot) {
                     entry.reading.due = None;
                     entry.later = None;
                 }
-                usage.fetch(plan, Duration::ZERO, cx);
+                usage.fetch(slot, Duration::ZERO, cx);
             });
         });
         entry.later = Some(task);
     }
 
-    fn fetch(&mut self, plan: Plan, shown: Duration, cx: &mut Context<Self>) {
-        if !self.meters.entry(plan).or_default().reading.begin() {
+    fn fetch(&mut self, slot: Slot, shown: Duration, cx: &mut Context<Self>) {
+        let plan = slot.plan;
+        if !self.meters.entry(slot.clone()).or_default().reading.begin() {
             return;
         }
         cx.notify();
@@ -522,20 +597,16 @@ impl Usage {
         let run = self.run.clone();
         let filed = self
             .meters
-            .get_mut(&plan)
+            .get_mut(&slot)
             .is_some_and(|entry| std::mem::take(&mut entry.filed));
         let quota = claude_quota_on(cx).then(|| match filed {
-            true => {
-                Arc::new(|_: &malakt_ai::shell::Shell| Err(meter::unavailable())) as Arc<QuotaFn>
-            }
+            true => Arc::new(|_: &Shell| Err(meter::unavailable())) as Arc<QuotaFn>,
             false => self.quota.clone(),
         });
-        let shell = if plan.runs_agent() {
-            let profile = self.agent_profiles.get(&plan).cloned().flatten();
-            crate::term::agent_shell(profile.as_deref(), cx)
-        } else {
-            crate::term::usage_shell(cx)
-        };
+        let shell = slot
+            .shell
+            .clone()
+            .unwrap_or_else(|| crate::term::usage_shell(cx));
         cx.spawn(async move |this, cx| {
             let shown = cx.background_executor().timer(shown);
             let read =
@@ -546,26 +617,27 @@ impl Usage {
                     .await;
             shown.await;
             let _ = this.update(cx, |usage, cx| {
-                usage.took(plan, read);
-                usage.tell(plan, None, cx);
-                if let Some(until) = usage.meter(plan).and_then(|m| m.valid_until) {
+                usage.took(slot.clone(), read);
+                usage.tell(&slot, None, cx);
+                if let Some(until) = usage.meter_at(&slot).and_then(|m| m.valid_until) {
                     let wait = Duration::from_secs((until - now_unix()).max(1) as u64);
+                    let slot = slot.clone();
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(wait).await;
                         let _ = this.update(cx, |usage, cx| {
-                            if usage.wants(plan, How::See) {
+                            if usage.wants(&slot, How::See) {
                                 if wait <= GAP {
-                                    usage.meters.entry(plan).or_default().filed = true;
+                                    usage.meters.entry(slot.clone()).or_default().filed = true;
                                 }
-                                usage.fetch(plan, Duration::ZERO, cx);
+                                usage.fetch(slot, Duration::ZERO, cx);
                             }
                         });
                     })
                     .detach();
                 }
-                let entry = usage.meters.entry(plan).or_default();
+                let entry = usage.meters.entry(slot.clone()).or_default();
                 if std::mem::take(&mut entry.reading.again) {
-                    usage.fetch(plan, Duration::ZERO, cx);
+                    usage.fetch(slot, Duration::ZERO, cx);
                 }
                 cx.notify();
             });
@@ -902,17 +974,6 @@ fn context_gauge(context: &ContextSize, cx: &App) -> Div {
         )
 }
 
-fn follow_agent(usage: &Entity<Usage>, billing: Billing, agent: Option<&AgentShell>, cx: &mut App) {
-    let (Billing::Plan(plan), Some(agent)) = (billing, agent) else {
-        return;
-    };
-    let moved = plan.runs_agent() && usage.read(cx).agent_profiles.get(&plan) != Some(&agent.runs);
-    if moved {
-        let (usage, profile) = (usage.clone(), agent.runs.clone());
-        cx.defer(move |cx| usage.update(cx, |u, cx| u.use_profile(plan, profile, cx)));
-    }
-}
-
 #[derive(Clone)]
 pub struct Watched {
     pub provider: Provider,
@@ -951,13 +1012,13 @@ impl Watched {
         let (Some(usage), billing) = (present(cx), self.billing()) else {
             return;
         };
-        follow_agent(&usage, billing, self.agent.as_ref(), cx);
+        let slot = slot_for(billing, self.agent.as_ref(), cx);
         let how = how.to_owned();
         cx.defer(move |cx| {
             usage.update(cx, |usage, cx| match how.as_str() {
-                "open" => usage.opened(billing, cx),
-                "retry" => usage.retry(billing, cx),
-                _ => usage.ensure(billing, cx),
+                "open" => usage.open_at(billing, slot, cx),
+                "retry" => usage.retry_at(billing, slot, cx),
+                _ => usage.ensure(billing, slot, cx),
             });
         });
     }
@@ -976,7 +1037,8 @@ impl Watched {
         let usage = usage.read(cx);
         match self.billing() {
             Billing::Plan(plan) => {
-                let Some(fetch) = usage.meters.get(&plan) else {
+                let runs = self.agent.as_ref().and_then(|agent| agent.runs.as_deref());
+                let Some(fetch) = usage.meters.get(&slot_of(plan, runs, cx)) else {
                     gauge.loading = true;
                     return gauge;
                 };
@@ -1017,18 +1079,19 @@ pub fn pill(
         return context.map(|context| context_pill(context, agent, talk, cx));
     }
     let usage = present(cx)?;
-    follow_agent(&usage, billing, agent.as_ref(), cx);
-    let started = usage.read(cx).started(billing);
+    let slot = slot_for(billing, agent.as_ref(), cx);
+    let started = usage.read(cx).started(billing, slot.as_ref());
     if !started {
         cx.defer({
-            let usage = usage.clone();
-            move |cx| usage.update(cx, |u, cx| u.ensure(billing, cx))
+            let (usage, slot) = (usage.clone(), slot.clone());
+            move |cx| usage.update(cx, |u, cx| u.ensure(billing, slot, cx))
         });
     }
     let shown = usage.read(cx);
     let (face, label): (AnyElement, String) = match billing {
         Billing::Plan(plan) => {
-            let meter = shown.meter(plan);
+            let slot = slot_of(plan, agent.as_ref().and_then(|a| a.runs.as_deref()), cx);
+            let meter = shown.meter_at(&slot);
             let percent = meter.map_or(0., Meter::peak);
             let left = left_text(percent);
             let drawn = if words {
@@ -1052,7 +1115,7 @@ pub fn pill(
                                 .map_or_else(|| say!("使用量").to_string(), |c| c.text()),
                         )
                     } else if meter.is_none() && plan.needs_official_usage() {
-                        d.child(match shown.meter_error(plan) {
+                        d.child(match shown.error_at(&slot) {
                             Some(e) if e == SharedString::from(meter::unset()) => meter::unset(),
                             Some(_) => meter::unavailable(),
                             None => "…".into(),
@@ -1081,6 +1144,7 @@ pub fn pill(
     let opened = usage.downgrade();
     let shown_context = context.clone();
     let shown_conversation = conversation.clone();
+    let (shown_slot, opened_slot) = (slot.clone(), slot);
     Some(
         div()
             .id("ai-usage-hover")
@@ -1088,8 +1152,9 @@ pub fn pill(
             .tooltip(move |window, cx| {
                 let context = shown_context.clone();
                 let conversation = shown_conversation.clone();
+                let slot = shown_slot.clone();
                 gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
-                    tip(billing, &conversation, context.clone(), cx)
+                    tip(billing, slot.as_ref(), &conversation, context.clone(), cx)
                 })
                 .build(window, cx)
             })
@@ -1102,7 +1167,7 @@ pub fn pill(
                         if *open {
                             let _ = opened.update(cx, |u, cx| {
                                 u.help = None;
-                                u.opened(billing, cx)
+                                u.open_at(billing, opened_slot.clone(), cx)
                             });
                         }
                     })
@@ -1139,12 +1204,13 @@ pub fn pill(
 
 fn tip_lines(
     billing: Billing,
+    slot: Option<&Slot>,
     conversation: &str,
     usage: &Usage,
     cx: &App,
 ) -> Vec<(String, Option<String>)> {
     match billing {
-        Billing::Plan(plan) => match usage.meter(plan) {
+        Billing::Plan(plan) => match slot.and_then(|slot| usage.meter_at(slot)) {
             Some(meter) => {
                 let now = now_unix();
                 let mut lines: Vec<(String, Option<String>)> = meter
@@ -1165,8 +1231,7 @@ fn tip_lines(
             }
             None if plan.unreadable() => vec![(say!("使用量").to_owned(), None)],
             None => vec![(
-                usage
-                    .meter_error(plan)
+                slot.and_then(|slot| usage.error_at(slot))
                     .map_or_else(|| say!("使用量").to_owned(), |e| e.to_string()),
                 None,
             )],
@@ -1204,9 +1269,15 @@ fn tip_lines(
     }
 }
 
-fn tip(billing: Billing, conversation: &str, context: Option<ContextSize>, cx: &App) -> AnyElement {
+fn tip(
+    billing: Billing,
+    slot: Option<&Slot>,
+    conversation: &str,
+    context: Option<ContextSize>,
+    cx: &App,
+) -> AnyElement {
     let muted = cx.theme().muted_foreground;
-    let mut lines = tip_lines(billing, conversation, shared(cx).read(cx), cx);
+    let mut lines = tip_lines(billing, slot, conversation, shared(cx).read(cx), cx);
     if let Some(context) = context {
         lines.push((
             format!("{} {}", malakt_words::tell(CONTEXT_LABEL), context.text()),
@@ -1236,11 +1307,10 @@ fn tip(billing: Billing, conversation: &str, context: Option<ContextSize>, cx: &
 }
 
 impl Usage {
-    fn started(&self, billing: Billing) -> bool {
+    fn started(&self, billing: Billing, slot: Option<&Slot>) -> bool {
         match billing {
-            Billing::Plan(plan) => self
-                .meters
-                .get(&plan)
+            Billing::Plan(_) => slot
+                .and_then(|slot| self.meters.get(slot))
                 .is_some_and(|f| f.reading.at.is_some() || f.reading.loading),
             Billing::Api(service) => self.rows.contains_key(service),
             Billing::Free => true,
@@ -1472,8 +1542,11 @@ fn usage_panel(
         .px_4()
         .py_3()
         .test_support();
+    let slot = slot_for(billing, agent, cx);
+    let retried = slot.clone();
     let error_line =
         |text: SharedString, note: Option<SharedString>, loading: bool, ask: Option<AnyElement>| {
+            let retried = retried.clone();
             div()
                 .id("ai-usage-error")
                 .aria_label(text.clone())
@@ -1519,7 +1592,8 @@ fn usage_panel(
                         .tooltip(say!("再読み込み"))
                         .loading(loading)
                         .on_click(move |_, _, cx| {
-                            shared(cx).update(cx, |usage, cx| usage.retry(billing, cx))
+                            let slot = retried.clone();
+                            shared(cx).update(cx, |usage, cx| usage.retry_at(billing, slot, cx))
                         }),
                 )
                 .test_support()
@@ -1527,9 +1601,9 @@ fn usage_panel(
     let access = provider.access();
     match billing {
         Billing::Plan(plan) => {
-            let fetch = usage.meters.get(&plan);
-            let loading = fetch.is_some_and(|f| f.reading.loading);
-            let Some(meter) = usage.meter(plan) else {
+            let slot = slot.unwrap_or_else(|| usage.latest_of(plan));
+            let loading = usage.loading_at(&slot);
+            let Some(meter) = usage.meter_at(&slot) else {
                 let body = body.child(head(
                     provider.label().into(),
                     access,
@@ -1540,7 +1614,7 @@ fn usage_panel(
                 if plan.unreadable() {
                     return body.into_any_element();
                 }
-                return match usage.meter_error(plan) {
+                return match usage.error_at(&slot) {
                     Some(e) => {
                         let shell = crate::term::agent_shell(
                             agent.and_then(|agent| agent.runs.as_deref()),
@@ -1553,7 +1627,7 @@ fn usage_panel(
                         let help =
                             help(plan, &file, &shell, claude_quota_on(cx)).filter(|_| missing);
                         let ask = help.as_ref().map(|_| help_button(plan));
-                        let note = usage.meter_error_note(plan);
+                        let note = usage.note_at(&slot);
                         body.child(error_line(e, note, loading, ask))
                             .when_some(help.filter(|_| usage.help == Some(plan)), |body, help| {
                                 body.child(help_block(help, usage.copied, cx))
