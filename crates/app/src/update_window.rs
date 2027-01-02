@@ -7,7 +7,8 @@ const WINDOW_SIZE: Size<Pixels> = size(px(440.), px(240.));
 const ICON_SIZE: f32 = 72.;
 
 struct UpdateWindow {
-    versions: SharedString,
+    from: SharedString,
+    next: SharedString,
 }
 
 impl Render for UpdateWindow {
@@ -18,6 +19,7 @@ impl Render for UpdateWindow {
         } else {
             say!("{app} を更新しています", app = look.name()).into()
         };
+        let versions: SharedString = format!("{} → {}", self.from, self.next).into();
         let theme = cx.theme();
         div()
             .id("update-window")
@@ -34,6 +36,7 @@ impl Render for UpdateWindow {
             .items_center()
             .justify_center()
             .gap_3()
+            .px_6()
             .child(crate::app_look::icon_element(
                 look.icon.as_deref(),
                 look.color.as_deref(),
@@ -45,16 +48,34 @@ impl Render for UpdateWindow {
                     .id("update-window-title")
                     .test_support()
                     .aria_label(title.clone())
+                    .w_full()
+                    .text_center()
                     .child(title),
             )
             .child(
                 div()
                     .id("update-window-versions")
                     .test_support()
-                    .aria_label(self.versions.clone())
+                    .aria_label(versions)
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap_x_1()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(self.versions.clone()),
+                    .child(
+                        div()
+                            .id("update-window-from")
+                            .test_support()
+                            .child(format!("{} →", self.from)),
+                    )
+                    .child(
+                        div()
+                            .id("update-window-next")
+                            .test_support()
+                            .child(self.next.clone()),
+                    ),
             )
     }
 }
@@ -65,7 +86,8 @@ pub(crate) fn open(version: &str, cx: &mut App) -> Option<AnyWindowHandle> {
         .filter(|ready| ready.as_ref() == version && malakt_update::commit_of(version).is_some())
         .and_then(|_| crate::update::ready_tag(cx))
         .map_or_else(|| malakt_update::title(version), String::from);
-    let versions: SharedString = format!("{} → {next}", build.title()).into();
+    let from: SharedString = build.title().into();
+    let next: SharedString = next.into();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -82,7 +104,7 @@ pub(crate) fn open(version: &str, cx: &mut App) -> Option<AnyWindowHandle> {
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
-        let view = cx.new(|_| UpdateWindow { versions });
+        let view = cx.new(|_| UpdateWindow { from, next });
         cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
     });
     match opened {
