@@ -116,6 +116,8 @@ private struct UsagePanel: View {
     let m: Mobile
     @ObservedObject var usage: Usage
     let close: () -> Void
+    @State private var asked = false
+    @State private var copied = false
     @Environment(\.look) private var look
 
     var body: some View {
@@ -167,7 +169,10 @@ private struct UsagePanel: View {
                 rule
                 UsageRows(rows: models, gap: s(1.5))
             }
-            if !shown.text("fault").isEmpty { fault(shown) }
+            if !shown.text("fault").isEmpty {
+                fault(shown)
+                if asked, let help = shown.maybe("help") { setUp(help) }
+            }
         }
         .padding(.horizontal, s(4)).padding(.vertical, s(3))
     }
@@ -176,11 +181,36 @@ private struct UsagePanel: View {
         HStack(alignment: .top, spacing: s(2)) {
             Icon("circle-alert", size: u(14), tint: C.mutedText).padding(.top, u(3))
             VStack(alignment: .leading, spacing: s(1)) {
-                Quiet(shown.text("fault"), size: Size.SM)
+                HStack(spacing: s(1)) {
+                    Quiet(shown.text("fault"), size: Size.SM)
+                    if shown.has("help") {
+                        Btn(icon: "circle-question-mark", fill: .ghost, size: .s, tip: tr("取得できない理由"), tag: "usage-help") {
+                            asked.toggle()
+                            copied = false
+                        }
+                    }
+                }
                 if !shown.text("note").isEmpty { Quiet(shown.text("note")) }
             }
             .wide()
             Btn(icon: "rotate-cw", fill: .ghost, size: .s, tip: tr("再読み込み"), tag: "usage-retry", busy: usage.busy) { usage.look("retry") }
+        }
+    }
+}
+
+extension UsagePanel {
+    private func setUp(_ help: Record) -> some View {
+        VStack(alignment: .leading, spacing: s(2)) {
+            Quiet(help.text("why"))
+            HStack(spacing: s(2)) {
+                Txt(tr("AI に送るプロンプト"), lines: 1).wide()
+                Btn(tr("コピー"), copied ? "check" : "copy", tag: "usage-copy") {
+                    UIPasteboard.general.string = help.text("prompt")
+                    copied = true
+                }
+                .fixedSize()
+            }
+            Txt(help.text("prompt"), size: Size.XS)
         }
     }
 }

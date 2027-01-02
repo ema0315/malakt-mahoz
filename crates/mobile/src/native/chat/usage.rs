@@ -42,6 +42,7 @@ struct Seen {
 static SEEN: LazyLock<Mutex<HashMap<Key, Seen>>> = LazyLock::new(Mutex::default);
 static UNKEPT: LazyLock<Mutex<HashMap<(PathBuf, &'static str), String>>> =
     LazyLock::new(Mutex::default);
+static HELPS: LazyLock<Mutex<HashMap<Key, Value>>> = LazyLock::new(Mutex::default);
 static PRICES: LazyLock<Mutex<HashMap<PathBuf, PriceList>>> = LazyLock::new(Mutex::default);
 type Windows = HashMap<(String, String), Option<u64>>;
 
@@ -154,6 +155,10 @@ fn read(s: &Store, v: &Values, plan: Plan) -> Read {
         .then(|| crate::account::email_of(token))
         .flatten();
     let told = agent::meter(s, v, plan, email);
+    match told.as_ref().map(|told| &told["help"]) {
+        Ok(help) if help.is_object() => held(&HELPS).insert(seat(s, v, plan), help.clone()),
+        _ => held(&HELPS).remove(&seat(s, v, plan)),
+    };
     let told = told.map_err(|why| {
         if plan.needs_official_usage() {
             (meter::unavailable(), None)
@@ -311,9 +316,13 @@ pub(in crate::native) fn drawn(
         Some(provider) if gauge.keyed => gauge::billing(provider, &gauge.model),
         _ => Billing::Free,
     };
+    let mut help = None;
     match billing {
         Billing::Plan(plan) => {
             plan_seen(s, &v, plan, how).show(&mut gauge, Instant::now());
+            if gauge.fault.is_some() {
+                help = held(&HELPS).get(&seat(s, &v, plan)).cloned();
+            }
         }
         Billing::Api(service) => bill(s, chat, service, how, &mut gauge),
         Billing::Free => {}
@@ -321,7 +330,11 @@ pub(in crate::native) fn drawn(
     if runs {
         gauge.shell = work::shell_name(s)?;
     }
-    Ok(json!({"usage": gauge.drawn()}))
+    let mut usage = gauge.drawn();
+    if let Some(help) = help {
+        usage["help"] = help;
+    }
+    Ok(json!({"usage": usage}))
 }
 
 #[cfg(test)]

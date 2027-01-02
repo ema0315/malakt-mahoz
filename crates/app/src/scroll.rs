@@ -179,6 +179,7 @@ mod tests {
     const SOURCES: &[(&str, &str)] = &[
         ("ai_settings.rs", include_str!("ai_settings.rs")),
         ("ai_view.rs", include_str!("ai_view.rs")),
+        ("usage.rs", include_str!("usage.rs")),
         ("panes.rs", include_str!("panes.rs")),
         ("plugins.rs", include_str!("plugins.rs")),
         ("render.rs", include_str!("render.rs")),

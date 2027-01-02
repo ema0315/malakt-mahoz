@@ -259,19 +259,28 @@ impl Remote {
             .or_else(|| ai::shared(cx).read(cx).agent_profile.clone());
         let shell = last_ran(shell, cx);
         let label = crate::term::agent_shell_label(shell.as_deref(), cx);
+        let runs = crate::term::agent_shell(shell.as_deref(), cx);
         let email = ask["email"].as_str().map(str::to_owned);
         let usage = crate::usage::shared(cx);
         let reading = usage.read(cx).read_apart(plan, shell.as_deref(), email, cx);
         let at = key.clone();
         let task = cx.spawn(async move |this, cx| {
-            let told = match reading.await {
-                Ok(meter) => json!({"meter": meter, "shell": label}),
-                Err(why) => json!({
-                    "error": malakt_ai::brief(&why), "shell": label,
-                    "note": shell::wsl_refusal_note_in(&why),
-                }),
-            };
-            let _ = this.update(cx, |this, _| this.finish(&at, Ok(told)));
+            let read = reading.await;
+            let _ = this.update(cx, |this, cx| {
+                let told = match read {
+                    Ok(meter) => json!({"meter": meter, "shell": label}),
+                    Err(why) => {
+                        let said = malakt_ai::brief(&why);
+                        let help = crate::usage::help_of(plan, said, &runs, cx)
+                            .map(|help| json!({"why": help.why.join(" "), "prompt": help.prompt}));
+                        json!({
+                            "error": said, "shell": label, "help": help,
+                            "note": shell::wsl_refusal_note_in(&why),
+                        })
+                    }
+                };
+                this.finish(&at, Ok(told))
+            });
         });
         self.waits_for(key, task);
     }
