@@ -29,8 +29,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size as Extent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -123,6 +125,9 @@ private fun UsagePanel(m: Mobile, usage: Usage, shown: JSONObject) = Popover(Mod
     val head = shown.optJSONObject("head")
     val context = shown.optJSONObject("context")
     val shell = shown.text("shell")
+    var asked by remember { mutableStateOf(false) }
+    var copied by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
     if (head != null) Stack(Modifier.fillMaxWidth().padding(horizontal = s(4), vertical = s(3)), s(3)) {
         Line(Modifier.fillMaxWidth(), s(1)) {
             Txt(head.text("name"), lines = 1)
@@ -143,10 +148,28 @@ private fun UsagePanel(m: Mobile, usage: Usage, shown: JSONObject) = Popover(Mod
         if (fault.isNotEmpty()) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2)), Alignment.Top) {
             Icon("circle-alert", Modifier.padding(top = u(3)), size = u(14), tint = C.mutedText)
             Stack(Modifier.weight(1f), s(1)) {
-                Quiet(fault, size = Size.SM)
+                Line(gap = s(1)) {
+                    Quiet(fault, size = Size.SM)
+                    if (shown.has("help")) Btn(icon = "circle-question-mark", fill = Fill.Ghost, size = Big.S, tip = tr("取得できない理由"), tag = "usage-help") {
+                        asked = !asked
+                        copied = false
+                    }
+                }
                 if (shown.text("note").isNotEmpty()) Quiet(shown.text("note"))
             }
             Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = tr("再読み込み"), tag = "usage-retry", busy = usage.busy) { usage.look("retry") }
+        }
+        val help = shown.optJSONObject("help")
+        if (fault.isNotEmpty() && asked && help != null) Stack(Modifier.fillMaxWidth(), s(2)) {
+            Quiet(help.text("why"))
+            Line(Modifier.fillMaxWidth(), s(2)) {
+                Txt(tr("AI に送るプロンプト"), Modifier.weight(1f), lines = 1)
+                Btn(tr("コピー"), if (copied) "check" else "copy", tag = "usage-copy") {
+                    clipboard.setText(AnnotatedString(help.text("prompt")))
+                    copied = true
+                }
+            }
+            Txt(help.text("prompt"), size = Size.XS)
         }
     }
     if (head != null && (context != null || shell.isNotEmpty())) Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))

@@ -301,6 +301,14 @@ pub fn record(
     }
 }
 
+pub(crate) fn help_of(plan: Plan, why: &str, shell: &Shell, cx: &App) -> Option<Help> {
+    if why != meter::unset() && why != meter::unavailable() {
+        return None;
+    }
+    let file = shared(cx).read(cx).config.files.join(CLAUDE_STATUS_FILE);
+    help(plan, &file, shell, claude_quota_on(cx))
+}
+
 pub fn claude_quota_on(cx: &App) -> bool {
     let store = &crate::db::shared(cx).read(cx).store;
     CLAUDE_QUOTA.read(store).unwrap_or(false)
@@ -1620,12 +1628,7 @@ fn usage_panel(
                             agent.and_then(|agent| agent.runs.as_deref()),
                             cx,
                         );
-                        let file = usage.config.files.join(CLAUDE_STATUS_FILE);
-                        let missing = [meter::unset(), meter::unavailable()]
-                            .into_iter()
-                            .any(|said| e == SharedString::from(said));
-                        let help =
-                            help(plan, &file, &shell, claude_quota_on(cx)).filter(|_| missing);
+                        let help = help_of(plan, &e, &shell, cx);
                         let ask = help.as_ref().map(|_| help_button(plan));
                         let note = usage.note_at(&slot);
                         body.child(error_line(e, note, loading, ask))
