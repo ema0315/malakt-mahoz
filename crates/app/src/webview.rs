@@ -6,9 +6,7 @@ use std::sync::Arc;
 #[cfg(any(windows, target_os = "macos"))]
 use gpui_kit::RenderImage;
 use gpui_kit::{Bounds, Corners, Pixels, Window};
-use malakt_link::cookies::Cookie;
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
-use wry::cookie::{time::OffsetDateTime, Cookie as Raw, SameSite};
 use wry::{dpi, NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
 use crate::browser::{Engine, Event, PdfDone, Route, Setup, Shot, WindowHint, Zoom};
@@ -713,72 +711,7 @@ fn text(e: wry::Error) -> String {
     e.to_string()
 }
 
-fn raw(cookie: &Cookie) -> Result<Raw<'static>, String> {
-    let domain = match cookie.domain.starts_with('.') {
-        true => format!(".{}", cookie.domain),
-        false => cookie.domain.clone(),
-    };
-    let mut made = Raw::build((cookie.name.clone(), cookie.value.clone()))
-        .domain(domain)
-        .path(cookie.path.clone())
-        .secure(cookie.secure)
-        .http_only(cookie.http);
-    if let Some(at) = cookie.expires {
-        made = made.expires(OffsetDateTime::from_unix_timestamp(at).map_err(|e| e.to_string())?);
-    }
-    made = match cookie.same.as_str() {
-        "strict" => made.same_site(SameSite::Strict),
-        "lax" => made.same_site(SameSite::Lax),
-        "none" => made.same_site(SameSite::None),
-        _ => made,
-    };
-    Ok(made.build())
-}
-
-fn domain_of(raw: &Raw<'_>) -> String {
-    let domain = raw.domain().unwrap_or_default();
-    let dotted = format!("{raw:?}").contains("domain: Some(Concrete(\".");
-    match dotted && !domain.starts_with('.') {
-        true => format!(".{domain}"),
-        false => domain.to_owned(),
-    }
-}
-
-fn cooked(raw: &Raw<'_>) -> Cookie {
-    Cookie {
-        name: raw.name().to_owned(),
-        value: raw.value().to_owned(),
-        domain: domain_of(raw),
-        path: raw.path().unwrap_or("/").to_owned(),
-        expires: raw.expires_datetime().map(|at| at.unix_timestamp()),
-        secure: raw.secure().unwrap_or_default(),
-        http: raw.http_only().unwrap_or_default(),
-        same: raw
-            .same_site()
-            .map(|same| same.to_string().to_lowercase())
-            .unwrap_or_default(),
-    }
-}
-
 impl Engine for Wry {
-    fn cookies(&self) -> Result<Vec<Cookie>, String> {
-        Ok(self
-            .view
-            .cookies()
-            .map_err(text)?
-            .iter()
-            .map(cooked)
-            .collect())
-    }
-
-    fn set_cookie(&self, cookie: &Cookie) -> Result<(), String> {
-        self.view.set_cookie(&raw(cookie)?).map_err(text)
-    }
-
-    fn delete_cookie(&self, cookie: &Cookie) -> Result<(), String> {
-        self.view.delete_cookie(&raw(cookie)?).map_err(text)
-    }
-
     fn load(&self, url: &str) -> Result<(), String> {
         self.view
             .load_url(&crate::artifact::for_engine(url))
@@ -2721,23 +2654,6 @@ mod tests {
         stays_inside, window_hint,
     };
     use crate::browser::WindowHint;
-
-    #[test]
-    fn a_synced_cookie_keeps_whether_it_covers_subdomains() {
-        for domain in [".q7xk2mvp.example", "q7xk2mvp.example"] {
-            let given = super::Cookie {
-                domain: domain.into(),
-                path: "/".into(),
-                ..Default::default()
-            };
-            let made = super::raw(&given).unwrap();
-            assert_eq!(super::cooked(&made).domain, domain);
-            let held = super::Raw::build(("q7xk", "k3f9"))
-                .domain(domain.to_owned())
-                .build();
-            assert_eq!(super::cooked(&held).domain, domain);
-        }
-    }
 
     #[cfg(windows)]
     #[test]
