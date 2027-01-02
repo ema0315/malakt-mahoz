@@ -6422,8 +6422,18 @@ private let turnLimit = 120
         guard let image = picture.cgImage?.cropping(to: row) else { throw Failure("picture to read") }
         say("Row \(tag) at \(at), \(image.width)x\(image.height) of \(picture.size), \(touches(tag).count) touches, reachable \(reachable(mark))")
         save(UIImage(cgImage: image), "row-\(tag.prefix { $0 != ":" })")
+        let margin = image.height
+        let size = CGSize(width: image.width + 2 * margin, height: image.height + 2 * margin)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let padded = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIImage(cgImage: image).draw(at: CGPoint(x: margin, y: margin))
+        }
+        guard let spaced = padded.cgImage else { throw Failure("picture to read") }
         let request = VNRecognizeTextRequest()
-        try VNImageRequestHandler(cgImage: image).perform([request])
+        try VNImageRequestHandler(cgImage: spaced).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string.uppercased().replacingOccurrences(of: " ", with: "") }
     }
 
