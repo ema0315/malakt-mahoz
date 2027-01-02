@@ -556,7 +556,7 @@ fn ours(ask: &Value) -> bool {
         }
         _ => match is("action") {
             "models" | "local_servers" | "acp" | "agents_here" | "model_param" | "account"
-            | "gh" | "shell" | "tui" | "page_menu" => true,
+            | "gh" | "shell" | "tui" | "page_script" => true,
             "job" => matches!(is("command"), "release" | "release_auto" | "github"),
             _ => false,
         },

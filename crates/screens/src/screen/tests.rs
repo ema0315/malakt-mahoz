@@ -1818,24 +1818,6 @@ fn every_notice_without_a_rule_stays_in_the_list() {
 }
 
 #[test]
-fn the_menu_of_a_page_translates_it_and_goes_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut m = crate::Client::open(dir.path().join("k92cvb")).unwrap();
-    let mut menu = |url: &str| -> Value {
-        let ask = json!({"op":"native","action":"page_menu","url":url});
-        serde_json::from_str(&m.call(&ask.to_string())).unwrap()
-    };
-    let page = "https://q7xk2mvp.example/a";
-    let shown = menu(page);
-    assert_eq!(shown["name"], "ページを翻訳");
-    let back = menu(shown["to"].as_str().unwrap());
-    assert_eq!(
-        (&back["name"], &back["to"]),
-        (&json!("原文に戻す"), &json!(page))
-    );
-}
-
-#[test]
 fn a_device_that_translates_a_page_gets_the_page_script_and_the_language_shown() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = crate::Client::open(dir.path().join("r7mtq2")).unwrap();
