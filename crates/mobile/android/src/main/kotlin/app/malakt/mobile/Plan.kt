@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+// https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
 const val planEndpoint = "https://api.openai.com/v1/responses"
 
 fun Connections.savePlan(profile: String, result: JSONObject) {

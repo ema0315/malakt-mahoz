@@ -1,6 +1,7 @@
 use malakt_words::say;
 use serde::{Deserialize, Serialize};
 
+// https://developers.openai.com/api/reference/resources/responses/methods/create
 pub const RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
 
 const CURSOR_PRESETS: [&str; 5] = [
@@ -136,6 +137,7 @@ impl Compat {
         Compat {
             id: "gemini",
             name: "Gemini",
+            // https://aistudio.google.com/docs/openai
             base: "https://generativelanguage.googleapis.com/v1beta/openai",
             shape: Shape::OpenAi,
             env: "GEMINI_API_KEY",
@@ -143,6 +145,7 @@ impl Compat {
         Compat {
             id: "openrouter",
             name: "OpenRouter",
+            // https://openrouter.ai/docs/quickstart
             base: "https://openrouter.ai/api/v1",
             shape: Shape::OpenAi,
             env: "OPENROUTER_API_KEY",
@@ -150,6 +153,7 @@ impl Compat {
         Compat {
             id: "xai",
             name: "xAI",
+            // https://docs.grok.com/build/settings/reference
             base: "https://api.x.ai/v1",
             shape: Shape::OpenAi,
             env: "XAI_API_KEY",
@@ -157,6 +161,7 @@ impl Compat {
         Compat {
             id: "deepseek",
             name: "DeepSeek",
+            // https://api-docs.deepseek.com/quick_start/agent_integrations/workbuddy/
             base: "https://api.deepseek.com/v1",
             shape: Shape::OpenAi,
             env: "DEEPSEEK_API_KEY",
@@ -164,6 +169,7 @@ impl Compat {
         Compat {
             id: "groq",
             name: "Groq",
+            // https://console.groq.com/docs/openai
             base: "https://api.groq.com/openai/v1",
             shape: Shape::OpenAi,
             env: "GROQ_API_KEY",
@@ -171,6 +177,7 @@ impl Compat {
         Compat {
             id: "mistral",
             name: "Mistral",
+            // https://docs.mistral.ai/api/endpoint/models
             base: "https://api.mistral.ai/v1",
             shape: Shape::OpenAi,
             env: "MISTRAL_API_KEY",
@@ -532,7 +539,9 @@ impl Provider {
 
     pub fn catalog_url(self) -> Option<&'static str> {
         match self {
+            // https://opencode.ai/docs/console/models/
             Provider::OpenCode => Some("https://opencode.ai/inference/v1/models"),
+            // https://opencode.ai/docs/console/go/
             Provider::OpenCodeGo => Some("https://opencode.ai/inference/go/v1/models"),
             _ => None,
         }
@@ -916,6 +925,7 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
             }
             Ok(Endpoint {
                 wire: Wire::Messages,
+                // https://platform.claude.com/docs/en/api/messages/create
                 url: "https://api.anthropic.com/v1/messages".into(),
                 headers,
                 fallbacks,
@@ -926,6 +936,7 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
         }
         Provider::OpenAi => Ok(Endpoint {
             wire: Wire::Responses,
+            // https://developers.openai.com/api/reference/resources/responses/methods/create
             url: "https://api.openai.com/v1/responses".into(),
             headers: vec![("authorization", format!("Bearer {key}"))],
             fallbacks: false,

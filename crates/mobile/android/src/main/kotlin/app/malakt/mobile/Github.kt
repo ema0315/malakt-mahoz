@@ -28,6 +28,7 @@ class Github(private val m: Mobile) {
 
     fun keep(account: JSONObject, profile: String) {
         val secret = account.text("secret")
+        // https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api
         m.connections.write(key(profile), if (secret.isEmpty()) null else Connection("https://api.github.com", account.text("account"), secret))
     }
 

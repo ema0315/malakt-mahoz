@@ -133,6 +133,25 @@ fn rust_raw_string(s: &[u8], i: usize) -> Option<usize> {
     Some(s.len())
 }
 
+fn is_citation(line: &str) -> bool {
+    line.trim()
+        .strip_prefix("// https://")
+        .is_some_and(|rest| !rest.is_empty() && !rest.contains(char::is_whitespace))
+}
+
+fn cites_url(s: &[u8], i: usize) -> bool {
+    let own_line = s[..i]
+        .iter()
+        .rev()
+        .take_while(|&&b| b != b'\n')
+        .all(u8::is_ascii_whitespace);
+    let below = String::from_utf8_lossy(&s[i..]);
+    let cited = below.lines().find(|line| !is_citation(line));
+    own_line
+        && cited
+            .is_some_and(|line| !line.trim_start().starts_with("//") && line.contains("https://"))
+}
+
 fn rust(s: &[u8]) -> Vec<usize> {
     let mut found = Vec::new();
     let mut i = 0;
@@ -140,7 +159,9 @@ fn rust(s: &[u8]) -> Vec<usize> {
         let c = s[i];
         let after_ident = i > 0 && is_ident(s[i - 1]);
         if at(s, i, b"//") {
-            found.push(i);
+            if !cites_url(s, i) {
+                found.push(i);
+            }
             i = line_end(s, i);
         } else if at(s, i, b"/*") {
             found.push(i);
@@ -499,6 +520,38 @@ fn no_source_file_in_the_repository_has_comments() {
 fn rust_line_block_and_doc_comments_are_found() {
     let text = "fn q7xk2mvp() {}\n// a1\n/// b2\n//! c3\nfn z9() { /* d4 /* e5 */ */ }\n";
     assert_eq!(comments(Kind::Rust, text), vec![2, 3, 4, 5]);
+}
+
+#[test]
+fn source_urls_directly_above_an_external_url_are_allowed() {
+    let text = concat!(
+        "// https://q7xk2mvp.example/a#b\n",
+        "// https://q7xk2mvp.example/c\n",
+        "const A: &str = \"https://r5mt28.example\";\n",
+        "    // https://q7xk2mvp.example/d\n",
+        "    url: \"https://r5mt28.example/e\",\n",
+    );
+    assert_eq!(comments(Kind::Rust, text), Vec::<usize>::new());
+}
+
+#[test]
+fn other_comments_around_urls_are_still_found() {
+    let text = concat!(
+        "// https://q7xk2mvp.example/a\n",
+        "const A: u8 = 1;\n",
+        "// see https://q7xk2mvp.example/b\n",
+        "const B: &str = \"https://r5mt28.example\";\n",
+        "// https://q7xk2mvp.example/c d\n",
+        "const C: &str = \"https://r5mt28.example\";\n",
+        "/// https://q7xk2mvp.example/e\n",
+        "const D: &str = \"https://r5mt28.example\";\n",
+        "const E: &str = \"https://r5mt28.example\"; // https://q7xk2mvp.example/f\n",
+        "const F: &str = \"https://r5mt28.example\";\n",
+        "// https://q7xk2mvp.example/g\n",
+        "\n",
+        "const G: &str = \"https://r5mt28.example\";\n",
+    );
+    assert_eq!(comments(Kind::Rust, text), vec![1, 3, 5, 7, 9, 11]);
 }
 
 #[test]

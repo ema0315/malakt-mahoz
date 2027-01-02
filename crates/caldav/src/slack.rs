@@ -9,6 +9,7 @@ use crate::http::{Discovery, Found};
 use crate::notion::{has_word, priority_band, priority_of_name, status_label, status_of_name};
 use crate::{Attendee, Fields, WriteError};
 
+// https://docs.slack.dev/apis/web-api/
 pub const BASE: &str = "https://slack.com/api/";
 const USER: &str = "urn:slack:user:";
 const PAGE: &str = "1000";

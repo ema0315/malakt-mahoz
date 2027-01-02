@@ -12,6 +12,7 @@ use crate::notion::{cancelled, priority_band, status_label, status_of_name};
 pub use crate::rest::{escape, Api, Transport};
 use crate::{Attendee, Fields, WriteError};
 
+// https://developer.clickup.com/docs/authentication
 pub const BASE: &str = "https://api.clickup.com/api/v2/";
 const USER: &str = "urn:clickup:user:";
 

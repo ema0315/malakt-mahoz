@@ -1388,7 +1388,9 @@ pub fn spec(command: &str, shell: &Shell) -> Spec {
 
 fn unified_install(shell: &Shell) -> &'static str {
     match cfg!(windows) && !shell.is_wsl() {
+        // https://docs.grok.com/build/overview
         true => "irm https://x.ai/cli/unified/install.ps1 | iex",
+        // https://docs.grok.com/build/overview
         false => "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
     }
 }

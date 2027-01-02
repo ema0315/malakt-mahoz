@@ -10,6 +10,7 @@ use crate::bridge::{digest, Held, Remote, Service};
 use crate::http::{Discovery, Found};
 use crate::{Attendee, Fields, WriteError};
 
+// https://developers.notion.com/reference/post-search
 pub const BASE: &str = "https://api.notion.com/v1/";
 const VERSION: &str = "2022-06-28";
 const TEXT_CHUNK: usize = 2000;
