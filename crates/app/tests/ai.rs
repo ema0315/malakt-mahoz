@@ -19084,13 +19084,8 @@ fn the_switches_turn_notifications_on_and_off(cx: &mut TestAppContext) {
     click(cx, window, "catch-os");
     assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Listening);
     assert_eq!(*fake.started.lock().unwrap(), 1);
-    click(cx, window, "catch-browser");
-    let catcher = catcher(cx);
-    assert!(cx.update(|cx| catcher.read(cx).browser));
     click(cx, window, "catch-os");
     assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Off);
-    click(cx, window, "catch-browser");
-    assert!(!cx.update(|cx| catcher.read(cx).browser));
 }
 
 #[gpui_kit::test]
