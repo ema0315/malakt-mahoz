@@ -2095,6 +2095,23 @@ open class NativeTest : Screens() {
         assertEquals(2, talk.files.size)
     }
 
+    @Test fun theChosenChatComesBackAfterARestart() {
+        answering("cat")
+        val bot = mainBot()
+        val talk = chatOf(bot)
+        say(bot, CAT)
+        val kept = talk.id
+        on { startChat(bot) }
+        until { talk.form != null && talk.id != kept }
+        say(bot, CAT)
+        on { openChat(bot, kept) }
+        until { talk.form != null && talk.id == kept }
+        on { saveWindows() }
+        lateinit var again: Talk
+        ui.runOnUiThread { again = Mobile(app).talk(bot).also { it.load() } }
+        until { again.id == kept }
+    }
+
     @Test fun picturesAndFilesAreSentWithAMessage() {
         answering("cat")
         val bot = mainBot()

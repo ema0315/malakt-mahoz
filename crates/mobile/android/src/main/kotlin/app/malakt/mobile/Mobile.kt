@@ -1029,6 +1029,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     private fun storeWindows() {
+        for (one in windows) {
+            for ((key, talk) in talks) if (key == "${one.key}.${talk.bot}" && talk.id.isNotEmpty()) one.chats[talk.bot] = talk.id
+        }
         val keys = windows.map { it.key }
         val groups = strip.groups.map { group -> group.with("tabs" to group.strings("tabs").map(keys::indexOf).filter { it >= 0 }.map(Int::toString)) }
         val record = json("active" to active, "windows" to windows.map { it.record() }, "groups" to groups)
