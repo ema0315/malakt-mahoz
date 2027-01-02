@@ -330,6 +330,9 @@ pub enum Cmd {
         bot: Option<String>,
         key: String,
     },
+    KeepForMove {
+        key: String,
+    },
     ReleaseGuest {
         key: String,
     },
@@ -1095,6 +1098,11 @@ impl ipc::Shared for Session {
             Cmd::ThreadSession { chat, key } => {
                 if let Some(session) = self.thread_session(&chat, cx) {
                     share_as(&session, key, cx);
+                }
+            }
+            Cmd::KeepForMove { key } => {
+                if let Some(session) = ipc::owned::<Session>(&key, cx) {
+                    self.keep_for_move(&session, cx);
                 }
             }
             Cmd::ReleaseGuest { key } => {

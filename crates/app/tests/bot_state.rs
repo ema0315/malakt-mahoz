@@ -1783,6 +1783,50 @@ fn tray_rows(
 }
 
 #[gpui_kit::test]
+fn a_chat_on_the_way_to_another_window_keeps_asking_until_it_is_taken(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let bots = three_bots(&mut store);
+    let task = store
+        .create_task(None, &TaskDraft::titled("それは"))
+        .unwrap()
+        .id;
+    let world = start_with(cx, store, bots);
+    let (window, view) = open(cx);
+    let here = bot_in_new_pane(cx, window, &view, &world.a.id);
+    world.reply(tool_reply("t1", "delete_task", json!({"id": task})));
+    say_here(cx, &here, "聞くとそれは書");
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let asking = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update(|cx| talk.read(cx).pending.is_some())
+    };
+    for _ in 0..1500 {
+        if asking(cx) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(asking(cx));
+    let chat = cx.update(|cx| talk.read(cx).chat_id().to_owned());
+    let shared = session(cx);
+
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.keep_for_move(&talk, cx);
+            s.release_guest(&talk, cx);
+        })
+    });
+    assert!(asking(cx));
+    let taken = cx
+        .update(|cx| shared.update(cx, |s, cx| s.guest_chat(&chat, cx)))
+        .unwrap();
+    assert_eq!(taken, talk);
+    assert!(asking(cx));
+    cx.update(|cx| shared.update(cx, |s, cx| s.release_guest(&taken, cx)));
+    assert!(!asking(cx));
+}
+
+#[gpui_kit::test]
 fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
     use malakt_core::panes::Dir;
     use malakt_mahoz::PaneMode;

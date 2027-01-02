@@ -15795,6 +15795,49 @@ fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_wi
     b.update(|cx| assert_eq!(frame.read(cx).panel, None));
 }
 
+#[gpui_kit::test]
+fn a_task_chip_opens_the_task_where_a_window_of_another_process_shows_it(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let world = start_with(a, Store::open(&path).unwrap());
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let task = new_task(a, "とも思わなかっ");
+    world.reply(text_reply("う考もなかったから。"));
+    wait(a, "AI と見当がつか", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let pane = open_chat(a, window, &view);
+    world.reply(text_reply(&format!(
+        "[会場のタスク](malakt-mahoz://task/{task}) のは時々我々を捕えて。"
+    )));
+    say(a, window, &pane, "たから別段恐ろし");
+    wait(a, "かしその当", |s| !s.busy && s.items.len() >= 2);
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    let _child = start_with(b, Store::open(&path).unwrap());
+    pump(a, b);
+    let (other, shown) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    b.update_window(other, |_, window, cx| {
+        shown.update(cx, |v, cx| {
+            v.reload(cx);
+            v.open_panel(&task, window, cx);
+        })
+    })
+    .unwrap();
+    pump(a, b);
+
+    click(a, window, ("task-chip", 0usize));
+    pump(a, b);
+    a.update(|cx| assert_eq!(view.read(cx).panel, None));
+    b.update(|cx| assert_eq!(shown.read(cx).panel.as_deref(), Some(task.as_str())));
+}
+
 fn comment_on_detail(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
