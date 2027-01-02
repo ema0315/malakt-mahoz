@@ -744,6 +744,7 @@ pub struct MainView {
     pub unread_notices: u32,
     pub(crate) fresh_notices: std::collections::HashSet<String>,
     pub(crate) notice_pan: Option<(String, Point<Pixels>)>,
+    pub(crate) notice_pan_idle: Option<Task<()>>,
     pub(crate) notice_press: Option<(String, std::time::Instant)>,
     pub(crate) opened_notice: Option<String>,
     pub defaults_draft: TaskDefaults,
@@ -1540,6 +1541,7 @@ impl MainView {
             unread_notices: 0,
             fresh_notices: Default::default(),
             notice_pan: None,
+            notice_pan_idle: None,
             notice_press: None,
             opened_notice: None,
             defaults_draft: TaskDefaults::default(),
@@ -5671,6 +5673,7 @@ impl MainView {
     }
 
     pub fn open_notices(&mut self, cx: &mut Context<Self>) {
+        self.notice_pan_idle = None;
         self.notice_pan = None;
         self.notice_press = None;
         self.modal = Modal::Notices;
