@@ -2266,10 +2266,6 @@ fn open_view(
             .with_initialization_script_for_main_only(crate::artifact::data_script(), true)
             .with_initialization_script_for_main_only(crate::browser::WEBMCP_SCRIPT, true)
             .with_initialization_script_for_main_only(crate::browser::BUSY_SCRIPT, false)
-            .with_initialization_script_for_main_only(
-                malakt_core::catch::page_script(crate::catch::browser_on()),
-                true,
-            )
             .with_ipc_handler({
                 let send = send.clone();
                 move |request| {
@@ -2291,12 +2287,7 @@ fn open_view(
                         "lock" => send(Event::Lock),
                         "moved" => send(Event::Moved),
                         _ => {
-                            if let Some(notice) = malakt_core::catch::page_notice(body) {
-                                send(Event::Notice {
-                                    title: notice.title,
-                                    body: notice.body,
-                                });
-                            } else if let Some(step) = Zoom::parse(body) {
+                            if let Some(step) = Zoom::parse(body) {
                                 send(Event::Zoom(step));
                             } else if let Some(url) = popup_url(body) {
                                 send(Event::Popup(url.to_owned()));

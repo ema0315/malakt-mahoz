@@ -283,5 +283,4 @@ ACP エージェントを起動するシェル	Shell for starting ACP agents
 gh でログインしているアカウント	Account signed in to gh
 タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする	When a task's issue or pull request has activity, the AI comments on the task
 ほかのアプリの通知を受け取る	Receives notifications from other apps
-アプリ内ブラウザのページの通知を受け取る	Receives notifications from pages in the in-app browser
 上から順に見て、最初に合ったルールの指示でメイン bot が動く	Rules are checked from the top. The main bot follows the instructions of the first match

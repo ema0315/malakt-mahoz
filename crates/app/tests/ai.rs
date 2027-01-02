@@ -18865,9 +18865,6 @@ fn os_notifications_start_again_after_the_app_opens_again(cx: &mut TestAppContex
     store
         .set_setting(malakt_core::catch::OS_SETTING, Some("1"))
         .unwrap();
-    store
-        .set_setting(malakt_core::catch::BROWSER_SETTING, Some("1"))
-        .unwrap();
     let fake = FakeOs::default();
     let os = fake.os();
     cx.update(|cx| cx.set_global(os));
@@ -18877,7 +18874,7 @@ fn os_notifications_start_again_after_the_app_opens_again(cx: &mut TestAppContex
     assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Listening);
     assert_eq!(*fake.started.lock().unwrap(), 1);
     let catcher = catcher(cx);
-    assert!(cx.update(|cx| catcher.read(cx).os && catcher.read(cx).browser));
+    assert!(cx.update(|cx| catcher.read(cx).os));
 }
 
 #[gpui_kit::test]

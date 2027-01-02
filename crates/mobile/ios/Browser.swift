@@ -29,18 +29,6 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     ) { completionHandler(nil) }
 }
 
-private final class Ears: NSObject, WKScriptMessageHandler {
-    private weak var browsing: Browsing?
-
-    init(_ browsing: Browsing) { self.browsing = browsing }
-
-    func userContentController(_ scripts: WKUserContentController, didReceive message: WKScriptMessage) {
-        let site = message.frameInfo.securityOrigin
-        guard message.frameInfo.isMainFrame, site.protocol == "https", let said = message.body as? String else { return }
-        browsing?.heard?(site.host.lowercased(), said)
-    }
-}
-
 let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
 
 @MainActor var deviceStyle: UIUserInterfaceStyle { UIScreen.main.traitCollection.userInterfaceStyle }
@@ -74,8 +62,6 @@ enum Passkeys {
     private var later: URL?
     var moved: ((String) -> Void)?
     private var seen: [NSKeyValueObservation] = []
-    private var notices = ""
-    var heard: ((String, String) -> Void)?
 
     lazy var web: WKWebView = {
         let configuration = WKWebViewConfiguration()
@@ -84,7 +70,6 @@ enum Passkeys {
         let made = WKWebView(frame: .zero, configuration: configuration)
         built = true
         hidePasskeys(made.configuration.userContentController)
-        made.configuration.userContentController.add(Ears(self), name: "ipc")
         made.navigationDelegate = self
         made.allowsBackForwardNavigationGestures = true
         made.accessibilityIdentifier = "browser-view"
@@ -213,17 +198,6 @@ enum Passkeys {
         how.backwards = backwards
         how.wraps = true
         web.__find(text, with: how) { [weak self] result in self?.missing = !result.matchFound }
-    }
-
-    func watch(_ script: String) {
-        guard !script.isEmpty, script != notices else { return }
-        notices = script
-        let whole = "window.ipc = window.ipc || { postMessage: (said) => window.webkit.messageHandlers.ipc.postMessage(said) };\n" + script
-        let scripts = web.configuration.userContentController
-        scripts.removeAllUserScripts()
-        hidePasskeys(scripts)
-        scripts.addUserScript(WKUserScript(source: whole, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        web.evaluateJavaScript(whole) { _, _ in }
     }
 
     func save(_ m: Mobile) {
@@ -388,10 +362,7 @@ struct Browser: View {
         .onAppear {
             browsing.wake()
             window.entitle(Place("browser"), browsing.title)
-            browsing.heard = { [weak m] host, said in m?.hear(host, said) }
-            browsing.watch(notices)
         }
-        .onChange(of: notices) { browsing.watch($0) }
         .onChange(of: browsing.title) { window.entitle(Place("browser"), $0) }
     }
 
@@ -399,8 +370,6 @@ struct Browser: View {
         guard #available(iOS 26.0, *), solo != nil, browsing.away.isEmpty, browsing.fault.isEmpty else { return nil }
         return browsing.deep
     }
-
-    private var notices: String { m.base.obj("jobs").text("notices") }
 
     private var reading: some View {
         GeometryReader { place in

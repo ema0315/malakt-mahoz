@@ -311,7 +311,7 @@ pub fn jobs(s: &Store) -> malakt_core::Result<Value> {
     let due = watch.due(watched::last(s), now_ms() / 1000);
     Ok(
         json!({"icon":s.workspace_prefs()?.ai_icon && yes("mobile.icon.enabled")?,"auto":saved::AUTO_RUN.read(s)?,
-        "os":saved::CATCH_OS.read(s)?,"notices":malakt_core::catch::page_script(saved::CATCH_BROWSER.read(s)?),
+        "os":saved::CATCH_OS.read(s)?,
         "ask":s.setting("mobile.download.ask")?.as_deref()!=Some("0"),
         "folder":dated(s)?,
          "waiting":runs::waiting(s)?,"watch":watch.enabled,"due":due,"refresh":yes(release::CHECKING)?,"early":release::early(s)?}),

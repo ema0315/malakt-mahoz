@@ -136,7 +136,7 @@ const TRACES: [Trace; 11] = [
     },
     Trace {
         id: "acp-muse",
-        signs: &[marked(CONFIG, ".config", "muse/auth.json", "\"meta\"")],
+        signs: &[at(CONFIG, ".config", "muse/auth.json")],
         uses: &[at(DATA, ".local/share", "muse/sessions")],
     },
 ];

@@ -138,7 +138,6 @@
     ]},
     {"id": "AiCatch", "name": "外部通知", "icon": "inbox", "rows": [
       {"id": "AiCatchOs", "name": "ほかのアプリの通知", "look": "catch_os", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化", "search": ["OS の通知", "ほかのアプリの通知を受け取る"]},
-      {"id": "AiCatchBrowser", "name": "アプリ内ブラウザ", "look": "switch", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化", "search": ["アプリ内ブラウザのページの通知を受け取る"]},
       {"id": "AiCatchRules", "name": "ルール", "look": "catch", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化", "note": "上から最初に一致したルールを使う", "search": ["上から順に見て、最初に合ったルールの指示でメイン bot が動く"]},
       {"id": "AiCatchRecent", "name": "最近の通知", "look": "caught", "folds": true, "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化"}
     ]}

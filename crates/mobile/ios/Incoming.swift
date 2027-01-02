@@ -1,15 +1,6 @@
 import SwiftUI
 
 extension Mobile {
-    func hear(_ host: String, _ said: String) {
-        guard !locked, said.hasPrefix("notice:"), let told = try? parsed(String(said.dropFirst(7))) else { return }
-        run { [self] in
-            let values: Record = ["source": "browser", "app": host, "title": told.text("title"), "body": told.text("body")]
-            let told = try await send(native("incoming", ["command": "capture", "values": values]))
-            if told.flag("changed") || told.flag("missed") { try await load() }
-        }
-    }
-
     fileprivate func dismiss(_ id: String) {
         run { [self] in
             _ = try await send(native("incoming", ["command": "dismiss", "values": ["id": id] as Record]))

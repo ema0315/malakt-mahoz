@@ -325,7 +325,6 @@ pub enum Note {
     LinkTab { url: Option<String> },
     Focused,
     Data { from: String, asked: String },
-    Notice { title: String, body: String },
     Download { note: crate::downloads::Note },
 }
 
@@ -345,7 +344,6 @@ impl Note {
             Event::LinkTab(url) => Self::LinkTab { url },
             Event::Focused => Self::Focused,
             Event::Data { from, asked } => Self::Data { from, asked },
-            Event::Notice { title, body } => Self::Notice { title, body },
             Event::Download(note) => Self::Download { note },
             Event::Pointer(_)
             | Event::Opened { .. }
@@ -375,7 +373,6 @@ impl Note {
             Self::LinkTab { url } => Event::LinkTab(url),
             Self::Focused => Event::Focused,
             Self::Data { from, asked } => Event::Data { from, asked },
-            Self::Notice { title, body } => Event::Notice { title, body },
             Self::Download { note } => Event::Download(note),
         }
     }
@@ -573,10 +570,6 @@ mod tests {
             Event::Data {
                 from: url.clone(),
                 asked: "q7xk2mvp".into(),
-            },
-            Event::Notice {
-                title: "w8dz".into(),
-                body: "c6ni".into(),
             },
             Event::Download(crate::downloads::Note::Progress {
                 url: url.clone(),

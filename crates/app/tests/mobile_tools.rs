@@ -55,7 +55,6 @@ const FOR_THE_OS_OF_THE_PC: &[&str] = &[
     "set_appearance.fonts",
     "set_appearance.mono_fonts",
     "set_ai_settings.catch_os",
-    "set_ai_settings.catch_browser",
 ];
 
 const DONE_BY_ANOTHER_TOOL_ON_THE_PHONE: &[(&str, &str)] = &[

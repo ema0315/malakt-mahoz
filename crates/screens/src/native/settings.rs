@@ -15,7 +15,7 @@ use malakt_core::{
 };
 use malakt_words::say;
 
-const SWITCHES: [Switch; 9] = [
+const SWITCHES: [Switch; 8] = [
     settings::CARDS,
     settings::FLOAT,
     settings::ARRANGE,
@@ -24,7 +24,6 @@ const SWITCHES: [Switch; 9] = [
     settings::BROWSER_LINKS,
     settings::AUTO_RUN,
     settings::CATCH_OS,
-    settings::CATCH_BROWSER,
 ];
 const AUTONOMY: &str = "AiAutonomy";
 const ASK_WHERE: &str = "mobile.download.ask";

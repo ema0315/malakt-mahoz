@@ -1717,7 +1717,6 @@ impl Session {
         let mut settings = self.settings_json(cx);
         let catcher = crate::catch::shared(cx).read(cx);
         settings["catch_os"] = json!(catcher.os);
-        settings["catch_browser"] = json!(catcher.browser);
         settings["catch_os_state"] = json!(catcher
             .state
             .label()
@@ -1881,14 +1880,9 @@ impl Session {
             self.set_auto_run(on, cx);
         }
         let catcher = crate::catch::shared(cx);
-        for cmd in [
-            patch
-                .on(settings::CATCH_OS)
-                .map(|on| crate::catch::Cmd::SetOs { on }),
-            patch
-                .on(settings::CATCH_BROWSER)
-                .map(|on| crate::catch::Cmd::SetBrowser { on }),
-        ]
+        for cmd in [patch
+            .on(settings::CATCH_OS)
+            .map(|on| crate::catch::Cmd::SetOs { on })]
         .into_iter()
         .flatten()
         {
@@ -2163,7 +2157,6 @@ mod tests {
             "AiWatchMinutes" => &[("set_ai_settings", "watch_minutes")],
             "AiWatchInstruction" => &[("set_ai_settings", "watch_instruction")],
             "AiCatchOs" => &[("set_ai_settings", "catch_os")],
-            "AiCatchBrowser" => &[("set_ai_settings", "catch_browser")],
             "AiCatchRules" => &[("create_catch_rule", ""), ("update_catch_rule", "")],
             "NoticeKeep" => &[("set_notice_keep", "keep")],
             "AlertTimed" => &[("set_due_alerts", "timed_minutes")],

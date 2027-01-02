@@ -175,13 +175,12 @@ pub enum AiRow {
     WatchMinutes,
     WatchInstruction,
     CatchOs,
-    CatchBrowser,
     CatchRules,
     CatchRecent,
 }
 
 impl AiRow {
-    pub const ALL: [AiRow; 29] = [
+    pub const ALL: [AiRow; 28] = [
         AiRow::Bots,
         AiRow::Service,
         AiRow::Custom,
@@ -208,7 +207,6 @@ impl AiRow {
         AiRow::WatchMinutes,
         AiRow::WatchInstruction,
         AiRow::CatchOs,
-        AiRow::CatchBrowser,
         AiRow::CatchRules,
         AiRow::CatchRecent,
     ];
@@ -239,9 +237,7 @@ impl AiRow {
             AiRow::Account | AiRow::Watch | AiRow::WatchMinutes | AiRow::WatchInstruction => {
                 AiGroup::Github
             }
-            AiRow::CatchOs | AiRow::CatchBrowser | AiRow::CatchRules | AiRow::CatchRecent => {
-                AiGroup::Catch
-            }
+            AiRow::CatchOs | AiRow::CatchRules | AiRow::CatchRecent => AiGroup::Catch,
         }
     }
 
@@ -273,7 +269,6 @@ impl AiRow {
             AiRow::WatchMinutes => say!("間隔"),
             AiRow::WatchInstruction => say!("AI への指示"),
             AiRow::CatchOs => say!("ほかのアプリの通知"),
-            AiRow::CatchBrowser => say!("アプリ内ブラウザ"),
             AiRow::CatchRules => say!("ルール"; "all"),
             AiRow::CatchRecent => say!("最近の通知"),
         }
@@ -334,7 +329,6 @@ impl AiRow {
                 "タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする"
             )],
             AiRow::CatchOs => &[mark!("OS の通知"), mark!("ほかのアプリの通知を受け取る")],
-            AiRow::CatchBrowser => &[mark!("アプリ内ブラウザのページの通知を受け取る")],
             AiRow::CatchRules => &[mark!(
                 "上から順に見て、最初に合ったルールの指示でメイン bot が動く"
             )],
@@ -370,7 +364,7 @@ impl AiRow {
             AiRow::Schedules => {
                 say!("定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース")
             }
-            AiRow::CatchOs | AiRow::CatchBrowser | AiRow::CatchRules | AiRow::CatchRecent => {
+            AiRow::CatchOs | AiRow::CatchRules | AiRow::CatchRecent => {
                 say!("AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化")
             }
             _ => "AI",
@@ -1793,7 +1787,6 @@ impl AiSettings {
             AiRow::Routines => self.routines_editor(true, cx),
             AiRow::Schedules => self.schedules_editor(true, cx),
             AiRow::CatchOs => self.catch_os(cx),
-            AiRow::CatchBrowser => self.catch_browser(cx),
             AiRow::CatchRules => self.catch_editor(cx),
             AiRow::CatchRecent => self.catch_recent(cx),
             AiRow::Arrange => crate::render::on_off(

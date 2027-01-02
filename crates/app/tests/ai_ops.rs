@@ -1846,20 +1846,6 @@ fn the_ai_hides_the_app_name_and_changes_the_icon(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_ai_turns_notifications_from_the_browser_on_and_off(cx: &mut TestAppContext) {
-    start(cx, Store::open_in_memory().unwrap());
-    let before = setting_tool(cx, "get_ai_settings", json!({})).unwrap();
-    assert_eq!(before["catch_browser"], false);
-    let changed = setting_tool(cx, "set_ai_settings", json!({"catch_browser": true})).unwrap();
-    assert_eq!(changed["catch_browser"], true);
-    let catcher = cx.update(|cx| malakt_mahoz::catch::shared(cx));
-    assert!(cx.update(|cx| catcher.read(cx).browser));
-    let changed = setting_tool(cx, "set_ai_settings", json!({"catch_browser": false})).unwrap();
-    assert_eq!(changed["catch_browser"], false);
-    assert!(!cx.update(|cx| catcher.read(cx).browser));
-}
-
-#[gpui_kit::test]
 fn the_ai_changes_only_the_asked_columns_of_the_saved_table(cx: &mut TestAppContext) {
     start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);

@@ -4497,7 +4497,6 @@ fn settings_shown_on_the_phone_change_and_stay_changed(cx: &mut TestAppContext, 
         "AiWatch",
         "AiWatchMinutes",
         "AiWatchInstruction",
-        "AiCatchBrowser",
         "Density",
         "AutoLock",
     ] {

@@ -484,9 +484,6 @@ op set_ai_settings(
   @doc("外部通知で、ほかのアプリの OS の通知を受け取る。macOS では受け取れない")
   catch_os?: boolean,
 
-  @doc("外部通知で、アプリ内ブラウザのページの通知を受け取る")
-  catch_browser?: boolean,
-
   @doc("AI のタブのシェル。get_screen の terminal_shells の id で、null は標準")
   ai_shell?: string | null,
 

@@ -1,12 +1,11 @@
 use malakt_words::say;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use gpui_kit::*;
 use malakt_catch::{Failure, Heard, Listener, Sink};
 use malakt_core::catch::{Caught, Hearing, Source};
-use malakt_core::settings::{Switch, CATCH_BROWSER, CATCH_OS};
+use malakt_core::settings::{Switch, CATCH_OS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -14,8 +13,6 @@ use crate::db;
 
 pub const KEY: &str = "catch";
 const LOGO: &[u8] = include_bytes!("../assets/icon/icon.png");
-
-static BROWSER_ON: AtomicBool = AtomicBool::new(false);
 
 pub type Start = Arc<dyn Fn(Sink) -> Result<Listener, Failure> + Send + Sync>;
 pub type Register = Arc<dyn Fn() -> Result<(), Failure> + Send + Sync>;
@@ -123,7 +120,6 @@ pub struct Recent {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Cmd {
     SetOs { on: bool },
-    SetBrowser { on: bool },
     Register,
     Access,
     OpenSettings,
@@ -134,7 +130,6 @@ pub enum Cmd {
 pub struct Catcher {
     remote: bool,
     pub os: bool,
-    pub browser: bool,
     pub supported: bool,
     pub state: State,
     pub recent: Vec<Recent>,
@@ -149,7 +144,6 @@ impl crate::ipc::Shared for Catcher {
     fn shown(&self, _only: Option<&HashSet<String>>, _cx: &App) -> Map<String, Value> {
         let mut fields = Map::new();
         fields.insert("os".into(), self.os.into());
-        fields.insert("browser".into(), self.browser.into());
         fields.insert("supported".into(), self.supported.into());
         fields.insert("state".into(), serde_json::json!(self.state));
         fields.insert("recent".into(), serde_json::json!(self.recent));
@@ -163,13 +157,6 @@ impl crate::ipc::Shared for Catcher {
     fn take(&mut self, fields: Map<String, Value>, cx: &mut Context<Self>) {
         if let Some(os) = crate::ipc::field::<bool>(&fields, "os") {
             self.os = os;
-        }
-        if let Some(browser) = crate::ipc::field::<bool>(&fields, "browser") {
-            if self.browser != browser {
-                self.browser = browser;
-                BROWSER_ON.store(browser, Ordering::Release);
-                cx.defer(move |cx| apply_to_pages(browser, cx));
-            }
         }
         if let Some(supported) = crate::ipc::field::<bool>(&fields, "supported") {
             self.supported = supported;
@@ -199,22 +186,6 @@ pub fn shared(cx: &App) -> Entity<Catcher> {
     cx.global::<Shared>().0.clone()
 }
 
-pub fn catching(cx: &App) -> bool {
-    cx.try_global::<Shared>()
-        .is_some_and(|shared| shared.0.read(cx).browser)
-}
-
-pub fn browser_on() -> bool {
-    BROWSER_ON.load(Ordering::Acquire)
-}
-
-fn apply_to_pages(on: bool, cx: &mut App) {
-    if cx.try_global::<crate::term::SharedTerms>().is_none() {
-        return;
-    }
-    crate::term::shared(cx).update(cx, |terms, cx| terms.set_catching(on, cx));
-}
-
 fn setting_on(switch: Switch, cx: &App) -> Result<bool, String> {
     let store = &db::shared(cx).read(cx).store;
     switch.read(store).map_err(|e| e.to_string())
@@ -229,7 +200,6 @@ pub fn init(cx: &mut App) {
     let catcher = cx.new(|_| Catcher {
         remote,
         os: false,
-        browser: false,
         supported,
         state: State::Off,
         recent: Vec::new(),
@@ -252,13 +222,9 @@ pub fn heard(caught: Caught, cx: &mut App) {
 
 impl Catcher {
     fn load(&mut self, cx: &mut Context<Self>) {
-        let loaded = setting_on(CATCH_OS, cx)
-            .and_then(|os| setting_on(CATCH_BROWSER, cx).map(|browser| (os, browser)));
-        match loaded {
-            Ok((os, browser)) => {
+        match setting_on(CATCH_OS, cx) {
+            Ok(os) => {
                 self.os = os && self.supported;
-                self.browser = browser;
-                BROWSER_ON.store(browser, Ordering::Release);
                 if self.os {
                     self.start(cx);
                 } else if !self.supported {
@@ -280,7 +246,6 @@ impl Catcher {
         }
         match cmd {
             Cmd::SetOs { on } => self.set_os(on, cx),
-            Cmd::SetBrowser { on } => self.set_browser(on, cx),
             Cmd::Register => self.register(cx),
             Cmd::Access => self.access(cx),
             Cmd::OpenSettings => cx.open_url("ms-settings:privacy-notifications"),
@@ -329,16 +294,6 @@ impl Catcher {
             self.listener = None;
             self.state = State::Off;
         }
-        cx.notify();
-    }
-
-    fn set_browser(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.browser == on || !self.save(CATCH_BROWSER, on, cx) {
-            return;
-        }
-        self.browser = on;
-        BROWSER_ON.store(on, Ordering::Release);
-        cx.defer(move |cx| apply_to_pages(on, cx));
         cx.notify();
     }
 

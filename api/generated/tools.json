@@ -3140,7 +3140,7 @@
     {
       "name": "list_catch_rules",
       "group": "data",
-      "description": "外部通知のルールの一覧を、上から見る順で返す。外部通知は、ほかのアプリの OS の通知と、アプリ内ブラウザのページの通知を受け取り、最初に合ったルールの指示でメインの bot が動く設定。受け取るかどうかは set_ai_settings の catch_os と catch_browser。",
+      "description": "外部通知のルールの一覧を、上から見る順で返す。外部通知は、ほかのアプリの OS の通知を受け取り、最初に合ったルールの指示でメインの bot が動く設定。受け取るかどうかは set_ai_settings の catch_os。",
       "input_schema": {
         "type": "object",
         "properties": {},
@@ -5081,10 +5081,6 @@
           "catch_os": {
             "type": "boolean",
             "description": "外部通知で、ほかのアプリの OS の通知を受け取る。macOS では受け取れない"
-          },
-          "catch_browser": {
-            "type": "boolean",
-            "description": "外部通知で、アプリ内ブラウザのページの通知を受け取る"
           },
           "ai_shell": {
             "type": [

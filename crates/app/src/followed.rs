@@ -1,5 +1,5 @@
 use gpui_kit::*;
-use malakt_core::settings::{CATCH_BROWSER, CATCH_OS};
+use malakt_core::settings::CATCH_OS;
 
 use crate::{ai, catch, db, downloads, term};
 
@@ -21,13 +21,9 @@ fn follow(cx: &mut App) {
     ai::shared(cx).update(cx, |session, cx| session.follow_saved(cx));
     let store = &db::shared(cx).read(cx).store;
     let os = CATCH_OS.read(store).unwrap_or(CATCH_OS.standard);
-    let browser = CATCH_BROWSER.read(store).unwrap_or(CATCH_BROWSER.standard);
     catch::shared(cx).update(cx, |catcher, cx| {
         if catcher.os != os {
             catcher.act(catch::Cmd::SetOs { on: os }, cx);
-        }
-        if catcher.browser != browser {
-            catcher.act(catch::Cmd::SetBrowser { on: browser }, cx);
         }
     });
 }

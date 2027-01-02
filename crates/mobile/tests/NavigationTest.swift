@@ -740,7 +740,7 @@ private let turnLimit = 120
             ("new artifact", artifactAdded), ("written artifact", artifactWritten), ("artifact page", artifactShown), ("tone of an artifact", artifactTone), ("answer to an artifact", artifactAnswer), ("page of an artifact saved", artifactSnapshot),
             ("draft on an artifact", artifactDraft), ("text written on an artifact", artifactSaved), ("request of an artifact", artifactAsks), ("certificate of an artifact", artifactCert),
             ("failed check", checkFailed), ("list of runs", runsListed),
-            ("failure notice", noticeFailed), ("notices off", noticesOff), ("notices on", noticesOn), ("notice without a rule", noticeUnruled), ("caught notice", noticeCaught),
+            ("failure notice", noticeFailed),
             ("lock before a PC", pcLock), ("letters of a code", pcLetters), ("joining stopped", pcStopped), ("PC refused", pcRefused), ("PC accepted", pcAccepted),
             ("profile of a PC", mirrorShown), ("sync with a PC", mirrorSynced), ("PC that only shows", mirrorView), ("usage on a PC", mirrorUsage), ("model on a PC", mirrorModel),
             ("effort on a PC", mirrorEffort), ("service on a PC", mirrorService), ("server on a PC", mirrorServer), ("first service on a PC", mirrorFirstService),
@@ -5662,65 +5662,6 @@ private let turnLimit = 120
         await tap("run:" + failed)
         await capture("runs")
         await tap("チャットに戻る")
-    }
-
-    private func catching(_ on: Bool) async throws {
-        _ = try answering("cat")
-        let rule = try await act("make", ["kind": "catch", "workspace": nil]).selfID
-        try await put("catch", rule, "name", "p2syj7")
-        try await put("catch", rule, "app", "q7xk2mvp.example")
-        try await put("catch", rule, "enabled", true)
-        if on { try await put("settings", "", "AiCatchBrowser", true) }
-        try await m.load()
-    }
-
-    private func caught() async -> [Record] { ((try? await m.read(screen("caught"))) ?? [:]).rows("rows") }
-
-    private func noticesOff() async throws {
-        try await catching(false)
-        try await ring("q7xk2mvp.example", false)
-        await rest()
-        check(try await m.read(screen("caught")).rows("rows").isEmpty, "notice while the setting is off")
-    }
-
-    private func noticesOn() async throws {
-        m.settings("AiCatch")
-        await tap("switch:AiCatchBrowser")
-        await wait("setting for notices of pages") { m.base.obj("jobs").text("notices").contains("const ON = true;") }
-        check(button("switch:AiCatchOs") == nil, "notices of other apps")
-    }
-
-    private func noticeUnruled() async throws {
-        try await catching(true)
-        try await ring("q5m38g.example", true)
-        await wait("notice without a rule") { await caught().first?.text("title") == first }
-        let rows = await caught()
-        check(rows.count == 1 && !rows.contains { $0.flag("held") }, "notice of a frame in the page")
-    }
-
-    private func noticeCaught() async throws {
-        try await catching(true)
-        try await ring("q7xk2mvp.example", true)
-        await wait("caught notice") { await caught().contains { $0.flag("held") && $0.text("title") == first } }
-        let rows = await caught()
-        check(rows.count == 1, "notice of a frame in the page")
-        guard let held = rows.first(where: { $0.flag("held") })?.selfID else { throw Failure("caught") }
-        m.settings("AiCatch")
-        await tap("caught:" + held)
-        let draft = Talk.draftKey(m.base.text("mainBotId"), "")
-        await wait("answer to the notice") { m.window.place.kind == "bot" && m.drafts[draft].contains(first) }
-    }
-
-    private func ring(_ host: String, _ on: Bool) async throws {
-        guard let file = Bundle.main.url(forResource: "notice", withExtension: "html") else { throw Failure("notice.html") }
-        let html = try String(contentsOf: file, encoding: .utf8)
-        m.window.go(Place("browser"))
-        let web = m.window.browser
-        await wait("page watched") { web.web.window === window && web.web.configuration.userContentController.userScripts.contains { $0.source.contains("const ON = \(on);") } }
-        web.web.loadHTMLString(html, baseURL: URL(string: "https://\(host)/"))
-        await wait("page of \(host)", 90) { web.host == host && web.title == "m5zx82" && !web.loading }
-        _ = await told(web.web, "ring(); ''")
-        await wait("notice of \(host)") { web.title == "q5m38g" }
     }
 
     private func controls() -> [TouchView] {

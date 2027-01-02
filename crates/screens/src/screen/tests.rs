@@ -1777,12 +1777,12 @@ fn a_notice_without_a_rule_makes_the_rule_of_its_app() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = crate::Client::open(dir.path().join("k92cvb")).unwrap();
     m.store
-        .set_setting(malakt_core::catch::BROWSER_SETTING, Some("1"))
+        .set_setting(malakt_core::catch::OS_SETTING, Some("1"))
         .unwrap();
     let mut send =
         |ask: Value| -> Value { serde_json::from_str(&m.call(&ask.to_string())).unwrap() };
     let capture = json!({"op":"native","action":"incoming","command":"capture","values":{
-        "source":"browser","app":"c77xj9","title":"d4v4w5","body":"p34p7s"
+        "source":"os","app":"c77xj9","title":"d4v4w5","body":"p34p7s"
     }});
     let caught = json!({"op":"screen","view":"caught"});
     send(capture.clone());
@@ -1801,14 +1801,14 @@ fn every_notice_without_a_rule_stays_in_the_list() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = crate::Client::open(dir.path().join("k92cvb")).unwrap();
     m.store
-        .set_setting(malakt_core::catch::BROWSER_SETTING, Some("1"))
+        .set_setting(malakt_core::catch::OS_SETTING, Some("1"))
         .unwrap();
     let mut send =
         |ask: Value| -> Value { serde_json::from_str(&m.call(&ask.to_string())).unwrap() };
     for n in 1..=25 {
         let told = send(
             json!({"op":"native","action":"incoming","command":"capture","values":{
-                "source":"browser","app":"c77xj9","title":"d4v4w5","body":n.to_string()
+                "source":"os","app":"c77xj9","title":"d4v4w5","body":n.to_string()
             }}),
         );
         assert_eq!(told["missed"], true);
