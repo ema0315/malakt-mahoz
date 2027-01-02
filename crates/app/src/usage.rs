@@ -90,7 +90,7 @@ pub struct AgentShell {
 }
 
 pub type RunFn = dyn Fn(&str, &malakt_ai::shell::Shell) -> Result<String, String> + Send + Sync;
-type QuotaFn = dyn Fn(&malakt_ai::shell::Shell) -> Result<Value, String> + Send + Sync;
+pub type QuotaFn = dyn Fn(&malakt_ai::shell::Shell) -> Result<Value, String> + Send + Sync;
 
 struct SharedUsage(Entity<Usage>);
 
@@ -268,6 +268,10 @@ pub fn present(cx: &App) -> Option<Entity<Usage>> {
 
 pub fn set_shell_run(run: Arc<RunFn>, cx: &mut App) {
     shared(cx).update(cx, |usage, _| usage.run = run);
+}
+
+pub fn set_quota(quota: Arc<QuotaFn>, cx: &mut App) {
+    shared(cx).update(cx, |usage, _| usage.quota = quota);
 }
 
 pub fn set_talk(talk: Arc<TalkFn>, cx: &mut App) {

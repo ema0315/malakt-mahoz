@@ -136,7 +136,9 @@ fn start_with(cx: &mut TestAppContext, mut store: Store, bots: (AiBot, AiBot, Ai
     }
     let config = AiConfig {
         cursor: None,
-        sdk: malakt_ai::cursor_sdk::installed_in("q7xk2mvp".into()),
+        sdk: SDK_AT_START
+            .with(|sdk| sdk.take())
+            .unwrap_or_else(|| malakt_ai::cursor_sdk::installed_in("q7xk2mvp".into())),
         keys,
         env: Arc::new(|_| None),
         post: Arc::new({
@@ -3758,6 +3760,159 @@ every_place!(
     shows_the_chatgpt_account_of_its_own_bot_here
 );
 
+#[derive(Default)]
+struct GrokNode {
+    refuses: std::sync::atomic::AtomicBool,
+    asked: Mutex<Vec<Value>>,
+}
+
+impl malakt_ai::cursor_sdk::Node for GrokNode {
+    fn talk(
+        &self,
+        ask: &Value,
+        _: &std::sync::atomic::AtomicBool,
+        said: &mut dyn FnMut(&Value),
+    ) -> Result<Value, malakt_ai::cursor_api::Failed> {
+        self.asked.lock().unwrap().push(ask.clone());
+        match ask["do"].as_str() {
+            Some("login") if self.refuses.load(std::sync::atomic::Ordering::SeqCst) => {
+                Err(malakt_ai::cursor_api::Failed::Refused("z8gm4pnd".into()))
+            }
+            Some("login") => {
+                said(&json!({"url": "https://q7xk2mvp.example"}));
+                Ok(json!({"apiKey": "k3v8q7xk", "email": "q7@k3v8.example"}))
+            }
+            Some("models") => Ok(json!({"items": [
+                {"id": "q7xk2mvp", "displayName": "Q7xk 2mvp"},
+            ]})),
+            _ => Ok(json!({"result": "名前はまだ無い。", "agentId": "agent-q7"})),
+        }
+    }
+}
+
+fn signs_in_to_grok_and_sends_here(cx: &mut TestAppContext, spot: Spot) {
+    let node = Arc::new(GrokNode::default());
+    node.refuses
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    SDK_AT_START.with(|sdk| sdk.replace(Some(node.clone())));
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::GrokBuild, cx)));
+    let until = |cx: &mut TestAppContext, id: &'static str| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            here.cx(cx).run_until_parked();
+            if found_here(cx, &here, id) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{spot:?}: {id}");
+    };
+    until(cx, "ai-empty-grok-sign-in");
+    click_here(cx, &here, "ai-empty-grok-sign-in");
+    until(cx, "ai-empty-grok-error");
+    node.refuses
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    click_here(cx, &here, "ai-empty-grok-sign-in");
+    let chat = here.chat.clone();
+    let settings = |cx: &mut TestAppContext, open: bool| {
+        here.cx(cx).update(|cx| {
+            chat.update(cx, |pane, cx| {
+                pane.settings_open = open;
+                cx.notify();
+            })
+        });
+    };
+    settings(cx, true);
+    until(cx, "ai-grok-sign-out");
+    settings(cx, false);
+
+    say_here(cx, &here, "吾輩は猫である");
+    let sent = || {
+        let asked = node.asked.lock().unwrap();
+        asked
+            .iter()
+            .any(|ask| ask["do"] == "send" && ask["apiKey"] == "k3v8q7xk")
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        if sent() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(sent(), "{spot:?}: {:?}", node.asked.lock().unwrap());
+    until_here(cx, &here, "名前はまだ無い", |s| !s.busy);
+
+    on.update(|cx| talk.update(cx, |s, cx| s.sign_out_grok(cx)));
+    settings(cx, true);
+    until(cx, "ai-grok-sign-in");
+}
+every_place!(
+    every_place_signs_in_to_grok_and_sends_here,
+    signs_in_to_grok_and_sends_here
+);
+
+fn reads_usage_again_when_the_quota_is_switched_on_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_ai::shell::Shell;
+    use malakt_mahoz::usage::{self, Plan};
+    let world = start(cx);
+    let asked: Arc<Mutex<Vec<Shell>>> = Arc::default();
+    let quota = |asked: Arc<Mutex<Vec<Shell>>>| {
+        Arc::new(move |shell: &Shell| {
+            asked.lock().unwrap().push(shell.clone());
+            Ok::<_, String>(json!({"pools": [{"poolId": "plan", "meters": [
+                {"meterId": "five_hour", "usedPercent": 85}
+            ]}]}))
+        }) as Arc<usage::QuotaFn>
+    };
+    cx.update(|cx| usage::set_quota(quota(asked.clone()), cx));
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let claude = *Provider::ALL
+        .iter()
+        .find(|p| p.as_str() == "acp-claude")
+        .unwrap();
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(claude, cx)));
+    wait_label_here(cx, &here, "使用量", true, spot);
+    let apart = Shell::Wsl {
+        distro: "h3nd8wzr".into(),
+    };
+    cx.update(|cx| usage::used_in(Plan::ClaudeCode, &apart, cx));
+    for _ in 0..50 {
+        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(asked.lock().unwrap().is_empty(), "{spot:?}");
+
+    on.update(|cx| talk.update(cx, |s, cx| s.set_claude_quota(true, cx)));
+    let both = || {
+        let asked = asked.lock().unwrap();
+        asked.contains(&apart) && asked.iter().any(|shell| *shell != apart)
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        if both() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(both(), "{spot:?}: {:?}", asked.lock().unwrap());
+    wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
+}
+every_place!(
+    every_place_reads_usage_again_when_the_quota_is_switched_on_here,
+    reads_usage_again_when_the_quota_is_switched_on_here
+);
+
 fn usage_tip_here(cx: &mut TestAppContext, here: &Here) -> Vec<String> {
     let mut lines = Vec::new();
     ui(&mut here.cx(cx), here.window, |window, _| {
@@ -3915,6 +4070,11 @@ every_place!(
     every_place_keeps_the_usage_inside_its_button_here,
     keeps_the_usage_inside_its_button_here
 );
+
+thread_local! {
+    static SDK_AT_START: std::cell::RefCell<Option<Arc<dyn malakt_ai::cursor_sdk::Node>>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 thread_local! {
     static GO_KEY_AT_START: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };

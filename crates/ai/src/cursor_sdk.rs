@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, TryLockError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD;
@@ -15,11 +15,13 @@ use crate::cursor::{writing, Entry, Selection};
 use crate::cursor_api::{images_of, Denial, Done, Failed};
 use crate::files;
 use crate::keys::KeyStore;
+use crate::shell;
 
 const VERSION: &str = "1.7.0";
 const RUNNER: &str = include_str!("cursor_sdk.mjs");
 const NODE_FLOOR: (u32, u32) = (22, 13);
 const ENTRY: &str = "grok-build-account";
+const INSTALLED: &str = "installed-sdk";
 const STEP: Duration = Duration::from_millis(200);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
@@ -201,41 +203,89 @@ fn need_node() -> Failed {
     Failed::Refused(say!("Node.js 22.13 以降が必要です。nodejs.org から入れてください。").into())
 }
 
+fn unready(error: std::io::Error) -> Failed {
+    Failed::Refused(crate::fault(
+        say!("Grok Build の SDK を入れられませんでした。"),
+        error,
+    ))
+}
+
+fn turn_of<'a>(
+    one: &'a Mutex<()>,
+    stop: &AtomicBool,
+) -> Result<std::sync::MutexGuard<'a, ()>, Failed> {
+    loop {
+        match one.try_lock() {
+            Ok(held) => return Ok(held),
+            Err(TryLockError::Poisoned(held)) => return Ok(held.into_inner()),
+            Err(TryLockError::WouldBlock) if stop.load(Ordering::Relaxed) => {
+                return Err(Failed::Stopped)
+            }
+            Err(TryLockError::WouldBlock) => std::thread::sleep(STEP),
+        }
+    }
+}
+
+fn install(via: &shell::Via, spec: &shell::Spec, stop: &AtomicBool) -> Result<(), Failed> {
+    let (tx, events) = mpsc::channel();
+    let running = shell::spawn_via(
+        via,
+        spec,
+        move |event| drop(tx.send(event)),
+        &shell::WSL_RETRY_WAITS,
+    )
+    .map_err(unready)?;
+    let mut said = String::new();
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            running.kill().map_err(unready)?;
+            return Err(Failed::Stopped);
+        }
+        match events.recv_timeout(STEP) {
+            Ok(shell::Event::Stderr(line)) => {
+                said.push_str(&line);
+                said.push('\n');
+            }
+            Ok(shell::Event::Stdout(_)) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(shell::Event::Exit(Some(0))) => return Ok(()),
+            Ok(shell::Event::Exit(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(unready(std::io::Error::other(said)))
+            }
+        }
+    }
+}
+
+fn holds_sdk(dir: &Path) -> bool {
+    let finished = std::fs::read_to_string(dir.join(INSTALLED)).is_ok_and(|kept| kept == VERSION);
+    let manifest = dir.join("node_modules/@cursor/sdk/package.json");
+    finished
+        && std::fs::read_to_string(manifest)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|kept| kept["version"] == VERSION)
+}
+
 impl Installed {
-    fn ready(&self) -> Result<(), Failed> {
+    fn ready(&self, stop: &AtomicBool) -> Result<(), Failed> {
         static ONE: Mutex<()> = Mutex::new(());
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let version = crate::shell::command_of("node", &["--version"])
+        let _one = turn_of(&ONE, stop)?;
+        let version = shell::command_of("node", &["--version"])
             .output()
             .map_err(|_| need_node())?;
         let version = String::from_utf8_lossy(&version.stdout);
         if version_of(&version).is_none_or(|version| version < NODE_FLOOR) {
             return Err(need_node());
         }
-        let broke = |e: std::io::Error| {
-            Failed::Refused(crate::fault(
-                say!("Grok Build の SDK を入れられませんでした。"),
-                e,
-            ))
-        };
-        std::fs::create_dir_all(&self.dir).map_err(broke)?;
-        let manifest = self.dir.join("node_modules/@cursor/sdk/package.json");
-        let kept = std::fs::read_to_string(manifest)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-        if kept.is_none_or(|kept| kept["version"] != VERSION) {
+        std::fs::create_dir_all(&self.dir).map_err(unready)?;
+        if !holds_sdk(&self.dir) {
             let package = format!("@cursor/sdk@{VERSION}");
             let args = ["install", "--no-audit", "--no-fund", package.as_str()];
-            let done = crate::shell::command_of("npm", &args)
-                .current_dir(&self.dir)
-                .output()
-                .map_err(broke)?;
-            if !done.status.success() {
-                let said = String::from_utf8_lossy(&done.stderr);
-                return Err(broke(std::io::Error::other(said.into_owned())));
-            }
+            let mut npm = shell::Spec::direct("npm", args.map(str::to_owned).to_vec());
+            npm.cwd = Some(self.dir.clone());
+            install(&shell::Via::default(), &npm, stop)?;
+            std::fs::write(self.dir.join(INSTALLED), VERSION).map_err(unready)?;
         }
-        std::fs::write(self.dir.join("runner.mjs"), RUNNER).map_err(broke)
+        std::fs::write(self.dir.join("runner.mjs"), RUNNER).map_err(unready)
     }
 }
 
@@ -246,7 +296,7 @@ impl Node for Installed {
         stop: &AtomicBool,
         said: &mut dyn FnMut(&Value),
     ) -> Result<Value, Failed> {
-        self.ready()?;
+        self.ready(stop)?;
         if stop.load(Ordering::Relaxed) {
             return Err(Failed::Stopped);
         }
@@ -256,7 +306,7 @@ impl Node for Installed {
                 e,
             ))
         };
-        let mut child = crate::shell::command_of("node", &["runner.mjs"])
+        let mut child = shell::command_of("node", &["runner.mjs"])
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -434,5 +484,54 @@ mod tests {
         assert!(version_of("v22.12.9").unwrap() < NODE_FLOOR);
         assert!(version_of("v23.0.0").unwrap() >= NODE_FLOOR);
         assert_eq!(version_of("q7xk2mvp"), None);
+    }
+
+    fn npm() -> shell::Spec {
+        shell::Spec::direct("q7xk2mvp", Vec::new())
+    }
+
+    #[test]
+    fn cancelling_while_the_sdk_is_installed_ends_the_installer() {
+        let fake = shell::fake::Fake::new(|io| {
+            io.wait_for_a_stop();
+            None
+        });
+        let done = install(&fake.via(), &npm(), &AtomicBool::new(true));
+        assert!(matches!(done, Err(Failed::Stopped)));
+        assert_eq!(fake.ended(), [1]);
+    }
+
+    #[test]
+    fn an_installer_that_fails_is_reported_and_one_that_ends_well_is_not() {
+        let fake = shell::fake::Fake::new(|mut io| {
+            io.warn("k3v8q7xk");
+            Some(i32::from(io.round == 1))
+        });
+        let failed = install(&fake.via(), &npm(), &AtomicBool::new(false));
+        assert!(matches!(failed, Err(Failed::Refused(_))));
+        install(&fake.via(), &npm(), &AtomicBool::new(false)).unwrap();
+        assert!(fake.ended().is_empty());
+    }
+
+    #[test]
+    fn a_cancelled_wait_for_another_install_gives_up() {
+        let one = Mutex::new(());
+        let held = one.lock().unwrap();
+        let waited = turn_of(&one, &AtomicBool::new(true));
+        assert!(matches!(waited, Err(Failed::Stopped)));
+        drop(held);
+        assert!(turn_of(&one, &AtomicBool::new(true)).is_ok());
+    }
+
+    #[test]
+    fn a_half_installed_sdk_is_installed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let sdk = dir.path().join("node_modules/@cursor/sdk");
+        std::fs::create_dir_all(&sdk).unwrap();
+        let manifest = json!({"version": VERSION}).to_string();
+        std::fs::write(sdk.join("package.json"), manifest).unwrap();
+        assert!(!holds_sdk(dir.path()));
+        std::fs::write(dir.path().join(INSTALLED), VERSION).unwrap();
+        assert!(holds_sdk(dir.path()));
     }
 }

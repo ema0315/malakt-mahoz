@@ -6578,6 +6578,18 @@ impl AiPane {
                             this.session.update(cx, |s, cx| s.sign_in_grok(cx));
                         })),
                 ));
+                start = start.when_some(session.grok_error.clone(), |d, error| {
+                    d.child(
+                        div()
+                            .id("ai-empty-grok-error")
+                            .max_w(px(320.))
+                            .text_xs()
+                            .text_center()
+                            .text_color(theme.danger)
+                            .child(error)
+                            .test_support(),
+                    )
+                });
             } else if !has_key && session.provider == malakt_ai::Provider::ChatGpt {
                 start = start.child(feel::gloss(
                     button("ai-empty-sign-in")
