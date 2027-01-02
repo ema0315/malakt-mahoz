@@ -98,7 +98,7 @@ final class PullView: UIView, UIGestureRecognizerDelegate {
             if current is WKWebView, pull.down || !edge { return false }
             if let scroll = current as? UIScrollView {
                 if pull.down {
-                    if writing != nil { return false }
+                    if writing != nil && !Presses.away { return false }
                     scrolls.append(scroll)
                 } else if !edge, scroll.contentSize.width > scroll.bounds.width + 1 { return false }
             }
