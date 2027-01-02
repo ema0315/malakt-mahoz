@@ -1548,6 +1548,7 @@ pub struct Session {
     pub guests: Vec<Guest>,
     outside_seen: u64,
     asked_guests: Vec<EntityId>,
+    moving: Vec<EntityId>,
     background: Vec<Conv>,
     front: Option<String>,
     results: Vec<(String, ThreadResult)>,
@@ -2565,6 +2566,7 @@ impl Session {
             guests: Vec::new(),
             outside_seen: 0,
             asked_guests: Vec::new(),
+            moving: Vec::new(),
             background: Vec::new(),
             front: None,
             results: Vec::new(),
@@ -3262,8 +3264,14 @@ impl Session {
                     cx,
                 ));
             }
-            self.guests[at].views += 1;
-            return Ok(self.guests[at].session.clone());
+            let session = self.guests[at].session.clone();
+            match self.moving.iter().position(|id| *id == session.entity_id()) {
+                Some(moved) => {
+                    self.moving.swap_remove(moved);
+                }
+                None => self.guests[at].views += 1,
+            }
+            return Ok(session);
         }
         let Some(info) = self.chats.iter().find(|c| c.id == chat).cloned() else {
             if let Some(t) = self.threads.iter().find(|t| t.id == chat).cloned() {
@@ -3572,6 +3580,26 @@ impl Session {
             }
         }
         self.new_guest(bot, cx)
+    }
+
+    pub fn keep_for_move(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
+        if self.is_mirror() {
+            if !self.holds_guest(session) {
+                return;
+            }
+            let key = session.read(cx).mirror_key().map(str::to_owned);
+            if let Some(key) = key {
+                self.ask_owner(cx, || Cmd::KeepForMove { key });
+            }
+            return;
+        }
+        let Some(at) = self.guests.iter().position(|g| g.session == *session) else {
+            return;
+        };
+        if session.read(cx).busy && !self.moving.contains(&session.entity_id()) {
+            self.guests[at].views += 1;
+            self.moving.push(session.entity_id());
+        }
     }
 
     pub fn release_guest(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {

@@ -232,6 +232,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     ai_tools::init(cx);
     serve_shell_panes(cx);
     serve_open_in_place(cx);
+    serve_seek_in_place(cx);
     bot_focus::serve(cx);
     ipc::watch_windows(cx);
     faults::init(cx);
@@ -698,13 +699,21 @@ fn in_main(op: MainOp, window: &mut Window, cx: &mut App) {
 }
 
 const OPEN_IN_PLACE: &str = "main.open_in_place";
+const SEEK_IN_PLACE: &str = "main.seek_in_place";
 
 pub(crate) fn open_in_place(op: MainOp, window: &mut Window, cx: &mut App) {
     if matches!(op, MainOp::ViewAttachment(_) | MainOp::OpenAttachment(_)) {
         return in_main(op, window, cx);
     }
-    if run_in_place(&op, Some(window), cx) {
+    let others = other_processes(&op, cx);
+    if run_in_place(&op, Some(window), others.is_empty(), cx) {
         return;
+    }
+    if !others.is_empty() {
+        ipc::allow_foreground();
+        if seek_in_place(&op, others, cx) || run_in_place(&op, Some(window), true, cx) {
+            return;
+        }
     }
     if ipc::is_child(cx) {
         ipc::allow_foreground();
@@ -736,9 +745,74 @@ fn serve_open_in_place(cx: &mut App) {
     ipc::on_note(
         OPEN_IN_PLACE,
         |body, _, cx| match serde_json::from_value::<MainOp>(body) {
-            Ok(op) => {
-                if !run_in_place(&op, None, cx) {
-                    in_recent_task_window(&op, cx);
+            Ok(op) => open_here_or_recent(&op, cx),
+            Err(error) => {
+                eprintln!(
+                    "{}",
+                    say!(
+                        "別のウィンドウから届いた、開く画面を読めませんでした: {error}",
+                        error
+                    )
+                )
+            }
+        },
+        cx,
+    );
+}
+
+fn open_here_or_recent(op: &MainOp, cx: &mut App) {
+    if !run_in_place(op, None, true, cx) {
+        in_recent_task_window(op, cx);
+    }
+}
+
+fn other_processes(op: &MainOp, cx: &App) -> Vec<u64> {
+    if op.task(cx).is_none() {
+        return Vec::new();
+    }
+    let mut others: Vec<u64> = ipc::remote_windows(cx)
+        .iter()
+        .map(|window| window.proc)
+        .filter(|proc| *proc != 0)
+        .collect();
+    others.sort_unstable();
+    others.dedup();
+    others
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Seek {
+    op: MainOp,
+    left: Vec<u64>,
+}
+
+fn seek_in_place(op: &MainOp, mut left: Vec<u64>, cx: &mut App) -> bool {
+    while let Some(next) = left.pop() {
+        let body = serde_json::json!({ "op": op, "left": left });
+        if ipc::send_note(Some(next), SEEK_IN_PLACE, body, cx) {
+            return true;
+        }
+    }
+    false
+}
+
+fn serve_seek_in_place(cx: &mut App) {
+    ipc::on_note(
+        SEEK_IN_PLACE,
+        |body, _, cx| match serde_json::from_value::<Seek>(body) {
+            Ok(Seek { op, left }) => {
+                if run_in_place(&op, None, false, cx) || seek_in_place(&op, left, cx) {
+                    return;
+                }
+                if !ipc::is_child(cx) {
+                    return open_here_or_recent(&op, cx);
+                }
+                let body = serde_json::json!(op);
+                if !ipc::send_note(Some(0), OPEN_IN_PLACE, body, cx) {
+                    eprintln!(
+                        "{}",
+                        say!("メインのウィンドウに、開く画面を渡せませんでした")
+                    );
                 }
             }
             Err(error) => {
@@ -755,8 +829,8 @@ fn serve_open_in_place(cx: &mut App) {
     );
 }
 
-fn run_in_place(op: &MainOp, current: Option<&mut Window>, cx: &mut App) -> bool {
-    let Some((handle, root, pane)) = place_for(op, current.as_deref(), cx) else {
+fn run_in_place(op: &MainOp, current: Option<&mut Window>, or_main: bool, cx: &mut App) -> bool {
+    let Some((handle, root, pane)) = place_for(op, current.as_deref(), or_main, cx) else {
         return false;
     };
     let show = |window: &mut Window, cx: &mut App| {
@@ -781,6 +855,7 @@ fn run_in_place(op: &MainOp, current: Option<&mut Window>, cx: &mut App) -> bool
 fn place_for(
     op: &MainOp,
     current: Option<&Window>,
+    or_main: bool,
     cx: &App,
 ) -> Option<(
     AnyWindowHandle,
@@ -821,7 +896,7 @@ fn place_for(
             }
         }
     }
-    let handle = session::main_window(cx)?;
+    let handle = session::main_window(cx).filter(|_| or_main)?;
     let root = root_of(handle)?;
     let pane = root.read(cx).task_panes(cx).into_iter().next()?;
     Some((handle, root, pane))

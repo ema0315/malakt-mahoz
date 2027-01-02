@@ -1102,6 +1102,10 @@ impl MainView {
             None => self.bot_pane.clone(),
         };
         if self.layout.panes().len() > 1 {
+            if let Some(pane) = &keep {
+                let talk = pane.read(cx).session().clone();
+                crate::ai::shared(cx).update(cx, |s, cx| s.keep_for_move(&talk, cx));
+            }
             self.close_pane(id, window, cx);
         }
         Some(Detached {
