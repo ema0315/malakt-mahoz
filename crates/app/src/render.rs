@@ -5685,7 +5685,9 @@ impl MainView {
                 .child(
                     canvas(
                         move |bounds, _, _| {
-                            seen.borrow_mut().insert(which, bounds.size.height);
+                            if !wide {
+                                seen.borrow_mut().insert(which, bounds.size.height);
+                            }
                         },
                         |_, _, _, _| {},
                     )

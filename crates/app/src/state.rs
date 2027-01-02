@@ -2521,7 +2521,8 @@ impl MainView {
             .and_then(|id| detail.comments.iter().find(|c| &c.id == id));
         if let Some(comment) = comment {
             let shown = inputs.comment_edit.read(cx).value();
-            if let Some(text) = newer(&shown, &mut opened.comment, comment.body.clone()) {
+            let now = comment.body.clone();
+            if let Some(text) = newer_with_spaces(&shown, &mut opened.comment, now) {
                 inputs
                     .comment_edit
                     .update(cx, |s, cx| s.set_value(text, window, cx));

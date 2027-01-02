@@ -3214,6 +3214,13 @@ impl Terms {
         if page.engine.is_some() || page.creating || page.error.is_some() {
             return;
         }
+        if self.building {
+            self.cold.push(id);
+            return;
+        }
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
         page.creating = true;
         page.bounds.get_or_insert(Bounds {
             origin: Point::default(),
@@ -3296,6 +3303,9 @@ impl Terms {
         cx: &mut Context<Self>,
     ) {
         self.building = false;
+        for cold in std::mem::take(&mut self.cold) {
+            cx.defer(move |cx| warm_here(cold, cx));
+        }
         cx.notify();
         let Some(page) = self.page_mut(id) else {
             return;

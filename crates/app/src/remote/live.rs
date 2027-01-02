@@ -136,6 +136,7 @@ fn drawn(id: &str, session: &Session, cx: &App) -> Value {
 pub(super) struct Rows {
     shown: Map<String, Value>,
     held: Option<&'static str>,
+    usage: Option<Value>,
     provider: Provider,
     config: KeyConfig,
 }
@@ -150,6 +151,9 @@ impl Rows {
             held: ["AiKey", "AiChatGpt"]
                 .into_iter()
                 .find(|id| shown.contains_key(*id)),
+            usage: session
+                .key_unread()
+                .then(|| drawn("AiUsageShell", session, cx)),
             shown,
             provider: session.provider,
             config: session.key_config(),
@@ -159,6 +163,9 @@ impl Rows {
     pub(super) fn with_key(mut self) -> Value {
         if let Some(held) = self.held {
             let found = keys::lookup(&*self.config.0, self.provider, |name| (self.config.1)(name));
+            if let (Some(usage), Ok(Some((_, Source::ChatGpt)))) = (self.usage.take(), &found) {
+                self.shown["AiUsageShell"] = usage;
+            }
             self.shown[held] = match found {
                 Ok(Some((key, source))) => json!({
                     "text": keys::shown(&key, source), "own": source != Source::Env,
@@ -230,6 +237,10 @@ impl Remote {
             }
             false => Some((line, ask)),
         };
+        let signing_out = waiting.as_ref().is_some_and(|(_, ask)| {
+            ask["ask"]["key"] == "AiChatGpt"
+                && ask["ask"]["value"].as_str().is_none_or(str::is_empty)
+        });
         cx.spawn(async move |this, cx| {
             for _ in 0..LONGEST {
                 if !cx.update(|cx| ai::shared(cx).read(cx).settling()) {
@@ -238,7 +249,15 @@ impl Remote {
                 cx.background_executor().timer(LOOK).await;
             }
             match waiting {
-                Some((line, ask)) => line.answer(&ask, Ok(json!({}))),
+                Some((line, ask)) => {
+                    let failed = signing_out
+                        .then(|| cx.update(|cx| ai::shared(cx).read(cx).chatgpt_error.clone()))
+                        .flatten();
+                    match failed {
+                        Some(why) => line.answer(&ask, Err(why.to_string())),
+                        None => line.answer(&ask, Ok(json!({}))),
+                    }
+                }
                 None => {
                     let _closed =
                         this.update(cx, |this, _| this.tell_all(&json!({"event": "changed"})));
