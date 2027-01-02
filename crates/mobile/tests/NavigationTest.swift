@@ -3859,8 +3859,10 @@ private let turnLimit = 120
         web.translator = { $0.map { _ in "q5m38g" } }
         defer { web.translator = nil }
         await tap("browser-menu")
+        await capture("translate-menu")
         await tap("menu:ページを翻訳")
         await wait("translated page") { await told(web.web, "document.body.innerText").contains("q5m38g") }
+        await capture("translated-page")
         let translated = await told(web.web, "document.body.innerText")
         check(!translated.contains(first) && !translated.contains(second), "words of the page replaced")
         await tap("browser-menu")

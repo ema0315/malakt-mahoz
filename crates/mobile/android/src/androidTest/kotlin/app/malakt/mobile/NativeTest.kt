@@ -418,6 +418,27 @@ open class NativeTest : Screens() {
         assertEquals(listOf("timer"), m.windows.map { it.place.kind })
     }
 
+    @Test fun thePageMenuOffersTranslationAndThePageBot() {
+        on { window.go(Place("browser")) }
+        lateinit var shownPage: Browsing
+        ui.runOnUiThread {
+            shownPage = browsing(ui.activity, m.window)
+            shownPage.web.loadDataWithBaseURL(
+                "https://q7xk2mvp.example/", "<meta name=viewport content='width=device-width'><title>m5zx82</title><h1>$CAT</h1><p>$NAMELESS</p>", "text/html", "utf-8", "https://q7xk2mvp.example/",
+            )
+        }
+        until { ui.runOnUiThread<Boolean> { shownPage.web.title == "m5zx82" && shownPage.web.progress == 100 && shownPage.page != null } }
+        tap("browser-menu")
+        await("menu:botで翻訳")
+        capture("translate-menu")
+        on { layers.closeMenus() }
+        ui.runOnUiThread { m.run { shownPage.translate("window.__malaktTranslation={take:function(){return []}}", "ja") } }
+        until { shownPage.translation == Translated.Done }
+        capture("translated-page")
+        tap("translation-disclaimer")
+        capture("translation-disclaimer")
+    }
+
     @Test fun downloadsAreListedRemovedAndCleared() {
         on { window.go(Place("browser")) }
         ui.onNodeWithTag("downloads").assertDoesNotExist()
