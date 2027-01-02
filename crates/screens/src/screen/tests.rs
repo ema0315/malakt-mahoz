@@ -1840,6 +1840,22 @@ fn the_menu_of_a_page_translates_it_and_goes_back() {
 }
 
 #[test]
+fn a_device_that_translates_a_page_gets_the_page_script_and_the_language_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = crate::Client::open(dir.path().join("r7mtq2")).unwrap();
+    let ask = json!({"op":"native","action":"page_script"});
+    let got: Value = serde_json::from_str(&m.call(&ask.to_string())).unwrap();
+    assert_eq!(
+        (&got["to"], &got["translate"], &got["original"]),
+        (&json!("ja"), &json!("ページを翻訳"), &json!("原文に戻す"))
+    );
+    assert!(got["script"]
+        .as_str()
+        .unwrap()
+        .contains("__malaktTranslation"));
+}
+
+#[test]
 fn a_thread_opened_before_others_arrive_stays_on_its_message() {
     let mut s = store();
     let bot = s.create_ai_bot("q7xk2m", "").unwrap().id;

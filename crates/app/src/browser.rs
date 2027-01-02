@@ -309,6 +309,9 @@ pub trait Engine {
     fn clear_data(&self) -> Result<(), String>;
     fn snapshot(&self, done: Shot) -> Result<(), String>;
     fn zoom(&self, factor: f64) -> Result<(), String>;
+    fn mark_translated(&self, _on: bool) -> Result<(), String> {
+        Ok(())
+    }
     fn print_title(&self, done: Box<dyn Fn(String) + Send + 'static>) -> Result<(), String>;
     fn print(&self) -> Result<(), String>;
     fn save_pdf(
@@ -471,6 +474,7 @@ pub struct Page {
     pub(crate) zoom_leaving: bool,
     pub(crate) find_turn: u64,
     pub find_missing: bool,
+    pub translated: bool,
     pub(crate) covered: Option<(WindowId, u64)>,
     pub(crate) parked: bool,
     pub(crate) host: Option<u64>,
@@ -520,6 +524,8 @@ pub struct PageShown {
     zoom: f64,
     zoom_recent: bool,
     find_missing: bool,
+    #[serde(default)]
+    translated: bool,
     held: Option<(u64, bool)>,
     #[serde(default)]
     opened: Option<u64>,
@@ -545,6 +551,7 @@ impl Page {
             zoom: self.zoom,
             zoom_recent: self.zoom_recent,
             find_missing: self.find_missing,
+            translated: self.translated,
             held: match self.host {
                 Some(child) => Some((child, self.host_shown)),
                 None => self
@@ -588,6 +595,7 @@ impl Page {
         self.zoom = shown.zoom;
         self.zoom_recent = shown.zoom_recent;
         self.find_missing = shown.find_missing;
+        self.translated = shown.translated;
         self.held = shown.held;
         self.opened = shown.opened;
         self.bot = shown.bot;
@@ -635,6 +643,7 @@ impl Page {
             zoom_leaving: false,
             find_turn: 0,
             find_missing: false,
+            translated: false,
             covered: None,
             parked: false,
             host: None,
@@ -1380,9 +1389,8 @@ impl Terms {
         let Some(url) = self.page(id).map(|p| p.url.clone()) else {
             return;
         };
-        match translate::toggled(&url) {
-            Some(to) => self.navigate(id, &to, cx),
-            None => self.fail(say!("{url} は翻訳できないページです", url), cx),
+        if let Some(translator) = crate::device_translate::translator() {
+            self.translate_on_device(id, url, translator, cx);
         }
     }
 
@@ -1396,6 +1404,131 @@ impl Terms {
         };
         let text = malakt_core::bot_translate::request(&url);
         cx.defer(move |cx| crate::bot_focus::say_to_chat(text, cx));
+    }
+
+    pub fn translate_choice(&self, id: u64) -> Option<(&'static str, bool)> {
+        crate::device_translate::translator()?;
+        let page = self.page(id);
+        let label = translate::state_label(page.is_some_and(|p| p.translated));
+        let can = page.is_some_and(|p| translate::can_toggle(&p.url));
+        Some((label, can))
+    }
+
+    fn translate_on_device(
+        &mut self,
+        id: u64,
+        url: String,
+        translator: crate::device_translate::Translator,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ask_owner(cx, || term::mirror::Cmd::TranslatePage { id }) {
+            return;
+        }
+        if !translate::can_toggle(&url) {
+            self.fail(say!("{url} は翻訳できないページです", url), cx);
+            return;
+        }
+        let Some(engine) = self.page(id).and_then(|page| page.engine.clone()) else {
+            return;
+        };
+        let (send, found) = async_channel::bounded(1);
+        let asked = engine.eval(
+            &translate::page_call("toggle()"),
+            Box::new(move |texts| {
+                let _ = send.try_send(texts);
+            }),
+        );
+        if let Err(error) = asked {
+            self.fail(
+                say!("{url} を翻訳できませんでした: {error}", url, error),
+                cx,
+            );
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let Ok(found) = found.recv().await else {
+                return;
+            };
+            let texts = match serde_json::from_str::<Option<Vec<String>>>(&found) {
+                Ok(Some(texts)) if !texts.is_empty() => texts,
+                Ok(Some(_)) => return,
+                Ok(None) => {
+                    this.update(cx, |this, cx| this.set_translated(id, false, cx))
+                        .ok();
+                    return;
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.fail(
+                            say!("{url} を翻訳できませんでした: {error}", url, error),
+                            cx,
+                        )
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            let (send, translated) = async_channel::bounded(1);
+            let asked = this.update(cx, |_, _| {
+                translator(
+                    texts,
+                    malakt_words::shown().code(),
+                    Box::new(move |done| {
+                        let _ = send.try_send(done);
+                    }),
+                )
+            });
+            if asked.is_err() {
+                return;
+            }
+            let Ok(done) = translated.recv().await else {
+                return;
+            };
+            this.update(cx, |this, cx| this.put_translation(id, &url, done, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn put_translation(
+        &mut self,
+        id: u64,
+        url: &str,
+        done: Result<Vec<String>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(engine) = self
+            .page(id)
+            .filter(|page| page.url == url)
+            .and_then(|page| page.engine.clone())
+        else {
+            return;
+        };
+        let put = done.and_then(|texts| {
+            let texts = serde_json::json!(texts);
+            engine.eval(
+                &translate::page_call(&format!("put({texts})")),
+                Box::new(|_| {}),
+            )
+        });
+        match put {
+            Ok(()) => self.set_translated(id, true, cx),
+            Err(error) => self.fail(
+                say!("{url} を翻訳できませんでした: {error}", url, error),
+                cx,
+            ),
+        }
+    }
+
+    fn set_translated(&mut self, id: u64, on: bool, cx: &mut Context<Self>) {
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        page.translated = on;
+        if let Some(Err(error)) = page.engine.as_ref().map(|e| e.mark_translated(on)) {
+            self.fail(error, cx);
+        }
+        cx.notify();
     }
 
     pub fn page_step(&mut self, id: u64, step: Step, cx: &mut Context<Self>) {
@@ -2754,6 +2887,10 @@ impl Terms {
         };
         match event {
             Event::Load { done, url } => {
+                if !done {
+                    page.translated = false;
+                    let _ = page.engine.as_ref().map(|e| e.mark_translated(false));
+                }
                 page.forget_shot();
                 page.loading = !done;
                 let again = page.title.is_some()

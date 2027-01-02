@@ -36,6 +36,7 @@ type TextDone = Box<dyn Fn(String) + Send + 'static>;
 
 #[derive(Default)]
 struct Fake {
+    translated: RefCell<bool>,
     calls: RefCell<Vec<String>>,
     visible: Cell<bool>,
     parked: Cell<bool>,
@@ -151,6 +152,9 @@ impl Engine for FakeEngine {
             done(serde_json::to_string("true").unwrap());
         } else if script == browser::BUSY_CHECK {
             done(serde_json::to_string(&*self.0.busy.borrow()).unwrap());
+        } else if script.ends_with("__malaktTranslation.toggle()") {
+            let shown = self.0.translated.replace_with(|on| !*on);
+            done(if shown { "null" } else { r#"["q7xk2mvp"]"# }.into());
         } else if script.contains("__malaktWebMcp.ready") {
             done("null".into());
         } else if script.contains("__malaktWebMcp.poll") {
@@ -5774,26 +5778,14 @@ every_shell_place!(
 );
 
 #[cfg(target_os = "macos")]
-fn last_load(fake: &Fake) -> Option<String> {
-    fake.calls
-        .borrow()
-        .iter()
-        .rev()
-        .find(|c| c.starts_with("load "))
-        .cloned()
+fn upper_case(texts: Vec<String>, _to: &str, done: malakt_mahoz::device_translate::Done) {
+    done(Ok(texts.iter().map(|t| t.to_uppercase()).collect()));
 }
 
 #[cfg(target_os = "macos")]
 fn a_page_is_translated_from_its_menus_here(cx: &mut TestAppContext, spot: ShellSpot) {
     const PAGE: &str = "https://ij8nrifm.example/a";
-    const ON_THE_WAY: &str =
-        "https://w4tz9k.example/translate?sl=auto&tl=ja&hl=ja&u=https%3A%2F%2Fij8nrifm.example%2Fa";
-    const SHOWN: &str =
-        "https://ij8nrifm-example.w4tz9k.example/a?_x_tr_sl=auto&_x_tr_tl=ja&_x_tr_hl=ja";
-    browser::translate::use_service(browser::translate::Service {
-        entry: "https://w4tz9k.example/translate",
-        proxy_suffix: ".w4tz9k.example",
-    });
+    malakt_mahoz::device_translate::use_translator(upper_case);
     let world = start_for(cx, spot);
     let here = shell_place(cx, spot);
     let (window, mut on) = (here.window, here.app);
@@ -5822,25 +5814,32 @@ fn a_page_is_translated_from_its_menus_here(cx: &mut TestAppContext, spot: Shell
             )
         })
     };
+    let puts = |fake: &Fake| {
+        fake.calls
+            .borrow()
+            .iter()
+            .filter(|c| c.contains(r#"__malaktTranslation.put(["Q7XK2MVP"])"#))
+            .count()
+    };
     loaded(world, PAGE, cx);
     tab_menu(cx);
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("原文に戻す").is_none())
     });
     pick(cx, window, "ページを翻訳");
-    assert_eq!(last_load(&fake), Some(format!("load {ON_THE_WAY}")));
-    loaded(world, SHOWN, cx);
+    cx.run_until_parked();
+    assert_eq!(puts(&fake), 1);
     tab_menu(cx);
     pick(cx, window, "原文に戻す");
-    assert_eq!(last_load(&fake), Some(format!("load {PAGE}")));
-    loaded(world, PAGE, cx);
-    world.send(tab, Event::Translate);
-    ui(cx, window, |_, _| {});
-    assert_eq!(last_load(&fake), Some(format!("load {ON_THE_WAY}")));
-    loaded(world, SHOWN, cx);
-    world.send(tab, Event::Translate);
-    ui(cx, window, |_, _| {});
-    assert_eq!(last_load(&fake), Some(format!("load {PAGE}")));
+    cx.run_until_parked();
+    assert_eq!(puts(&fake), 1);
+    tab_menu(cx);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find_by_label("原文に戻す").is_none())
+    });
+    pick(cx, window, "ページを翻訳");
+    cx.run_until_parked();
+    assert_eq!(puts(&fake), 2);
     assert!(!cx.update(|cx| browser::menus_open(cx)));
 }
 #[cfg(target_os = "macos")]

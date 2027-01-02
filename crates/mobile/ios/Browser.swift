@@ -1,6 +1,18 @@
+import NaturalLanguage
 import SwiftUI
+// https://developer.apple.com/documentation/translation/translationsession
+// https://developer.apple.com/documentation/swiftui/view/translationtask(_:action:)
+import Translation
 import UIKit
 import WebKit
+
+struct PageWords: Equatable {
+    let id: Int
+    let texts: [String]
+    let from: String?
+    let to: String
+    let script: String
+}
 
 // https://support.google.com/websearch/answer/3284611
 private let search = "https://www.google.com/search?q="
@@ -57,6 +69,8 @@ enum Passkeys {
     @Published var signed = false
     @Published var finding = false
     @Published private(set) var away = ""
+    @Published private(set) var words: PageWords?
+    private var wordsAsked = 0
     private var asked: URL?
     private var told = ""
     private var built = false
@@ -110,6 +124,32 @@ enum Passkeys {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha), alpha > 0.5 else { return nil }
         return 0.299 * red + 0.587 * green + 0.114 * blue < 0.5
+    }
+
+    private func wording(_ script: String, _ call: String) async throws -> Any? {
+        try await web.evaluateJavaScript(script + ";window.__malaktTranslation." + call, contentWorld: .defaultClient)
+    }
+
+    func translateChoice(_ m: Mobile) async throws -> Choice? {
+        guard #available(iOS 18.0, *) else { return nil }
+        let kit = try await m.send(native("page_script"))
+        let script = kit.text("script")
+        let translated = try await wording(script, "translated()") as? Bool ?? false
+        return Choice(kit.text(translated ? "original" : "translate"), "languages") { [self] in
+            m.run { [self] in
+                guard let texts = try await wording(script, "toggle()") as? [String], !texts.isEmpty else { return }
+                let recognizer = NLLanguageRecognizer()
+                recognizer.processString(texts.joined(separator: "\n"))
+                wordsAsked += 1
+                words = PageWords(id: wordsAsked, texts: texts, from: recognizer.dominantLanguage?.rawValue, to: kit.text("to"), script: script)
+            }
+        }
+    }
+
+    func put(_ translated: [String], for asked: PageWords) async throws {
+        guard asked == words else { return }
+        let data = try JSONSerialization.data(withJSONObject: translated)
+        _ = try await wording(asked.script, "put(" + String(decoding: data, as: UTF8.self) + ")")
     }
 
     func go(_ text: String) {
@@ -326,6 +366,7 @@ struct Browser: View {
         let _ = look
         page
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .translating(browsing)
             .bar(.top) {
                 VStack(spacing: 6) {
                     if let solo {
@@ -468,6 +509,40 @@ struct Browser: View {
     }
 }
 
+@available(iOS 18.0, *)
+private struct Translating: ViewModifier {
+    @ObservedObject var browsing: Browsing
+    @State private var configuration: TranslationSession.Configuration?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: browsing.words) { _, words in
+                guard let words else { return }
+                let next = TranslationSession.Configuration(source: words.from.map { Locale.Language(identifier: $0) }, target: Locale.Language(identifier: words.to))
+                if configuration?.source == next.source && configuration?.target == next.target {
+                    configuration?.invalidate()
+                } else {
+                    configuration = next
+                }
+            }
+            .translationTask(configuration) { session in
+                guard let words = await browsing.words else { return }
+                do {
+                    let done = try await session.translations(from: words.texts.map { TranslationSession.Request(sourceText: $0) })
+                    try await browsing.put(done.map(\.targetText), for: words)
+                } catch {
+                    await Mobile.shared.fail(error)
+                }
+            }
+    }
+}
+
+private extension View {
+    @ViewBuilder func translating(_ browsing: Browsing) -> some View {
+        if #available(iOS 18.0, *) { modifier(Translating(browsing: browsing)) } else { self }
+    }
+}
+
 private struct FindBar: View {
     @ObservedObject var browsing: Browsing
     @State private var text = ""
@@ -499,16 +574,15 @@ private struct FindBar: View {
     func pageMenu(_ m: Mobile, _ rect: CGRect) {
         guard let page = page?.absoluteString else { return }
         m.run { [self, m] in
-            let translation = try await m.send(native("page_menu", ["url": page]))
-            m.layers.menu(rect, pageChoices(m, translation), .topRight)
+            let translate = try await translateChoice(m)
+            let menu = try await m.send(native("page_menu", ["url": page]))
+            let ask = Choice(tr("botで翻訳"), "bot") { m.askBot(menu.text("ask")) }
+            m.layers.menu(rect, pageChoices(m, [translate, ask].compactMap { $0 }), .topRight)
         }
     }
 
-    private func pageChoices(_ m: Mobile, _ translation: Record) -> [Choice] {
-        [
-            Choice(tr("ページ内を検索"), "search") { self.finding = true },
-            Choice(translation.text("name"), "languages") { self.go(translation.text("to")) },
-            Choice(tr("botで翻訳"), "bot") { m.askBot(translation.text("ask")) },
+    private func pageChoices(_ m: Mobile, _ translations: [Choice]) -> [Choice] {
+        [Choice(tr("ページ内を検索"), "search") { self.finding = true }] + translations + [
             Choice(tr("印刷"), "printer") { self.print() },
             Choice(tr("URL をコピー"), "copy") { m.copy(self.page?.absoluteString ?? "") },
             Choice(tr("保存"), "file-down") { self.hold(self.page) },

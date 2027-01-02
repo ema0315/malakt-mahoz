@@ -35,6 +35,9 @@ pub enum Op {
     Zoom {
         factor: f64,
     },
+    Translated {
+        on: bool,
+    },
     PrintTitle {
         req: u64,
     },
@@ -205,6 +208,9 @@ impl Engine for RemoteEngine {
     fn zoom(&self, factor: f64) -> Result<(), String> {
         self.send(Op::Zoom { factor })
     }
+    fn mark_translated(&self, on: bool) -> Result<(), String> {
+        self.send(Op::Translated { on })
+    }
     fn print_title(&self, done: Box<dyn Fn(String) + Send + 'static>) -> Result<(), String> {
         let req = self.calls.wait(self.child, Done::Text(done));
         self.send(Op::PrintTitle { req })
@@ -272,6 +278,7 @@ pub(crate) fn run(engine: &Rc<dyn Engine>, op: Op, parent: Option<Peer>) -> Resu
         ),
         Op::ClearData => engine.clear_data(),
         Op::Zoom { factor } => engine.zoom(factor),
+        Op::Translated { on } => engine.mark_translated(on),
         Op::PrintTitle { req } => {
             engine.print_title(Box::new(move |text| reply(req, Value::String(text))))
         }

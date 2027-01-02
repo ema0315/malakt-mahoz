@@ -827,6 +827,14 @@ impl Engine for Wry {
         self.view.zoom(factor).map_err(text)
     }
 
+    #[cfg(target_os = "macos")]
+    fn mark_translated(&self, on: bool) -> Result<(), String> {
+        use wry::WebViewExtMacOS;
+
+        mac_menu::mark_translated(&self.view.webview(), on);
+        Ok(())
+    }
+
     fn snapshot(&self, done: Shot) -> Result<(), String> {
         snapshot(&self.view, done)
     }
@@ -1277,7 +1285,7 @@ impl Drop for Wry {
 #[cfg(target_os = "macos")]
 mod mac_menu {
     use std::cell::{Cell, RefCell};
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::rc::Rc;
 
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -1292,6 +1300,7 @@ mod mac_menu {
 
     thread_local! {
         static SENDERS: RefCell<HashMap<usize, Sender>> = RefCell::new(HashMap::new());
+        static TRANSLATED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
         static ADDED: Cell<bool> = const { Cell::new(false) };
         static CLOSE_ADDED: Cell<bool> = const { Cell::new(false) };
     }
@@ -1411,6 +1420,18 @@ mod mac_menu {
     pub(super) fn forget(view: &WKWebView) {
         let object: &AnyObject = view.as_ref();
         SENDERS.with_borrow_mut(|senders| senders.remove(&key(object)));
+        TRANSLATED.with_borrow_mut(|pages| pages.remove(&key(object)));
+    }
+
+    pub(super) fn mark_translated(view: &WKWebView, on: bool) {
+        let object: &AnyObject = view.as_ref();
+        TRANSLATED.with_borrow_mut(|pages| {
+            if on {
+                pages.insert(key(object));
+            } else {
+                pages.remove(&key(object));
+            }
+        });
     }
 
     unsafe extern "C-unwind" fn will_open_menu(
@@ -1466,21 +1487,28 @@ mod mac_menu {
             menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 0);
             menu.insertItem_atIndex(&edit, 0);
         }
-        let Some(title) = crate::browser::translate::page_menu_label(&shown) else {
+        let translates = crate::device_translate::translator().is_some()
+            && crate::browser::translate::can_toggle(&shown);
+        let asks = crate::browser::is_web(&shown);
+        if !translates && !asks {
             return;
-        };
-        let item = unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &NSString::from_str(title),
-                Some(sel!(malaktTranslate:)),
-                &NSString::from_str(""),
-            )
-        };
-        unsafe { item.setTarget(Some(this)) };
+        }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
-        menu.addItem(&item);
-        if crate::browser::is_web(&shown) {
+        if translates {
+            let translated = TRANSLATED.with_borrow(|pages| pages.contains(&key(this)));
+            let title = crate::browser::translate::state_label(translated);
+            let item = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(title),
+                    Some(sel!(malaktTranslate:)),
+                    &NSString::from_str(""),
+                )
+            };
+            unsafe { item.setTarget(Some(this)) };
+            menu.addItem(&item);
+        }
+        if asks {
             let ask = unsafe {
                 NSMenuItem::initWithTitle_action_keyEquivalent(
                     NSMenuItem::alloc(mtm),
