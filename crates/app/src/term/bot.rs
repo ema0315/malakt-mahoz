@@ -395,10 +395,11 @@ fn typed(args: &Value) -> String {
 }
 
 pub fn foreign(args: &Value, cx: &App) -> Option<(u64, SharedString)> {
-    if !uses_tab(args) {
-        return None;
-    }
-    let id = id_arg(args).ok()?;
+    let id = match action(args) {
+        "open" => open_in(text_arg(args, "resume")?, cx)?,
+        _ if uses_tab(args) => id_arg(args).ok()?,
+        _ => return None,
+    };
     let terms = cx.try_global::<super::SharedTerms>()?.0.read(cx);
     let tab = terms.tab(id)?;
     (tab.bot.is_none() && !tab.lent).then(|| (id, tab.label()))
