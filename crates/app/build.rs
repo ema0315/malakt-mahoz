@@ -28,8 +28,49 @@ fn install_hooks() {
     }
 }
 
+fn link_translation() {
+    println!("cargo:rerun-if-changed=macos/Translate.swift");
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        _ => "x86_64",
+    };
+    let out = std::env::var("OUT_DIR").unwrap();
+    let xcrun = |args: &[&str]| {
+        let found = Command::new("xcrun").args(args).output().unwrap();
+        assert!(found.status.success(), "xcrun {args:?}");
+        String::from_utf8(found.stdout).unwrap().trim().to_owned()
+    };
+    let sdk = xcrun(&["--sdk", "macosx", "--show-sdk-path"]);
+    let swiftc = xcrun(&["--find", "swiftc"]);
+    let built = Command::new(&swiftc)
+        .args(["-emit-library", "-static", "-parse-as-library", "-O"])
+        .args(["-swift-version", "5", "-module-name", "MalaktTranslate"])
+        .args(["-target", &format!("{arch}-apple-macosx11.0"), "-sdk", &sdk])
+        .arg("-o")
+        .arg(format!("{out}/libmalakt_translate.a"))
+        .arg("macos/Translate.swift")
+        .status()
+        .unwrap();
+    assert!(built.success(), "Translate.swift をビルドできませんでした");
+    let toolchain = Path::new(&swiftc).parent().unwrap().parent().unwrap();
+    println!("cargo:rustc-link-search=native={out}");
+    println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
+    println!(
+        "cargo:rustc-link-search=native={}/lib/swift/macosx",
+        toolchain.display()
+    );
+    println!("cargo:rustc-link-lib=static=malakt_translate");
+    println!("cargo:rustc-link-arg=-Wl,-weak_framework,Translation");
+    println!("cargo:rustc-link-arg=-Wl,-weak_framework,_Translation_SwiftUI");
+    println!("cargo:rustc-link-arg=-Wl,-weak-lswift_Concurrency");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+}
+
 fn main() {
     install_hooks();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        link_translation();
+    }
     println!("cargo:rerun-if-changed=assets/icon/icon.rc");
     println!("cargo:rerun-if-changed=assets/icon/icon.ico");
     println!("cargo:rerun-if-changed=assets/icon/app.manifest");

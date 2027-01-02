@@ -37,6 +37,7 @@ pub mod close_guard;
 pub mod crash;
 pub mod date_pick;
 pub mod db;
+pub mod device_translate;
 pub mod devices;
 mod dictation;
 pub mod download_rules;
