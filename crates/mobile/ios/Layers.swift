@@ -252,6 +252,7 @@ struct Choice {
     }
 
     func clear() {
+        held = []
         for layer in stack { close(layer) }
     }
 

@@ -34,7 +34,7 @@ pub use service::Service;
 pub use using::{
     interrupted, options, ToolState, Tools, CHOICE, CHOICES_LATER, CHOICES_NEED_REPLY, REACT,
 };
-pub use work::is_worker_prompt;
+pub use work::{is_worker_prompt, put_note};
 
 pub use seeing::asked_to_see;
 

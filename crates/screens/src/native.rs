@@ -1035,7 +1035,12 @@ impl Edits<'_> {
     }
 
     fn roles(&self, id: &str) -> Result<Vec<Act>> {
-        let people = list(&self.text("people"));
+        let mut people = list(&self.text("people"));
+        people.sort_by_key(|person| {
+            let key = format!("roles_{person}");
+            let next = self.after.get(&key).map_or("", String::as_str);
+            Roles::parse(next).contains(Role::A)
+        });
         let mut acts = Vec::new();
         for person in people {
             let key = format!("roles_{person}");
@@ -1138,6 +1143,21 @@ impl Edits<'_> {
                 value: self.date("due"),
             });
         }
+        let status = match self.changed("status") {
+            Some(_) => Some(Act::Status {
+                id: own(),
+                status: self.status()?,
+                body: String::new(),
+            }),
+            None => None,
+        };
+        let was = self.before.get("status");
+        let reopened = was.and_then(|was| Status::parse(was)) == Some(Status::Completed);
+        let (first, then) = match reopened {
+            true => (status, None),
+            false => (None, status),
+        };
+        acts.extend(first);
         acts.extend(self.fields(id)?);
         let (gone, new) = self.lists("people");
         acts.extend(
@@ -1146,13 +1166,7 @@ impl Edits<'_> {
                 .map(|person| Act::Person { id: own(), person }),
         );
         acts.extend(self.roles(id)?);
-        if self.changed("status").is_some() {
-            acts.push(Act::Status {
-                id: own(),
-                status: self.status()?,
-                body: String::new(),
-            });
-        }
+        acts.extend(then);
         for (id, on) in self.flags("pin_")? {
             acts.push(Act::PinComment { id, on });
         }

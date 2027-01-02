@@ -1121,12 +1121,12 @@ pub(crate) fn share(session: &Entity<Session>, key: String, cx: &mut App) {
     cx.subscribe(session, move |session, _: &TextChanged, cx| {
         ipc::mark_fields(&key, &GROWING_FIELDS, cx);
         ipc::mark_fields(&key, &["cli_doing", "job_title"], cx);
-        send_new_shell(&key, &session, cx);
+        send_new_shell(&session, cx);
     })
     .detach();
 }
 
-fn send_new_shell(key: &str, session: &Entity<Session>, cx: &mut App) {
+fn send_new_shell(session: &Entity<Session>, cx: &mut App) {
     let s = session.read(cx);
     let end = s.shell_dropped + s.shell.len();
     let from = s.shell_sent.get().clamp(s.shell_dropped, end);
@@ -1150,8 +1150,14 @@ fn send_new_shell(key: &str, session: &Entity<Session>, cx: &mut App) {
         lines,
     };
     s.shell_sent.set(end);
+    let keys = s.share_keys.clone();
     match serde_json::to_value(added) {
-        Ok(event) => ipc::send_event(key, serde_json::json!({ "shell": event }), cx),
+        Ok(event) => {
+            let event = serde_json::json!({ "shell": event });
+            for key in keys {
+                ipc::send_event(&key, event.clone(), cx);
+            }
+        }
         Err(error) => {
             eprintln!("シェルの出力を別のウィンドウに送れる形にできませんでした: {error}")
         }

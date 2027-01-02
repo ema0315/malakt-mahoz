@@ -3225,12 +3225,17 @@ impl Terms {
     fn create_engine(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let events = self.page_events.clone();
         let building = self.building;
+        let owner = !self.remote;
         let Some(page) = self.page_mut(id) else {
             return;
         };
         if page.engine.is_some() || building {
             page.creating = false;
             return;
+        }
+        if owner && !page.host_shown {
+            page.host = None;
+            page.seen = None;
         }
         if let Some(engine) = page.opened.and_then(|token| adopt_opened(token, id)) {
             let behind = page.held.is_some_and(|(_, shown)| !shown);
