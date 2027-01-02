@@ -2434,6 +2434,92 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn bell_removes_only_the_chosen_notice(cx: &mut TestAppContext) {
+    use gpui_kit::{point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, VisualTestContext};
+    start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            for key in ["w9tz4bnc", "h5pk7qse", "m2vx8rjd", "q7xk2mvp"] {
+                db.store.put_fault_notice(key, key).unwrap();
+            }
+        })
+    });
+    let (window, _) = open(cx, wide());
+    cx.run_until_parked();
+    click(cx, window, "open-notices");
+    let ids = |cx: &mut TestAppContext| {
+        store(cx, |s| {
+            s.notices(10)
+                .unwrap()
+                .into_iter()
+                .map(|n| n.id)
+                .collect::<Vec<_>>()
+        })
+    };
+    let center = |cx: &mut TestAppContext, ix: usize| {
+        let mut at = Point::default();
+        ui(cx, window, |w, _| {
+            at = w.find(("notice", ix)).bounds().center()
+        });
+        at
+    };
+    let mut expected = ids(cx);
+    assert_eq!(expected.len(), 4);
+    let at = center(cx, 1);
+    {
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    }
+    assert_eq!(ids(cx), expected);
+    pick_menu_item(cx, window, "削除");
+    expected.remove(1);
+    assert_eq!(ids(cx), expected);
+
+    let pan = |cx: &mut TestAppContext, y, end| {
+        let position = center(cx, 1);
+        let mut v = VisualTestContext::from_window(window, cx);
+        for (touch_phase, x, dy) in [
+            (TouchPhase::Started, 0., y),
+            (TouchPhase::Moved, -100., 0.),
+            (end, 0., 0.),
+        ] {
+            v.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(x), px(dy))),
+                touch_phase,
+                source: ScrollSource::Touch,
+                ..Default::default()
+            });
+        }
+        v.run_until_parked();
+    };
+    pan(cx, 40., TouchPhase::Ended);
+    pan(cx, 0., TouchPhase::Cancelled);
+    assert_eq!(ids(cx), expected);
+    pan(cx, 0., TouchPhase::Ended);
+    expected.remove(1);
+    assert_eq!(ids(cx), expected);
+    let at = center(cx, 0);
+    let to = at - point(px(100.), px(0.));
+    {
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        v.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    }
+    expected.remove(0);
+    assert_eq!(ids(cx), expected);
+    click(cx, window, ("notice", 0usize));
+    ui(cx, window, |w, _| {
+        w.find(("notice-copy", 0usize));
+    });
+    assert_eq!(ids(cx), expected);
+}
+
+#[gpui_kit::test]
 fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
     start(cx);
     let today = malakt_core::view::today();
