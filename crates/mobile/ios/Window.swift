@@ -74,7 +74,10 @@ struct Place: Hashable {
         let left = { (spot: Place) in spot.kind == "list" && gone.contains(spot.id) }
         if back.contains(where: left) { back.removeAll(where: left) }
         if ahead.contains(where: left) { ahead.removeAll(where: left) }
-        if left(place) { shift(Place()) }
+        if left(place) {
+            task = ""
+            shift(Place())
+        }
     }
 
     @discardableResult
