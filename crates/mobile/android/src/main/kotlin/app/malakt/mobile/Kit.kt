@@ -608,6 +608,7 @@ fun Entry(
     enabled: Boolean = true,
     focus: FocusRequester? = null,
     all: Boolean = false,
+    head: Boolean = false,
     kind: KeyboardType = KeyboardType.Text,
     action: ImeAction = ImeAction.Done,
     lines: Int = 1,
@@ -623,7 +624,7 @@ fun Entry(
     if (field.text != value) field = field.copy(text = value, selection = TextRange(value.length))
     Field(
         field, { field = it; if (it.text != value) change(it.text) }, modifier, hint, tip, tag, icon, small, clear, secret, mono,
-        enabled, focus, kind, action, lines, most, bare, size, bold, middle, leave, done,
+        enabled, focus, kind, action, lines, most, bare, size, bold, middle, head, leave, done,
     )
 }
 
@@ -650,6 +651,7 @@ fun Field(
     size: Float = Size.SM,
     bold: Boolean = false,
     middle: Boolean = false,
+    head: Boolean = false,
     leave: (() -> Unit)? = null,
     done: (() -> Unit)? = null,
 ) {
@@ -668,7 +670,7 @@ fun Field(
         }
         val text = style(size, C.foreground, bold, mono, leading = if (single) 1.618f else 1.25f / size).let { if (middle) it.copy(textAlign = TextAlign.Center) else it }
         BasicTextField(
-            field,
+            if (head && !lit) field.copy(selection = TextRange.Zero) else field,
             change,
             Modifier.weight(1f).then(focus?.let { Modifier.focusRequester(it) } ?: Modifier)
                 .onFocusChanged {

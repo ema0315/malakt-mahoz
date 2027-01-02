@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.test.platform.app.InstrumentationRegistry
@@ -416,6 +417,15 @@ open class NativeTest : Screens() {
         hold("group:1")
         tap("menu:グループを閉じる")
         assertEquals(listOf("timer"), m.windows.map { it.place.kind })
+    }
+
+    @Test fun theAddressShowsItsStartWhileNotEdited() {
+        on { window.go(Place("browser")) }
+        val url = "https://q7xk2mvp.example/w8dk3r5zx82k92cvbq7xk2mvp"
+        ui.runOnUiThread { browsing(ui.activity, m.window).web.loadDataWithBaseURL(url, "<p>$CAT</p>", "text/html", "utf-8", url) }
+        fun address() = ui.onNodeWithTag("browser-url").fetchSemanticsNode().config
+        until { address().getOrNull(SemanticsProperties.EditableText)?.text == url }
+        assertEquals(TextRange.Zero, address().getOrNull(SemanticsProperties.TextSelectionRange))
     }
 
     @Test fun thePageMenuOffersTranslationAndThePageBot() {
