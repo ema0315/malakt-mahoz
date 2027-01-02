@@ -1,5 +1,4 @@
 use super::{agent, services, work, Values};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use malakt_ai::context::{known_window, ContextSize};
 use malakt_ai::gauge::{self, Billing, Gauge, Plan, PriceList};
 use malakt_ai::provider::Provider;
@@ -64,7 +63,7 @@ fn account(plan: Plan, v: &Values) -> String {
     let token = v.get("token").map(|key| key.trim()).unwrap_or_default();
     match plan {
         Plan::Go => malakt_core::attachment::hash_of(token.as_bytes()),
-        Plan::ChatGpt => email(token).unwrap_or_default(),
+        Plan::ChatGpt => crate::account::email_of(token).unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -139,14 +138,6 @@ pub(super) fn know_models(db: &std::path::Path) {
     malakt_ai::inputs::start_with(file, Box::new(|url| get(url, &[])));
 }
 
-fn email(token: &str) -> Option<String> {
-    let claims = URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?).ok()?;
-    let claims: Value = serde_json::from_slice(&claims).ok()?;
-    let profile = &claims["https://api.openai.com/profile"]["email"];
-    let found = profile.as_str().or(claims["email"].as_str());
-    found.map(str::to_owned)
-}
-
 type Read = Result<Meter, (String, Option<String>)>;
 
 fn read(s: &Store, v: &Values, plan: Plan) -> Read {
@@ -159,7 +150,9 @@ fn read(s: &Store, v: &Values, plan: Plan) -> Read {
         return meter::opencode_go(token, &get)
             .map_err(|why| (malakt_ai::brief(&why).to_owned(), None));
     }
-    let email = (plan == Plan::ChatGpt).then(|| email(token)).flatten();
+    let email = (plan == Plan::ChatGpt)
+        .then(|| crate::account::email_of(token))
+        .flatten();
     let told = agent::meter(s, v, plan, email);
     let told = told.map_err(|why| {
         if plan.needs_official_usage() {
