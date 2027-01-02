@@ -6403,6 +6403,8 @@ private let turnLimit = 120
         let picture = shot()
         let row = CGRect(x: 0, y: at.minY * picture.scale, width: window.bounds.width * picture.scale, height: at.height * picture.scale)
         guard let image = picture.cgImage?.cropping(to: row) else { throw Failure("picture to read") }
+        say("Row \(tag) at \(at), \(image.width)x\(image.height) of \(picture.size), \(touches(tag).count) touches, reachable \(reachable(mark))")
+        save(UIImage(cgImage: image), "row-\(tag.prefix { $0 != ":" })")
         let request = VNRecognizeTextRequest()
         try VNImageRequestHandler(cgImage: image).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string.uppercased().replacingOccurrences(of: " ", with: "") }
