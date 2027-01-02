@@ -2448,6 +2448,9 @@ impl WindowSelectionState {
         let endpoint = self.endpoint_within(position, window.as_deref(), Some(&region), cx);
         let previous_anchor = previous_anchor
             .filter(|anchor| self.region_of(anchor).as_ref() == Some(&region));
+        if previous_anchor.is_none() {
+            self.unit = None;
+        }
         let focus_participant = endpoint
             .inside
             .then(|| endpoint.participant.clone())

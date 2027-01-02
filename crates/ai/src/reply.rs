@@ -310,6 +310,7 @@ impl Assembled {
 struct ChatAssembled {
     started: bool,
     content: String,
+    refusal: String,
     calls: Vec<Value>,
     finish: Value,
     usage: Value,
@@ -336,6 +337,9 @@ impl ChatAssembled {
                 on_text(text);
                 self.content.push_str(text);
             }
+        }
+        if let Some(text) = delta.get("refusal").and_then(Value::as_str) {
+            self.refusal.push_str(text);
         }
         for call in delta
             .get("tool_calls")
@@ -366,6 +370,9 @@ impl ChatAssembled {
     fn finish(&mut self) -> Value {
         let mut message =
             json!({"role": "assistant", "content": std::mem::take(&mut self.content)});
+        if !self.refusal.is_empty() {
+            message["refusal"] = std::mem::take(&mut self.refusal).into();
+        }
         if !self.calls.is_empty() {
             message["tool_calls"] = Value::Array(std::mem::take(&mut self.calls));
         }

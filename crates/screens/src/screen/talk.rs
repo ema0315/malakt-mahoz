@@ -267,11 +267,13 @@ pub fn history(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
     }))
 }
 
-fn target(n: &Notice, tab: impl Fn(&str) -> &'static str) -> Option<Value> {
+fn target(n: &Notice, tab: impl Fn(&str) -> &'static str, chats: &[Value]) -> Option<Value> {
     match (n.kind, &n.task_id) {
-        (NoticeKind::BotCheckIn, _) => Some(json!({
-            "go":"chat","id":n.chat_id.as_deref().filter(|id| !id.is_empty())
-        })),
+        (NoticeKind::BotCheckIn, _) => {
+            let id = n.chat_id.as_deref().filter(|id| !id.is_empty());
+            let chat = chats.iter().find(|chat| chat["id"].as_str() == id);
+            Some(json!({"go":"chat","id":id,"bot":chat.and_then(|chat| chat["bot"].as_str())}))
+        }
         (_, Some(task)) => Some(json!({
             "go":"task","id":task,"tab":tab(task),"comment":n.comment_id
         })),
@@ -295,6 +297,7 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
     let reports = notices
         .iter()
         .any(|n| n.is_unread() && n.kind == NoticeKind::BotCheckIn);
+    let chats = crate::native::talk::list(ctx.s)?;
     let rows: Vec<Value> = notices
         .iter()
         .map(|n| {
@@ -307,7 +310,7 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
                 "body":n.body(),"stamp":n.stamp(now),
                 "unread":n.is_unread(),"day":view::notice_day(n.created_at, now),
                 "clock":view::notice_clock(n.created_at),
-                "go":target(n, tab)
+                "go":target(n, tab, &chats)
             })
         })
         .collect();

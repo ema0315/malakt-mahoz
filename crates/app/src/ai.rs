@@ -8424,7 +8424,7 @@ impl Session {
         let name = Some(name.trim())
             .filter(|n| !n.is_empty())
             .unwrap_or(old.name);
-        let url = provider::normalize_base(url);
+        let url = provider::normalize_target(url, shape);
         if name == old.name && url == old.base && shape == old.shape {
             return;
         }

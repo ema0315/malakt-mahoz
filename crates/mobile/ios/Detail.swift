@@ -138,6 +138,7 @@ private struct TitleRow: View {
     @State private var text: String?
     @State private var focus = Focus()
     @State private var fresh = false
+    @State private var begun = ""
     @Environment(\.look) private var look
 
     var body: some View {
@@ -160,14 +161,18 @@ private struct TitleRow: View {
             if task.flag("readonly") { Icon("lock", size: u(14), tint: C.mutedText) }
         }
         .padding(.horizontal, s(2) + 1).padding(.vertical, s(1) + 1)
-        .press("detail-title", active: C.accent.opacity(0.4), corner: Round.md) { text = task.text("title") }
+        .press("detail-title", active: C.accent.opacity(0.4), corner: Round.md) {
+            begun = task.text("title")
+            text = begun
+        }
         .offset(x: -u(8))
     }
 
     private func begin() {
         guard m.naming == task.selfID, text == nil else { return }
         fresh = true
-        text = task.text("title")
+        begun = task.text("title")
+        text = begun
     }
 
     private func type(_ next: String) {
@@ -184,7 +189,7 @@ private struct TitleRow: View {
         text = nil
         fresh = false
         if m.naming == task.selfID { m.naming = "" }
-        if !now.isEmpty && now != task.text("title") { m.act("title", ["id": task.selfID, "text": now]) }
+        if !now.isEmpty && now != begun && now != task.text("title") { m.act("title", ["id": task.selfID, "text": now]) }
     }
 }
 
