@@ -13904,6 +13904,45 @@ impl MainView {
         })
     }
 
+    fn pan_notice(&mut self, id: &str, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let previous = self.notice_pan.take();
+        self.notice_press = None;
+        let ScrollDelta::Pixels(delta) = event.delta else {
+            return;
+        };
+        if event.touch_phase == TouchPhase::Cancelled || event.modifiers != Modifiers::default() {
+            return;
+        }
+        let (target, mut distance) = if event.touch_phase == TouchPhase::Started {
+            (id.to_owned(), Point::<Pixels>::default())
+        } else if let Some(previous) = previous {
+            previous
+        } else {
+            return;
+        };
+        if target != id {
+            return;
+        }
+        distance.x += delta.x;
+        distance.y += delta.y.abs();
+        if distance.y > px(16.)
+            || distance.x > px(8.)
+            || (distance.y > px(6.) && distance.y >= distance.x.abs())
+        {
+            return;
+        }
+        if distance.x < -px(8.) {
+            cx.stop_propagation();
+        }
+        if event.touch_phase == TouchPhase::Ended {
+            if distance.x <= -px(72.) {
+                self.remove_notice(id, cx);
+            }
+        } else {
+            self.notice_pan = Some((target, distance));
+        }
+    }
+
     fn notices_dialog(&self, cx: &mut Context<Self>) -> Div {
         use malakt_core::notice::NoticeKind;
         let theme = cx.theme().clone();
@@ -13912,6 +13951,10 @@ impl MainView {
         let mut heading = String::new();
         for (ix, n) in self.notices.iter().enumerate() {
             let id = n.id.clone();
+            let view = cx.weak_entity();
+            let menu_id = id.clone();
+            let pan_id = id.clone();
+            let press_id = id.clone();
             let fresh = n.is_new(&self.fresh_notices);
             let section = n.section(&self.fresh_notices, now);
             if section != heading {
@@ -14023,10 +14066,53 @@ impl MainView {
                     )
                     .child(lead)
                     .child(words)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                        this.pan_notice(&pan_id, event, cx)
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, _| {
+                            this.notice_pan = None;
+                            this.notice_press = Some((press_id.clone(), std::time::Instant::now()));
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _, _, _| {
+                            this.notice_press = None;
+                            this.notice_pan = None;
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if let ClickEvent::Mouse(click) = event {
+                            let press = this.notice_press.take();
+                            let delta = click.up.position - click.down.position;
+                            if delta.x.abs() > px(6.) || delta.y.abs() > px(6.) {
+                                if delta.x <= -px(72.)
+                                    && delta.y.abs() <= px(16.)
+                                    && click.up.button == MouseButton::Left
+                                    && click.down.modifiers == Modifiers::default()
+                                    && press.is_some_and(|(target, start)| {
+                                        target == id
+                                            && start.elapsed()
+                                                < std::time::Duration::from_millis(450)
+                                    })
+                                {
+                                    this.remove_notice(&id, cx);
+                                }
+                                return;
+                            }
+                        }
                         this.open_notice(&id, window, cx)
                     }))
-                    .test_support(),
+                    .test_support()
+                    .right_menu(move |menu, _, _| {
+                        let view = view.clone();
+                        let id = menu_id.clone();
+                        menu.item(PopupMenuItem::new(say!("削除")).on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| this.remove_notice(&id, cx));
+                        }))
+                    }),
             );
         }
         col()
