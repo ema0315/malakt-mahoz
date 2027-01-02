@@ -92,12 +92,27 @@ fn discovery(url: &str, _: &[(&'static str, String)]) -> Result<String, String> 
         .map_err(|_| say!("認証サービスを確認できません").into())
 }
 
+static EMAILS: Mutex<std::collections::BTreeMap<String, String>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+pub(super) fn email_of(access: &str) -> Option<String> {
+    let emails = EMAILS.lock().unwrap_or_else(|e| e.into_inner());
+    emails.get(access).cloned()
+}
+
 fn renew(session: &Session, form: &FormFn) -> anyhow::Result<Value> {
     let fail = anyhow::Error::msg;
     let token = access_token(session, form);
     let secret = session.read(ENTRY, WHAT).map_err(fail)?;
     match token {
-        Ok(token) => Ok(json!({"token":token,"secret":secret})),
+        Ok(token) => {
+            let account = Account::load(session).map_err(fail)?;
+            if let Some(email) = account.and_then(|account| account.email) {
+                let mut emails = EMAILS.lock().unwrap_or_else(|e| e.into_inner());
+                emails.insert(token.clone(), email);
+            }
+            Ok(json!({"token":token,"secret":secret}))
+        }
         Err(why) if why == malakt_words::tell(SIGNED_OUT) && secret.is_some() => {
             Ok(json!({"signedOut":why,"secret":secret}))
         }
@@ -240,6 +255,21 @@ mod tests {
         assert_eq!(made["token"], "t1");
         assert!(made["secret"].as_str().unwrap().contains("r1"));
         assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_renewed_token_is_matched_with_the_email_of_its_sign_in() {
+        let kept = json!({"host_id":"g6m2xw","client_id":"w3n8qk","email":"q7xk2mvp@x5gt.example","refresh_token":"p7c4hn"});
+        let session = Session(Mutex::new(Some(kept.to_string())));
+        let form = |_: &str, _: &[(&str, String)]| {
+            Ok((
+                200,
+                json!({"access_token":"h8d2vz","refresh_token":"r4tn","expires_in":3600}),
+            ))
+        };
+        renew(&session, &form).unwrap();
+        assert_eq!(email_of("h8d2vz").as_deref(), Some("q7xk2mvp@x5gt.example"));
+        assert_eq!(email_of("j2k4ng"), None);
     }
 
     #[test]
