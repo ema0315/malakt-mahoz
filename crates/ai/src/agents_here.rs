@@ -10,25 +10,10 @@ struct Place {
     env: &'static str,
     dir: &'static str,
     file: &'static str,
-    mark: &'static str,
 }
 
 const fn at(env: &'static str, dir: &'static str, file: &'static str) -> Place {
-    marked(env, dir, file, "")
-}
-
-const fn marked(
-    env: &'static str,
-    dir: &'static str,
-    file: &'static str,
-    mark: &'static str,
-) -> Place {
-    Place {
-        env,
-        dir,
-        file,
-        mark,
-    }
+    Place { env, dir, file }
 }
 
 struct Trace {
@@ -47,7 +32,7 @@ const TRACES: [Trace; 11] = [
         id: "acp-claude",
         signs: &[
             at("CLAUDE_CONFIG_DIR", ".claude", ".credentials.json"),
-            marked("CLAUDE_CONFIG_DIR", "", ".claude.json", "\"oauthAccount\""),
+            at("CLAUDE_CONFIG_DIR", "", ".claude.json"),
         ],
         uses: &[
             at("CLAUDE_CONFIG_DIR", ".claude", "history.jsonl"),
@@ -72,7 +57,7 @@ const TRACES: [Trace; 11] = [
     },
     Trace {
         id: "acp-copilot",
-        signs: &[marked("", ".copilot", "config.json", "\"login\"")],
+        signs: &[at("", ".copilot", "config.json")],
         uses: &[at("", ".copilot", "session-state")],
     },
     Trace {
@@ -82,12 +67,7 @@ const TRACES: [Trace; 11] = [
             at(APPDATA, ROAMING, "Cursor/auth.json"),
             at(APPDATA, ROAMING, "Cursor/auth.dpapi"),
             at("GROK_HOME", ".grok", "auth.json"),
-            marked(
-                "CURSOR_CONFIG_DIR",
-                ".cursor",
-                "cli-config.json",
-                "\"authInfo\"",
-            ),
+            at("CURSOR_CONFIG_DIR", ".cursor", "cli-config.json"),
         ],
         uses: &[
             at("CURSOR_CONFIG_DIR", ".cursor", "chats"),
@@ -154,9 +134,7 @@ impl Place {
     fn changed(&self) -> Option<u64> {
         let path = self.path()?;
         let at = std::fs::metadata(&path).ok()?.modified().ok()?;
-        let marked = self.mark.is_empty()
-            || std::fs::read_to_string(&path).is_ok_and(|text| text.contains(self.mark));
-        marked.then(|| at.duration_since(UNIX_EPOCH).map_or(0, |at| at.as_secs()))
+        Some(at.duration_since(UNIX_EPOCH).map_or(0, |at| at.as_secs()))
     }
 
     fn word(&self) -> String {
@@ -171,10 +149,7 @@ impl Place {
     }
 
     fn test(&self) -> String {
-        match self.mark {
-            "" => format!("[ -e {} ]", self.word()),
-            mark => format!("grep -q '{mark}' {} 2>/dev/null", self.word()),
-        }
+        format!("[ -e {} ]", self.word())
     }
 }
 
@@ -340,12 +315,11 @@ mod tests {
         assert_eq!(told(output), ["acp-codex", "acp-claude", "acp-pi"]);
         let script = script();
         assert!(script.contains("[ -e \"${CODEX_HOME:-$HOME/.codex}/auth.json\" ]"));
-        assert!(script
-            .contains("grep -q '\"oauthAccount\"' \"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json\""));
+        assert!(script.contains("[ -e \"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json\" ]"));
     }
 
     #[test]
-    fn a_sign_in_tells_when_it_changed_only_with_its_mark() {
+    fn a_sign_in_tells_when_its_file_changed() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("q7xk2mvp");
         std::fs::write(&path, "zr4n8wdc").unwrap();
@@ -355,11 +329,6 @@ mod tests {
         let folder: &'static str =
             Box::leak(dir.path().to_string_lossy().into_owned().into_boxed_str());
         assert_eq!(at("", folder, "q7xk2mvp").changed(), Some(4096));
-        assert_eq!(
-            marked("", folder, "q7xk2mvp", "zr4n8wdc").changed(),
-            Some(4096)
-        );
-        assert_eq!(marked("", folder, "q7xk2mvp", "h5tq9bsm").changed(), None);
         assert_eq!(at("", folder, "y3fj6ukd").changed(), None);
     }
 }
