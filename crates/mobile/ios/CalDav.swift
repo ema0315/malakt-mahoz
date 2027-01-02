@@ -87,16 +87,16 @@ private func syncedAt(_ value: Any?) -> String {
         return kept.token
     }
 
-    private func keep(_ reply: Record, _ id: String, _ token: String, _ target: String) throws {
-        guard !m.mirrored, let row = reply.rows("accounts").first(where: { $0.selfID == id }) else { return }
+    private func keep(_ reply: Record, _ id: String, _ token: String, _ target: String, _ far: Bool) throws {
+        guard !far, let row = reply.rows("accounts").first(where: { $0.selfID == id }) else { return }
         try m.connections.write("caldav.\(target).\(id)", Connection(row.text("server"), row.text("binding"), token: token))
     }
 
     func add(_ found: Record, _ chosen: [String], _ name: String, _ token: String) async throws {
-        let target = m.profile
-        let reply = try await ask("add", ["found": line(found), "chosen": line(chosen), "name": name, "token": m.mirrored ? token : ""], in: target)
+        let (target, far) = (m.profile, m.mirrored)
+        let reply = try await ask("add", ["found": line(found), "chosen": line(chosen), "name": name, "token": far ? token : ""], in: target)
         let id = reply.text("added")
-        do { try keep(reply, id, token, target) } catch {
+        do { try keep(reply, id, token, target, far) } catch {
             let first = error.localizedDescription
             do { try await ask("remove", ["id": id], in: target) } catch {
                 throw Failure(tr("{first}（追加したアカウントも外せませんでした。{why}）", ["first": first, "why": error.localizedDescription]))
@@ -109,9 +109,9 @@ private func syncedAt(_ value: Any?) -> String {
     }
 
     func renew(_ account: Record, _ token: String) async throws {
-        let (id, target) = (account.selfID, m.profile)
+        let (id, target, far) = (account.selfID, m.profile, m.mirrored)
         let reply = try await ask("refresh", login(account, token), in: target)
-        try keep(reply, id, token, target)
+        try keep(reply, id, token, target, far)
         faults[id] = nil
         fault = ""
         sync(id)
