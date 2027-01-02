@@ -33,11 +33,16 @@ pub fn spans(body: &str, names: &[&str]) -> Vec<(std::ops::Range<usize>, usize)>
         .filter(|(h, _)| !h.is_empty())
         .collect();
     handles.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    let mut taken = 0;
     body.match_indices('@')
         .filter_map(|(at, _)| {
+            if at < taken {
+                return None;
+            }
             let rest = &body[at + 1..];
             let (h, ix) = handles.iter().find(|(h, _)| rest.starts_with(h.as_str()))?;
-            Some((at..at + 1 + h.len(), *ix))
+            taken = at + 1 + h.len();
+            Some((at..taken, *ix))
         })
         .collect()
 }

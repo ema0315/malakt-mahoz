@@ -199,3 +199,5 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 26 か所だけ�
 - `reuse_prepaint` と `reuse_paint` が、写す範囲の中の view の範囲を、写した先へずらします。写す範囲の外を指す文字の形の範囲（文字を並べていない view の初期値を含む）は空に戻します。
 - `redraw_counts` の `ops` が、描いたコマの描画命令の数を返し、`--features hangs` の記録の `redraws` に出ます。
 - `crates/app/src/part.rs` の `kept_rows_paint_their_own_picture_after_the_view_around_them_was_reused` と `a_cached_view_is_reused_inside_a_reused_view_that_follows_text` が確かめます。
+
+画面の外へ切り分けた動く絵を、前の絵を使い回す回にも残すようにしました（`review-fixes.patch`。ほかのパッチのあとに当てる）。

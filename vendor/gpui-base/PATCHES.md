@@ -76,9 +76,15 @@ crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 13 か所だけ�
 - 元は、引用は左の線と薄い文字だけでした。
 - 背景は薄い地の色（`muted`）で、中身は角丸で切り抜きます。地が反転した所は、文字の色と反対の明るさを 0.18 で重ね、文字は本文の色で描きます。
 
+選択とコピーと遠いブロックの直し（`review-fixes.patch`）:
+
+- リストの項目の中のリンクや強調を丸ごと選んだコピーは、記号を残します。
+- 別の領域への Shift+クリックは、前の単語や段落の単位を捨てます。
+- 選択の残るブロックは、遠くても組み立てます。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-base` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch`・`drop-text.patch`・`narrow-objects.patch`・`caret-blink.patch`・`word-segments.patch`・`source-rewrite.patch`・`whole-element.patch`・`quote-background.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch`・`drop-text.patch`・`narrow-objects.patch`・`caret-blink.patch`・`word-segments.patch`・`source-rewrite.patch`・`whole-element.patch`・`quote-background.patch`・`review-fixes.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分でそれぞれのパッチを作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。

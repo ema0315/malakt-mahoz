@@ -86,7 +86,7 @@ impl Reported {
 const POWERSHELL: &str = "$global:MalaktPrompt = $function:prompt; function global:prompt { $l = $executionContext.SessionState.Path.CurrentLocation; if ($l.Provider.Name -eq 'FileSystem') { [Environment]::CurrentDirectory = $l.ProviderPath; [Console]::Write([string][char]27 + ']9;9;' + $l.ProviderPath + [string][char]7) }; & $global:MalaktPrompt }";
 const CMD_REPORT: &str = "$E]9;9;$P$E\\";
 const CMD_PROMPT: &str = "$P$G";
-const BASH: &str = "printf '\\033]7;file://%s%s\\033\\\\' \"$HOSTNAME\" \"$PWD\"";
+const BASH: &str = "printf '\\033]7;file://%s%s\\033\\\\' \"$HOSTNAME\" \"${PWD//\\%/%25}\"";
 
 fn program_name(program: &str) -> String {
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);

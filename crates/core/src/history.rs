@@ -248,7 +248,7 @@ pub fn field_change(c: &Change, names: &dyn Names) -> Option<FieldChange> {
     let (before, after) = match field {
         "assignee_roles" => {
             let side = |value: &str| match value.split_once('=') {
-                Some((person, roles)) => format!(
+                Some((person, roles)) => say!(
                     "{name}（{roles}）",
                     name = names.person(person),
                     roles = Roles::parse(roles).labels()

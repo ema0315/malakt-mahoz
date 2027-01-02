@@ -2191,6 +2191,9 @@ fn execute_built_in(
                 None => None,
             };
             let plan = plan_assignees(store, args, root.as_deref())?;
+            if plan.is_some() {
+                draft.assignee_ids.clone_from(&old.assignee_ids);
+            }
             let task = store.update_task(id, &draft).map_err(core)?;
             match plan {
                 Some(plan) => task_json(&apply_assignees(store, task, plan)?),
