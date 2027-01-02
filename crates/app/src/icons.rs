@@ -130,6 +130,26 @@ mod tests {
     }
 
     #[test]
+    fn a_large_picture_is_fitted_and_a_transparent_oblong_one_is_padded_to_a_square() {
+        let ink = image::Rgba([0x21, 0x21, 0x26, 0xff]);
+        let big = image::RgbaImage::from_pixel(400, 200, ink);
+        assert_eq!(fitted(big, 100).dimensions(), (100, 50));
+        let small = image::RgbaImage::from_pixel(20, 30, ink);
+        assert_eq!(fitted(small.clone(), 100), small);
+
+        let mut wide = image::RgbaImage::from_pixel(4, 2, ink);
+        wide.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+        let padded = squared(wide);
+        assert_eq!(padded.dimensions(), (4, 4));
+        assert_eq!(padded.get_pixel(0, 0).0[3], 0);
+        assert_eq!(*padded.get_pixel(0, 2), ink);
+        assert_eq!(padded.get_pixel(0, 3).0[3], 0);
+
+        let photo = image::RgbaImage::from_pixel(4, 2, ink);
+        assert_eq!(squared(photo.clone()), photo);
+    }
+
+    #[test]
     fn round_icons_center_the_drawing_and_keep_its_size() {
         let ink = image::Rgba([0x21, 0x21, 0x26, 0xff]);
         let mut low = image::RgbaImage::new(10, 10);

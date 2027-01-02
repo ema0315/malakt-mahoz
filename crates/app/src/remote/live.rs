@@ -169,7 +169,7 @@ impl Rows {
         if let Some(held) = self.held {
             let found = keys::lookup(&*self.config.0, self.provider, |name| (self.config.1)(name));
             if let (Some(usage), Ok(Some((_, Source::ChatGpt)))) = (self.usage.take(), &found) {
-                self.shown["AiUsageShell"] = usage;
+                self.shown.insert("AiUsageShell".to_owned(), usage);
             }
             self.shown[held] = match found {
                 Ok(Some((key, source))) => json!({

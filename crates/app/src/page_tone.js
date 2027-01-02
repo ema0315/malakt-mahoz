@@ -107,7 +107,8 @@
     let from;
     let was;
     let handler = null;
-    const heard = new Set();
+    const heard = new Map();
+    const captures = (options) => typeof options === "boolean" ? options : !!(options && options.capture);
     const tell = () => {
       if (from.matches === was) return;
       was = from.matches;
@@ -143,13 +144,17 @@
       addEventListener: {
         value: (type, one, options) => {
           add(type, one, options);
-          if (type === "change" && one) { heard.add(one); hook(); }
+          if (type !== "change" || !one) return;
+          heard.set(one, (heard.get(one) || new Set()).add(captures(options)));
+          hook();
         },
       },
       removeEventListener: {
         value: (type, one, options) => {
           drop(type, one, options);
-          if (type === "change") { heard.delete(one); hook(); }
+          const kept = type === "change" && heard.get(one);
+          if (kept && kept.delete(captures(options)) && !kept.size) heard.delete(one);
+          hook();
         },
       },
       addListener: { value: (heard) => list.addEventListener("change", heard) },

@@ -50,6 +50,16 @@ fn latest_request(text: &str) -> Option<(usize, usize)> {
     Some((from, to))
 }
 
+fn shortened(text: &str, most: usize) -> String {
+    if text.len() <= most {
+        return text.to_owned();
+    }
+    let head = &text[..text.floor_char_boundary(most / 2)];
+    let kept = most - head.len() - LEFT_OUT.len();
+    let tail = &text[text.ceil_char_boundary(text.len() - kept)..];
+    format!("{head}{LEFT_OUT}{tail}")
+}
+
 fn keeping_the_request(text: &str, first: usize, most: usize) -> String {
     let cut = without_the_middle(text, first, most);
     if cut.len() == text.len() {
@@ -63,7 +73,11 @@ fn keeping_the_request(text: &str, first: usize, most: usize) -> String {
     };
     let room = most - first - 2 * LEFT_OUT.len();
     let request = &text[from..to];
-    let request = &request[..request.floor_char_boundary(room)];
+    let request = if request.len() > room {
+        shortened(request, room - (text.len() - to).min(room / 4))
+    } else {
+        request.to_owned()
+    };
     let tail = tail_at(text, room - request.len()).max(to);
     format!(
         "{}{LEFT_OUT}{request}{LEFT_OUT}{}",
@@ -176,6 +190,17 @@ mod tests {
         assert!(handed.message.len() <= MESSAGE_BYTES);
         assert!(handed.message.starts_with("k3vn8rtc\n"));
         assert!(handed.message.contains(LEFT_OUT) && handed.message.contains(LATEST));
+    }
+
+    #[test]
+    fn a_latest_request_too_long_to_hand_over_whole_keeps_its_end() {
+        let said = "吾輩は猫である。".repeat(9_000);
+        let prompt = format!("k3vn8rtc\n## ユーザー\n{said}{LATEST}\n\n## アシスタント\n");
+        let handed = Handing::to(&agy(false), &prompt);
+        assert!(handed.message.len() <= MESSAGE_BYTES);
+        assert!(handed.message.starts_with("k3vn8rtc\n"));
+        assert!(handed.message.contains(LATEST));
+        assert!(handed.message.ends_with("## アシスタント\n"));
     }
 
     #[test]

@@ -1008,6 +1008,29 @@ fn only_showing_a_tab_is_asked_of_a_window_in_another_process(
     assert!(asked(a, "browser", "show"));
 }
 
+#[gpui_kit::test]
+fn undo_and_redo_stay_in_this_process_when_another_window_was_used_last(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::ai_tools;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    let asked = |a: &mut TestAppContext, name: &str| {
+        let args = serde_json::json!({});
+        a.update(|cx| ai_tools::run_view_tool_elsewhere(name, &args, None, cx))
+            .is_some()
+    };
+    assert!(!asked(a, "undo"));
+    assert!(!asked(a, "redo"));
+    assert!(asked(a, "get_screen"));
+}
+
 struct Gate {
     open: bool,
     from_parent: malakt_mahoz::ipc::wire::Inbox,
