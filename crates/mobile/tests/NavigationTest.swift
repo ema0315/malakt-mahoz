@@ -791,7 +791,7 @@ private let turnLimit = 120
             ("end of a long chat", longChat), ("chat glides to the end", glides), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
             ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("language kept", languageKept), ("size of the buttons", buttonSizes), ("icons before their screen", iconsReady), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes), ("page beside a terminal", pageBesideTerminal),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage), ("clock over a page", browserClock),
-            ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
+            ("held links", browserLinks), ("words in a page", browserFind), ("translated page", browserTranslation), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
             ("lock", lock), ("profiles", profiles),
             ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("sheet of models", modelSheet), ("chosen server", serverChosen), ("promo of the AI", promo), ("promo with the agents of the PC", promoAgents),
@@ -3852,6 +3852,25 @@ private let turnLimit = 120
         await enter("browser-find", "名前")
         await wait("found words") { !web.missing }
         await tap("browser-find-close")
+    }
+
+    private func browserTranslation() async throws {
+        let web = await webPage()
+        web.translator = { $0.map { _ in "q5m38g" } }
+        defer { web.translator = nil }
+        await tap("browser-menu")
+        await tap("menu:ページを翻訳")
+        await wait("translated page") { await told(web.web, "document.body.innerText").contains("q5m38g") }
+        let translated = await told(web.web, "document.body.innerText")
+        check(!translated.contains(first) && !translated.contains(second), "words of the page replaced")
+        await tap("browser-menu")
+        await tap("menu:原文に戻す")
+        await wait("original page") { await told(web.web, "document.body.innerText").contains(first) }
+        let original = await told(web.web, "document.body.innerText")
+        check(original.contains(second) && !original.contains("q5m38g"), "original words back")
+        await tap("browser-menu")
+        await wait("translation offered again") { shows("menu:ページを翻訳") }
+        m.layers.clear()
     }
 
     private func fetchTwo() {

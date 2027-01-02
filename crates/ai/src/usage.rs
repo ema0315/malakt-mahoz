@@ -14,6 +14,7 @@ use crate::provider::{Provider, Wire};
 pub const PRICES_URL: &str = "https://models.dev/api.json";
 // https://learn.chatgpt.com/docs/pricing
 pub const CODEX_PAGE: &str = "https://chatgpt.com/codex/settings/usage";
+// https://forum.cursor.com/t/why-i-cannot-see-anything-on-menu/164142/5
 pub const CURSOR_PAGE: &str = "https://cursor.com/dashboard/billing";
 // https://opencode.ai/docs/console/go/
 pub const GO_PAGE: &str = "https://opencode.ai/console";

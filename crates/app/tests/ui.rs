@@ -2512,6 +2512,35 @@ fn bell_groups_linux_pointer_scroll_until_idle(cx: &mut TestAppContext) {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_left_swipe_goes_on_past_a_motion_that_only_moved_up_or_down(cx: &mut TestAppContext) {
+    use gpui_kit::{point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, VisualTestContext};
+    let window = bell_with_faults(cx);
+    let mut expected = notice_ids(cx);
+    for (x, y) in [
+        (-1.25, 0.),
+        (0., -0.25),
+        (-1.25, 0.),
+        (-1.25, 0.),
+        (-1.25, 0.),
+    ] {
+        let position = notice_center(cx, window, 1);
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(x, y)),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+            ..Default::default()
+        });
+        v.run_until_parked();
+    }
+    next_frame_after(cx, window, 250);
+    expected.remove(1);
+    assert_eq!(notice_ids(cx), expected);
+}
+
 #[gpui_kit::test]
 fn bell_removes_only_the_chosen_notice(cx: &mut TestAppContext) {
     use gpui_kit::{point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, VisualTestContext};

@@ -71,6 +71,7 @@ enum Passkeys {
     @Published private(set) var away = ""
     @Published private(set) var words: PageWords?
     private var wordsAsked = 0
+    var translator: (([String]) -> [String])?
     private var asked: URL?
     private var told = ""
     private var built = false
@@ -141,7 +142,9 @@ enum Passkeys {
                 let recognizer = NLLanguageRecognizer()
                 recognizer.processString(texts.joined(separator: "\n"))
                 wordsAsked += 1
-                words = PageWords(id: wordsAsked, texts: texts, from: recognizer.dominantLanguage?.rawValue, to: kit.text("to"), script: script)
+                let asking = PageWords(id: wordsAsked, texts: texts, from: recognizer.dominantLanguage?.rawValue, to: kit.text("to"), script: script)
+                words = asking
+                if let stand = translator { try await put(stand(texts), for: asking) }
             }
         }
     }
@@ -517,7 +520,7 @@ private struct Translating: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: browsing.words) { _, words in
-                guard let words else { return }
+                guard let words, browsing.translator == nil else { return }
                 let next = TranslationSession.Configuration(source: words.from.map { Locale.Language(identifier: $0) }, target: Locale.Language(identifier: words.to))
                 if configuration?.source == next.source && configuration?.target == next.target {
                     configuration?.invalidate()
