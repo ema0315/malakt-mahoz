@@ -4193,6 +4193,61 @@ every_shell_place!(
     a_page_tool_answers_here
 );
 
+fn a_control_is_pressed_and_the_page_scrolled_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    add_tab(&mut on, window, "ブラウザ");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    pump(cx, &mut on);
+    for (args, sent, answer) in [
+        (
+            json!({"action": "click", "control": 3, "tab": tab}),
+            "[3 - 1]",
+            json!({"tab": tab}),
+        ),
+        (
+            json!({"action": "scroll", "direction": "down", "tab": tab}),
+            "top: 1 * ",
+            json!({"tab": tab, "moved": true}),
+        ),
+    ] {
+        let done = Rc::new(RefCell::new(None));
+        let slot = done.clone();
+        on.update(|cx| {
+            cx.spawn(async move |cx| {
+                *slot.borrow_mut() = Some(browser::act_page(&args, cx).await);
+            })
+            .detach();
+        });
+        for _ in 0..40 {
+            pump(cx, &mut on);
+            if done.borrow().is_some() {
+                break;
+            }
+            on.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+        }
+        let told = done.borrow_mut().take().expect("返事が届く").unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&told).unwrap(),
+            answer,
+            "{spot:?}"
+        );
+        let calls = world.fake(tab).calls.borrow().clone();
+        assert!(
+            calls.iter().any(|call| call.contains(sent)),
+            "{spot:?} {calls:?}"
+        );
+    }
+}
+every_shell_place!(
+    every_shell_place_presses_a_control_and_scrolls,
+    a_control_is_pressed_and_the_page_scrolled_here
+);
+
 #[gpui_kit::test]
 fn a_finished_page_tool_leaves_another_running_one_keeping_pages_behind(cx: &mut TestAppContext) {
     let (world, window, _view) = start_with_chat(cx);

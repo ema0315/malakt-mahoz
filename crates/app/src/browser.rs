@@ -19,6 +19,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::page_files::{self, Clip};
 use malakt_ai::wire::ToolCall;
+use malakt_ai::MAX_TOOL_OUTPUT_CHARS;
 use serde_json::{json, Value};
 
 use crate::feel;
@@ -6238,13 +6239,17 @@ pub async fn read_page(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<Stri
         .get("max_chars")
         .and_then(Value::as_u64)
         .map_or(MAX_READ_CHARS, |n| (n as usize).clamp(500, MAX_READ_CHARS));
+    let from = args
+        .get("controls_from")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
     let (id, engine, loading) = page_engine(args, cx).await?;
     wait_for_page_tools(&engine, cx).await;
     let (tx, rx) = async_channel::bounded(1);
     let late = tx.downgrade();
     let told = malakt_words::held();
     engine.read(Box::new(move |raw: String| {
-        let _ = tx.try_send(Ok(told.run(|| page_text(id, &raw, loading, max))));
+        let _ = tx.try_send(Ok(told.run(|| page_part(id, &raw, loading, max, from))));
     }))?;
     drop(engine);
     let limit = cx.background_executor().timer(READER_WAIT);
@@ -6281,8 +6286,14 @@ fn click_script(control: u64) -> String {
     format!(
         r#"(() => {{
   const el = (window.__malaktControls || [])[{control} - 1];
-  if (!el || !el.isConnected) return "false";
-  el.scrollIntoView({{ block: "center", behavior: "instant" }});
+  if (!el || !el.isConnected || el.matches(":disabled")) return "false";
+  if (el.checkVisibility && !el.checkVisibility({{ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true }})) return "false";
+  el.scrollIntoView({{ block: "center", inline: "center", behavior: "instant" }});
+  const pressable = [...el.getClientRects()].some((rect) => {{
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return hit && el.contains(hit);
+  }});
+  if (!pressable) return "false";
   el.click();
   return "true";
 }})()"#
@@ -6319,8 +6330,7 @@ pub async fn act_page(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<Strin
     let done = page_answer(&engine, &script, cx).await? == Value::Bool(true);
     match (click, done) {
         (true, false) => Err(
-            "その番号のリンクやボタンはページにありません。read_browser で読み直してください"
-                .into(),
+            "その番号のリンクやボタンは画面で押せません。read_browser で読み直してください".into(),
         ),
         (true, true) => Ok(json!({"tab": id}).to_string()),
         (false, moved) => Ok(json!({"tab": id, "moved": moved}).to_string()),
@@ -7040,6 +7050,10 @@ impl Turn {
 }
 
 pub fn page_text(id: u64, raw: &str, loading: bool, max: usize) -> String {
+    page_part(id, raw, loading, max, None)
+}
+
+fn page_part(id: u64, raw: &str, loading: bool, max: usize, from: Option<usize>) -> String {
     let Value::Object(mut page) = decoded(raw) else {
         return json!({"tab": id, "error": say!("ページの文字を読めませんでした")}).to_string();
     };
@@ -7065,6 +7079,50 @@ pub fn page_text(id: u64, raw: &str, loading: bool, max: usize) -> String {
     if total > max {
         page.insert("truncated".into(), json!(total));
     }
+    if from.is_some() {
+        for key in ["text", "selection", "tools", "truncated"] {
+            page.remove(key);
+        }
+    }
+    fit_controls(page, from.unwrap_or(1).max(1))
+}
+
+fn fit_controls(mut page: serde_json::Map<String, Value>, from: usize) -> String {
+    let Some(Value::Array(mut controls)) = page.remove("controls") else {
+        return Value::Object(page).to_string();
+    };
+    controls.drain(..(from - 1).min(controls.len()));
+    let size = |page: &serde_json::Map<String, Value>| {
+        Value::Object(page.clone()).to_string().chars().count()
+    };
+    page.insert("controls".into(), json!([]));
+    page.insert("next_controls".into(), json!(from + controls.len()));
+    let over = size(&page).saturating_sub(MAX_TOOL_OUTPUT_CHARS);
+    if let Some(Value::String(text)) = page.get_mut("text").filter(|_| over > 0) {
+        let total = text.chars().count();
+        *text = text.chars().take(total.saturating_sub(over + 32)).collect();
+        page.entry("truncated").or_insert(json!(total));
+    }
+    let mut room = MAX_TOOL_OUTPUT_CHARS.saturating_sub(size(&page));
+    let fits = controls
+        .iter()
+        .take_while(
+            |control| match room.checked_sub(control.to_string().chars().count() + 1) {
+                Some(left) => {
+                    room = left;
+                    true
+                }
+                None => false,
+            },
+        )
+        .count();
+    if fits == controls.len() {
+        page.remove("next_controls");
+    } else {
+        page.insert("next_controls".into(), json!(from + fits));
+    }
+    controls.truncate(fits);
+    page.insert("controls".into(), Value::Array(controls));
     Value::Object(page).to_string()
 }
 
@@ -7221,8 +7279,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        file_url, host, is_web, normalize, opens_inside, page_text, page_tool_result, NewWindows,
-        Opens, WindowHint, MAX_READ_CHARS, SEARCH,
+        file_url, host, is_web, normalize, opens_inside, page_part, page_text, page_tool_result,
+        NewWindows, Opens, WindowHint, MAX_READ_CHARS, MAX_TOOL_OUTPUT_CHARS, SEARCH,
     };
 
     const LINK: &str = "https://ij8nrifm.example/a";
@@ -7499,6 +7557,32 @@ mod tests {
         assert_eq!(Zoom::parse("zoom:in"), Some(Zoom::In));
         assert_eq!(Zoom::parse("zoom:reset"), Some(Zoom::Reset));
         assert_eq!(Zoom::parse("focus"), None);
+    }
+
+    #[test]
+    fn every_control_of_a_long_page_can_be_read_within_one_tool_result() {
+        let controls: Vec<_> = (1..=600)
+            .map(|n| serde_json::json!({"control": n, "kind": "link", "text": "w".repeat(80)}))
+            .collect();
+        for text in ["q7xk2mvp".to_owned(), "q\n".repeat(MAX_READ_CHARS)] {
+            let raw = serde_json::json!({"url": "https://a", "title": "A", "selection": "", "text": text, "controls": controls})
+                .to_string();
+            let mut seen = Vec::new();
+            let mut from = None;
+            loop {
+                let out = page_part(3, &raw, false, MAX_READ_CHARS, from);
+                assert!(out.chars().count() <= MAX_TOOL_OUTPUT_CHARS);
+                let out: serde_json::Value = serde_json::from_str(&out).unwrap();
+                let numbers = out["controls"].as_array().unwrap();
+                seen.extend(numbers.iter().map(|c| c["control"].as_u64().unwrap()));
+                let Some(next) = out["next_controls"].as_u64() else {
+                    break;
+                };
+                assert!(from.is_none_or(|from| next as usize > from));
+                from = Some(next as usize);
+            }
+            assert_eq!(seen, (1..=600).collect::<Vec<_>>());
+        }
     }
 
     #[test]
