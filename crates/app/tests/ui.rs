@@ -27376,3 +27376,27 @@ fn a_task_moved_from_its_open_detail_takes_its_label_to_the_labels_of_the_other_
     cx.run_until_parked();
     assert_eq!(sorted_categories(cx), ["h5ta9wzs", "p7ycm3xs"]);
 }
+
+fn keeps_the_mention_list_inside_the_round_corners_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_task(None, &malakt_core::TaskDraft::titled("食うという話で"))
+    })
+    .unwrap();
+    open_detail_here(cx, &here, &task.id);
+    write_comment_here(cx, &here, "我々を捕えて煮 @");
+    reveal_composer_here(cx, &here);
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, here.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, here.window, &format!("{spot:?} {choice:?}"));
+    }
+}
+
+every_task_place!(
+    every_task_place_keeps_the_mention_list_inside_the_round_corners,
+    keeps_the_mention_list_inside_the_round_corners_here
+);

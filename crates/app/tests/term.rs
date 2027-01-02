@@ -3411,3 +3411,38 @@ fn a_word_selected_in_one_tab_stays_there_while_the_other_tab_runs_and_copies_ba
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some("copy-me-please"));
 }
+
+fn keeps_the_background_menu_inside_the_round_corners_here(
+    cx: &mut TestAppContext,
+    spot: ShellSpot,
+) {
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
+    add_tab(cx, window, "ターミナル");
+    add_tab(cx, window, "ターミナル");
+    wait_text(cx, "$");
+    let label = terms(cx, |t| t.tab(2).unwrap().label());
+    click(cx, window, ("term-close", 2usize));
+    wait(cx, "吾輩は猫である", |t| t.background() == [2]);
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        click(cx, window, "term-background");
+        right_click_label(cx, window, &label);
+        ui(cx, window, |window, _| {
+            assert!(window.find_by_label("終了").visible());
+        });
+        round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
+        press_keys(cx, window, &["escape"]);
+        press_keys(cx, window, &["escape"]);
+    }
+}
+
+every_shell_place!(
+    every_shell_place_keeps_the_background_menu_inside_the_round_corners,
+    keeps_the_background_menu_inside_the_round_corners_here
+);
