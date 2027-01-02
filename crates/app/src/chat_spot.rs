@@ -70,6 +70,15 @@ impl Restore {
         }
     }
 
+    pub fn clamped(&mut self, now: f32, max: f32) {
+        if self
+            .set
+            .is_some_and(|set| set < -max - 1. && (now + max).abs() <= 1.)
+        {
+            self.set = Some(now);
+        }
+    }
+
     pub fn step(&mut self, now: f32, found: Option<f32>) -> (Option<f32>, bool) {
         if self.set.is_some_and(|set| (now - set).abs() > 1.) {
             return (None, false);

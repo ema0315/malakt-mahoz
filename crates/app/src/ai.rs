@@ -464,6 +464,11 @@ fn thread_failed(items: &[Item]) -> bool {
         .is_some_and(|item| matches!(item, Item::Error(_)))
 }
 
+fn customs_changed(had: &[Provider], now: &[Provider]) -> bool {
+    let fields = |p: &Provider| p.compat().map(|c| (c.id, c.name, c.base, c.shape.as_str()));
+    !had.iter().map(fields).eq(now.iter().map(fields))
+}
+
 fn thread_replies(items: &[Item]) -> usize {
     items
         .iter()
@@ -1496,6 +1501,7 @@ pub struct Session {
     pub(crate) guest: bool,
     unsaved: bool,
     picked: bool,
+    effort_picked: bool,
     chat_ai: Option<Choice>,
     room: Option<u64>,
     apart: Option<follow::Apart>,
@@ -2512,6 +2518,7 @@ impl Session {
             guest: false,
             unsaved: false,
             picked: false,
+            effort_picked: false,
             chat_ai: None,
             room: None,
             apart: None,
@@ -3335,9 +3342,15 @@ impl Session {
     }
 
     fn thread_guest_at(&self, of: &ThreadOf, cx: &App) -> Option<usize> {
+        let of_this = |g: &Guest| self.is_thread_of(&g.session, of, cx);
+        let talked = |g: &Guest| {
+            let guest = g.session.read(cx);
+            guest.busy || thread_replies(&guest.items) > 0
+        };
         self.guests
             .iter()
-            .position(|g| self.is_thread_of(&g.session, of, cx))
+            .position(|g| of_this(g) && talked(g))
+            .or_else(|| self.guests.iter().position(of_this))
     }
 
     pub fn is_thread_of(&self, session: &Entity<Session>, of: &ThreadOf, cx: &App) -> bool {
@@ -3477,16 +3490,20 @@ impl Session {
             guest.update(cx, |g, _| g.thread = Some(at));
             return Ok(guest);
         }
-        if let Some(at) = self.thread_guest_at(&of, cx) {
+        let running = self
+            .parallel
+            .iter()
+            .position(|p| self.is_thread_of(&p.session, &of, cx));
+        let open = self.thread_guest_at(&of, cx).filter(|at| {
+            let guest = self.guests[*at].session.read(cx);
+            running.is_none() || guest.busy || thread_replies(&guest.items) > 0
+        });
+        if let Some(at) = open {
             self.guests[at].views += 1;
             let guest = self.guests[at].session.clone();
             self.follow_parent_bot(&guest, &bot, cx);
             return Ok(guest);
         }
-        let running = self
-            .parallel
-            .iter()
-            .position(|p| self.is_thread_of(&p.session, &of, cx));
         if let Some(ix) = running {
             let p = self.parallel.remove(ix);
             return Ok(self.add_guest(p.session, cx));
@@ -3709,7 +3726,7 @@ impl Session {
                 !g.busy
                     && (want.is_some_and(|want| g.choice() != want)
                         || (g.provider == self.provider && g.key != self.key)
-                        || g.seats.customs != self.seats.customs
+                        || customs_changed(&g.seats.customs, &self.seats.customs)
                         || g.seats.params != self.seats.params
                         || (g.fitting.is_some() && g.seats.efforts != self.seats.efforts)
                         || g.local_url != self.local_url
@@ -3742,7 +3759,7 @@ impl Session {
             let model = session.update(cx, |g, _| g.model_picked.take());
             if let Some((whose, opened)) = whose.zip(opened) {
                 self.keep_fitted(&opened, &choice, &whose, cx);
-            } else {
+            } else if session.update(cx, |g, _| std::mem::take(&mut g.effort_picked)) {
                 self.keep_effort(&choice, cx);
                 if let Some((provider, model)) = model {
                     self.keep_picked_model(provider, &model, cx);
@@ -4123,7 +4140,13 @@ impl Session {
                 }
                 worker
             }
-            None => self.new_worker(Some(bot.id.clone()), cx),
+            None => {
+                let worker = self.new_worker(Some(bot.id.clone()), cx);
+                if let Some(theirs) = self.phone_workspace.clone() {
+                    worker.update(cx, |w, _| w.workspace = theirs);
+                }
+                worker
+            }
         };
         let (from_id, from) = (from.id.clone(), from.name.as_str());
         let head = clip_chars(message.lines().next().unwrap_or_default(), TITLE_CHARS);
@@ -8962,6 +8985,7 @@ impl Session {
         let (provider, model) = (self.provider, self.model().to_owned());
         if self.worker {
             self.seats.keep_effort(provider, &model, effort);
+            self.effort_picked = true;
         } else {
             let saved = self.with_seats(cx, |seats, store| {
                 seats.save_effort(store, provider, &model, effort)
@@ -9431,6 +9455,10 @@ impl Session {
         })
         .detach();
         cx.notify();
+    }
+
+    pub(crate) fn key_unread(&self) -> bool {
+        matches!(self.key, KeyState::Unknown)
     }
 
     pub fn on_chatgpt_plan(&self) -> bool {

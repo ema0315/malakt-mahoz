@@ -77,7 +77,6 @@ const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * crate::UI_SCALE)
 }
 
-const SHELL_ROW: Pixels = px(20.);
 const TITLE_BAR_HEIGHT: Pixels = px(30.);
 const TERM_PAD: Pixels = px(12.);
 fn copy_chat_selection(window: &mut Window, cx: &mut App) -> bool {
@@ -243,6 +242,9 @@ fn tool_menu(
 
 fn term_font(cx: &App) -> Pixels {
     cx.theme().font_size * (13. / 16.)
+}
+fn shell_row(cx: &App) -> Pixels {
+    cx.theme().font_size * (20. / 16.)
 }
 const TERM_BG: u32 = 0x0f1115;
 const TERM_FG: u32 = 0xd4d7dd;
@@ -2221,6 +2223,7 @@ impl AiPane {
                 .rows
                 .borrow()
                 .offset_of(restore.row, gpui_kit::px(restore.below), cx);
+            restore.clamped(now.into(), self.chat_scroll.max_offset().y.into());
             let (target, going) = restore.step(now.into(), found.map(f32::from));
             if let Some(y) = target {
                 self.chat_scroll.set_offset(point(px(0.), gpui_kit::px(y)));
@@ -2328,7 +2331,7 @@ impl AiPane {
         if synced.dropped > 0 && !self.shell_at_bottom() {
             let handle = self.shell_scroll.0.borrow().base_handle.clone();
             let mut offset = handle.offset();
-            let kept = offset.y + SHELL_ROW * synced.dropped as f32;
+            let kept = offset.y + shell_row(cx) * synced.dropped as f32;
             if kept <= px(0.) {
                 offset.y = kept;
                 handle.set_offset(offset);
@@ -7939,7 +7942,7 @@ impl AiPane {
                                     this.shell_drag(ix, e.position.x, cx)
                                 }
                             }))
-                            .h(SHELL_ROW)
+                            .h(shell_row(cx))
                             .px(TERM_PAD)
                             .flex()
                             .items_center()
@@ -7956,7 +7959,7 @@ impl AiPane {
         .size_full();
         let lines = div()
             .relative()
-            .h(SHELL_ROW * count as f32)
+            .h(shell_row(cx) * count as f32)
             .flex_shrink(1.)
             .min_h_0()
             .child(scroll::area("ai-shell", &self.shell_scroll, lines))
