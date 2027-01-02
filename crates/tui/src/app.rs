@@ -1299,6 +1299,18 @@ impl App {
         Pane::bot(chat)
     }
 
+    fn own_bot_pane(&mut self, bot: &str) -> Pane {
+        let pane = self.bot_pane(bot);
+        let here = [self.focus(), DOCK];
+        let taken = matches!(&pane, Pane::Bot { chat, .. } if self.panes.iter().any(|(id, held)| {
+            !here.contains(id) && matches!(held, Pane::Bot { chat: other, .. } if other == chat)
+        }));
+        match taken {
+            true => Pane::bot(self.new_chat(bot)),
+            false => pane,
+        }
+    }
+
     fn open_history(&mut self, chat: &str) -> Option<History> {
         match chats::index(&self.store) {
             Ok(index) => {
@@ -1468,7 +1480,7 @@ impl App {
                 editor: None,
                 page: None,
             },
-            Go::Bot(bot) => self.bot_pane(&bot),
+            Go::Bot(bot) => self.own_bot_pane(&bot),
             Go::Outside(url) => return self.open_link(url),
             Go::Notices => self.open_notices(),
             Go::Pages => Pane::Pages(None),
@@ -5377,6 +5389,23 @@ mod tests {
         };
         assert_eq!(editor.text(), "k3v8x1");
         assert_eq!(editor.editing, Some(("c4".to_owned(), 2)));
+    }
+
+    #[test]
+    fn a_bot_opened_in_a_second_pane_has_its_own_chat() {
+        let (_dir, mut app) = open_app();
+        let bot = app.bots[0].id.clone();
+        app.go(Go::Bot(bot.clone()));
+        let first = app.focus();
+        app.act(Action::Duplicate);
+        let second = app.focus();
+        assert_ne!(first, second);
+        let chat_in = |id| match app.panes.get(&id) {
+            Some(Pane::Bot { chat, .. }) => chat.clone(),
+            _ => panic!("bot のペインがない"),
+        };
+        assert_eq!(app.bot_in(second), Some(bot.as_str()));
+        assert_ne!(chat_in(first), chat_in(second));
     }
 
     #[test]
