@@ -5934,6 +5934,55 @@ every_place!(
     keeps_the_usage_shell_inside_the_round_corners_here
 );
 
+fn keeps_the_usage_help_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    cx.update(agents_do_not_start);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let mut on = here.cx(cx);
+    let window = here.window;
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let claude = *Provider::ALL
+        .iter()
+        .find(|p| p.as_str() == "acp-claude")
+        .unwrap();
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(claude, cx)));
+    rest_here(cx, &here);
+    click_here(cx, &here, "ai-usage");
+    let shown = |cx: &mut TestAppContext, id: &'static str| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            let mut on = here.cx(cx);
+            on.run_until_parked();
+            let mut found = false;
+            look(&mut on, window, |window, _| {
+                found = window.try_find(id).is_some();
+            });
+            if found {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{spot:?} {id}");
+    };
+    shown(cx, "ai-usage-help");
+    act(&mut on, window, |window, cx| {
+        window.click("ai-usage-help", cx)
+    });
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(&mut on, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        settle_settings(&mut on, window);
+        shown(cx, "ai-usage-help-block");
+        round_corners_show_what_is_around(&mut on, window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_place!(
+    every_place_keeps_the_usage_help_inside_the_round_corners,
+    keeps_the_usage_help_inside_the_round_corners_here
+);
+
 fn keeps_the_rows_when_a_terminal_changes_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
