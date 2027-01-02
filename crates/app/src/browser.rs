@@ -6457,7 +6457,10 @@ fn click_script(control: u64) -> String {
   if (el.checkVisibility && !el.checkVisibility({{ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true }})) return "false";
   el.scrollIntoView({{ block: "center", inline: "center", behavior: "instant" }});
   const pressable = [...el.getClientRects()].some((rect) => {{
-    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    const left = Math.max(rect.left, 0), right = Math.min(rect.right, innerWidth);
+    const top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, innerHeight);
+    if (right <= left || bottom <= top) return false;
+    const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
     return hit && el.contains(hit);
   }});
   if (!pressable) return "false";

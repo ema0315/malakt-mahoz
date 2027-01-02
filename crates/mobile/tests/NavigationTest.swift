@@ -3813,6 +3813,17 @@ private let turnLimit = 120
         let paper = web.web.convert(web.web.bounds, to: window)
         check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
         check(paper == window.bounds && web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
+        guard #available(iOS 26.0, *) else { return }
+        let scroll = web.web.scrollView
+        web.web.loadHTMLString("<title>h6rk2d</title><body style='height:3000px'></body>", baseURL: URL(string: "https://a7k4bv.invalid/"))
+        await wait("long page", 90) { web.title == "h6rk2d" && !web.loading && scroll.contentSize.height > scroll.bounds.height }
+        let start = -scroll.contentInset.top
+        scroll.contentOffset.y = start
+        check(scroll.topEdgeEffect.isHidden, "clear top of the page at its start")
+        scroll.contentOffset.y = start + 400
+        check(!scroll.topEdgeEffect.isHidden, "blurred top of the scrolled page")
+        scroll.contentOffset.y = start
+        check(scroll.topEdgeEffect.isHidden, "clear top of the page back at its start")
     }
 
     private func browserClock() async throws {

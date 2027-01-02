@@ -14,7 +14,7 @@ crates.io の `gpui-pre-linux` 0.3.14 をそのまま写し、次の 2 か所だ
 Wayland のトラックパッドのスクロールに、指を置いた開始と離した終了を付けます（`wayland-scroll-phase.patch`）。
 
 - 元の Wayland は、すべてのスクロールを `TouchPhase::Moved` で送っていました。指を離したことが分からず、通知の左スワイプの削除が動きませんでした。
-- 指のスクロール（`axis_source` が `finger`）の最初を `Started`、`axis_stop` を受けたら移動量 0 の `Ended` で送ります（`src/linux/wayland/client.rs`）。
+- 指のスクロール（`axis_source` が `finger`）の最初を `Started`、動いていた全部の軸の `axis_stop` を受けたら移動量 0 の `Ended` で送ります（`src/linux/wayland/client.rs`）。
 - X11 は指を離したことを受け取れないので元のままです。
 
 ## 版を上げるとき
