@@ -23,6 +23,8 @@ PC のブラウザで移動: {url}	Go to page in PC browser: {url}
 PC のブラウザで開く: {url}	Open in PC browser: {url}
 PC のブラウザのページを読む	Read PC browser page
 PC のブラウザの拡大率を変更	Change PC browser zoom
+PC のブラウザのリンクやボタンを押す	Click a link or button in the PC browser
+PC のブラウザをスクロール	Scroll the PC browser
 PC のブラウザを操作	Control PC browser
 プラグインのコマンドを実行: {id}	Run plugin command: {id}
 プラグインのフォルダーを変更: {path}	Change plugin folder: {path}

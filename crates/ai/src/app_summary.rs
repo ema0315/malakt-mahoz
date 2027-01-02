@@ -28,6 +28,8 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
             "navigate" => say!("PC のブラウザで移動: {url}", url = arg("url")),
             "open_external" => say!("PC の OS のブラウザで開く").into(),
             "zoom_in" | "zoom_out" | "zoom_reset" => say!("PC のブラウザの拡大率を変更").into(),
+            "click" => say!("PC のブラウザのリンクやボタンを押す").into(),
+            "scroll" => say!("PC のブラウザをスクロール").into(),
             _ => say!("PC のブラウザを操作").into(),
         },
         "read_browser" => say!("PC のブラウザのページを読む").into(),

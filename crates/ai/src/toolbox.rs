@@ -124,7 +124,7 @@ fn index_line(tool: &ToolDef) -> String {
         "set_on_top" => "keep window above others",
         "browser" => "control in-app browser",
         "view_image" => "see an image, PDF, video or audio file",
-        "read_browser" => "URL, title, selection, text, WebMCP tools",
+        "read_browser" => "URL, title, selection, text, links, buttons, WebMCP tools",
         "call_page_tool" => "call a WebMCP tool of the page",
         "terminal" => "interactive CLI",
         "update_now" => "install downloaded update and restart",

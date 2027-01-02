@@ -216,7 +216,7 @@ op set_on_top(on: boolean, window?: OnTopWindow): void;
 @view
 op open_terminal(task_id?: string, shell?: string): void;
 
-@doc("シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開き、同じ場所のタブがあればそれを返す。open はユーザーの見ているタブとキーの入力先を変えず、シェルの場所も開かない。list は開いているタブの一覧。show は tab をユーザーに見せるときだけ使う。ほかの操作と read_browser、call_page_tool は、バックグラウンドのタブのまま使える。同じページで操作をやり直すときは、open をせずに開いてあるタブの番号を渡す。navigate は tab で url を開く。back、forward、reload。close は tab を閉じ、ユーザーに閉じるように頼まれたときに使う。finish は用事の済んだ tabs をまとめて閉じる。ユーザーが今見ているタブ、入力の途中のページ、音や動画を再生中のタブ、ほかの bot が使っているタブは残し、理由を kept に返す。list の group_name はタブグループ、bot はそのタブを最後に開いた・使った bot（ないものはユーザーだけが使ったタブ）、shown はユーザーが今見ているタブ。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。open には目的の名前の group を渡す。開いたタブをその名前のタブグループに入れ、なければ作る。同じ目的のグループがあれば、その名前を渡す。すでにグループにあるタブは移さない。open の返事の groups は今あるグループの名前。タブグループの一覧、閉じる、解除は tab_groups でする。")
+@doc("シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開き、同じ場所のタブがあればそれを返す。open はユーザーの見ているタブとキーの入力先を変えず、シェルの場所も開かない。list は開いているタブの一覧。show は tab をユーザーに見せるときだけ使う。ほかの操作と read_browser、call_page_tool は、バックグラウンドのタブのまま使える。同じページで操作をやり直すときは、open をせずに開いてあるタブの番号を渡す。navigate は tab で url を開く。back、forward、reload。close は tab を閉じ、ユーザーに閉じるように頼まれたときに使う。finish は用事の済んだ tabs をまとめて閉じる。ユーザーが今見ているタブ、入力の途中のページ、音や動画を再生中のタブ、ほかの bot が使っているタブは残し、理由を kept に返す。list の group_name はタブグループ、bot はそのタブを最後に開いた・使った bot（ないものはユーザーだけが使ったタブ）、shown はユーザーが今見ているタブ。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。click は read_browser の controls の番号 control のリンクかボタンを押す。scroll は direction へ 1 画面分スクロールする。click と scroll のあとは read_browser で読み直す。CLI で読めないリンクは open して読み、続きがリンクやボタンの先にあれば click する。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。open には目的の名前の group を渡す。開いたタブをその名前のタブグループに入れ、なければ作る。同じ目的のグループがあれば、その名前を渡す。すでにグループにあるタブは移さない。open の返事の groups は今あるグループの名前。タブグループの一覧、閉じる、解除は tab_groups でする。")
 @view
 op browser(
   action:
@@ -232,13 +232,21 @@ op browser(
     | "open_external"
     | "zoom_in"
     | "zoom_out"
-    | "zoom_reset",
+    | "zoom_reset"
+    | "click"
+    | "scroll",
   url?: string,
   tab?: int32,
   group?: string,
 
   @doc("finish で閉じる、用事の済んだブラウザのタブの番号")
   tabs?: int32[],
+
+  @doc("click で押す、read_browser の controls の番号")
+  control?: int32,
+
+  @doc("scroll の向き")
+  direction?: "up" | "down",
 ): void;
 
 @doc("タブの帯のタブグループを操作する。ターミナルとブラウザのタブを、名前と色の付いたグループにまとめる。tabs と tab はブラウザの tab、ターミナルの id と同じ番号。list はタブグループの一覧。group は tabs をまとめる。group を渡すとそのグループに入れ、name を渡すとその名前のグループに入れ、なければ作る。どちらも省くと新しいグループを作る。ungroup は tabs をグループから外し、tabs を省くと group か name のグループを解除してタブを残す。close は group か name のグループのタブを全部閉じる。ターミナルのタブはバックグラウンドに移り、ブラウザのタブは閉じる。rename は group の名前を name にする。color は色を変える。collapse はグループを畳んでタブを隠し、expand は開く。ユーザーが「タブグループを閉じて」と頼んだら、list で名前を確認して close する。")
@@ -251,7 +259,7 @@ op tab_groups(
   color?: "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink",
 ): void;
 
-@doc("アプリ内ブラウザのページの url、title、ユーザーが選んでいる文字の selection、本文の text を読む。tab を省くと、ユーザーが見ているタブ。browser の open で開いたタブは、open が返した tab を渡して読む。ログインが要るページも、ユーザーのログインのまま読める。ページが WebMCP で公開するツールがあれば、name、description、inputSchema、annotations を tools に返す。そのツールは call_page_tool で呼ぶ。")
+@doc("アプリ内ブラウザのページの url、title、ユーザーが選んでいる文字の selection、本文の text を読む。表示されているリンクとボタンは、番号 control を付けて controls に返す。tab を省くと、ユーザーが見ているタブ。browser の open で開いたタブは、open が返した tab を渡して読む。ログインが要るページも、ユーザーのログインのまま読める。ページが WebMCP で公開するツールがあれば、name、description、inputSchema、annotations を tools に返す。そのツールは call_page_tool で呼ぶ。")
 op read_browser(
   tab?: int32,
 
