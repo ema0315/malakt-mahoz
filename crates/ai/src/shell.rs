@@ -795,7 +795,10 @@ impl WslJob {
         if !is_wsl_program(&spec.program) {
             return None;
         }
-        let end = spec.args.iter().position(|a| a == "--" || a == "--exec")?;
+        let end = spec
+            .args
+            .iter()
+            .position(|a| ["--", "--exec", "-e"].iter().any(|end| a == end))?;
         let mut args = spec.args[..end].to_vec();
         args.extend(["--".to_owned(), "sh".to_owned()]);
         Some(Self {
@@ -1352,12 +1355,22 @@ fn wslenv(spec: &Spec) -> Option<String> {
     if spec.env.is_empty() || !(program == "wsl.exe" || program == "wsl") {
         return None;
     }
-    let mut names: Vec<String> = std::env::var("WSLENV")
-        .ok()
+    let given = spec.env.iter().find(|(name, _)| name == "WSLENV");
+    let mut names: Vec<String> = given
+        .map(|(_, value)| value.clone())
+        .or_else(|| std::env::var("WSLENV").ok())
         .filter(|v| !v.is_empty())
         .into_iter()
         .collect();
+    let listed: Vec<String> = given
+        .into_iter()
+        .flat_map(|(_, value)| value.split(':'))
+        .map(|one| one.split('/').next().unwrap_or_default().to_owned())
+        .collect();
     for (name, value) in &spec.env {
+        if name == "WSLENV" || listed.contains(name) {
+            continue;
+        }
         let is_path = std::path::Path::new(value).is_absolute() && !value.contains('\n');
         let text = name == ENV_COMMAND;
         names.push(if is_path && !text {
@@ -1377,11 +1390,11 @@ fn command(spec: &Spec) -> Command {
     if let Some(fresh) = fresh {
         command.env("PATH", fresh);
     }
+    command.envs(spec.env.iter().map(|(k, v)| (k, v)));
     if let Some(wslenv) = wslenv(spec) {
         command.env("WSLENV", wslenv);
         command.env("WSL_UTF8", "1");
     }
-    command.envs(spec.env.iter().map(|(k, v)| (k, v)));
     if let Some(cwd) = &spec.cwd {
         command.current_dir(cwd);
     }

@@ -457,7 +457,8 @@ pub fn opened_summary(args: &Value, output: &str) -> Option<String> {
 pub fn summary_tab(summary: &str) -> Option<Option<u64>> {
     let rest = summary
         .strip_prefix("ターミナル")
-        .or_else(|| summary.strip_prefix("Terminal"))?;
+        .or_else(|| summary.strip_prefix("Terminal"))
+        .or_else(|| summary.strip_prefix("Open terminal"))?;
     Some(
         rest.trim_start()
             .split([' ', ':'])
