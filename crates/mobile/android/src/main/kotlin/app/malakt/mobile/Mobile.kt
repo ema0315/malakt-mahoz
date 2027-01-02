@@ -704,7 +704,6 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (locked) return
         awake = true
         if (mirrored && following == null) follow(false)
-        Cookies.soon()
         if (!Look.ready) return
         refresh()
         if (base.obj("jobs").optBoolean("os")) hear(NotificationReader.present())

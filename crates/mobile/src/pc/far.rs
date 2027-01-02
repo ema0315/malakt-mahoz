@@ -9,7 +9,6 @@ use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_core::notice::HIDDEN_NOTICE;
 use malakt_core::{new_id, now_ms, snapshot, Store};
-use malakt_link::cookies::{merge, places, Base, Cookie};
 use malakt_link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use malakt_screens::reach::{beside, carry, kind, Carry, Kind};
 use malakt_words::{mark, say};
@@ -106,19 +105,8 @@ enum Command {
         sync: bool,
     },
     Forget,
-    CookiePlaces,
-    Cookies {
-        cookies: Vec<Cookie>,
-        run: u64,
-    },
-    CookiesKept {
-        base: Base,
-        #[serde(default)]
-        applied: Vec<Cookie>,
-    },
 }
 
-const COOKIES: &str = ".cookies";
 static WRITING: Mutex<()> = Mutex::new(());
 static FILE: Mutex<()> = Mutex::new(());
 static TAKING: Mutex<()> = Mutex::new(());
@@ -377,21 +365,11 @@ impl Command {
                 );
                 info(path, change(path, |far| (far.own, far.sync) = (own, sync))?)
             }
-            Self::CookiePlaces => {
-                let pc = pc_cookies(path, far)?;
-                Ok(json!({"places": places(&pc.base, &pc.cookies)}))
-            }
-            Self::Cookies { cookies, run } => swap(path, far, &cookies, run),
-            Self::CookiesKept { mut base, applied } => {
-                base.keep_phone(&applied);
-                keep_synced(path, &base)?;
-                Ok(json!({}))
-            }
             Self::Forget => {
                 super::close(&far.pc.id);
                 let _taking = held(&TAKING);
                 let _one = held(&WRITING);
-                for end in [".pc", COOKIES, "", "-wal", "-shm"] {
+                for end in [".pc", ".cookies", "", "-wal", "-shm"] {
                     match fs::remove_file(beside(path, end)) {
                         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                         _ => {}
@@ -404,71 +382,6 @@ impl Command {
             }
         }
     }
-}
-
-fn synced(path: &Path) -> Result<Base> {
-    match fs::read(beside(path, COOKIES)) {
-        Ok(text) => Ok(serde_json::from_slice(&text)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Base::default()),
-        Err(e) => Err(e.into()),
-    }
-}
-
-fn keep_synced(path: &Path, base: &Base) -> Result<()> {
-    let next = beside(path, ".cookies.new");
-    let text = serde_json::to_vec(base)?;
-    once_let_go(|| {
-        fs::write(&next, &text)?;
-        fs::rename(&next, beside(path, COOKIES))
-    })?;
-    Ok(())
-}
-
-struct PcCookies {
-    live: Arc<Live>,
-    base: Base,
-    cookies: Vec<Cookie>,
-    run: u64,
-}
-
-fn pc_cookies(path: &Path, far: Far) -> Result<PcCookies> {
-    ensure!(far.lock, NEEDS_LOCK);
-    let far = follow(path, far)?;
-    ensure!(far.edit, malakt_words::tell(VIEW_ONLY));
-    let live = live(&far).context(Away)?;
-    ensure!(live.link().open(), Away);
-    let base = synced(path)?;
-    let said = live.long(json!({"do": "cookies"}), LONG)?;
-    let cookies = serde_json::from_value(said["cookies"].clone())?;
-    let run = said["run"].as_u64().unwrap_or_default();
-    Ok(PcCookies {
-        live,
-        base,
-        cookies,
-        run,
-    })
-}
-
-fn swap(path: &Path, far: Far, cookies: &[Cookie], run: u64) -> Result<Value> {
-    let pc = pc_cookies(path, far)?;
-    let mut plan = merge(
-        &pc.base,
-        (cookies, run),
-        (&pc.cookies, pc.run),
-        now_ms() / 1000,
-    );
-    if !plan.pc.is_empty() {
-        let said = pc.live.long(
-            json!({"do": "cookies", "set": plan.pc.set, "delete": plan.pc.delete}),
-            LONG,
-        )?;
-        let held: Vec<Cookie> = match said.get("cookies") {
-            Some(cookies) => serde_json::from_value(cookies.clone())?,
-            None => Vec::new(),
-        };
-        plan.base.keep_pc(&plan.pc.set, &held);
-    }
-    Ok(json!({"set": plan.phone.set, "delete": plan.phone.delete, "base": plan.base}))
 }
 
 fn sync(path: &Path, far: &Far, secret: &str) -> Result<()> {
@@ -1339,26 +1252,6 @@ mod tests {
         }
         let refused = ask(json!({"op": "screen", "view": "list", "scope": "all"})).unwrap_err();
         assert_eq!(refused.to_string(), NEEDS_LOCK);
-    }
-
-    #[test]
-    fn the_synced_state_of_cookies_is_read_back_as_kept() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("pc-q7xk2mvp.sqlite3");
-        assert_eq!(synced(&path).unwrap(), Base::default());
-        assert!(!beside(&path, COOKIES).exists());
-        let cookie = Cookie {
-            name: "q7xk".into(),
-            value: "k3f9".into(),
-            domain: "q7xk2mvp.example".into(),
-            path: "/".into(),
-            ..Cookie::default()
-        };
-        let base = merge(&Base::default(), (&[cookie], 1), (&[], 2), 0).base;
-        keep_synced(&path, &base).unwrap();
-        let written = fs::read(beside(&path, COOKIES)).unwrap();
-        assert_eq!(synced(&path).unwrap(), base);
-        assert_eq!(fs::read(beside(&path, COOKIES)).unwrap(), written);
     }
 
     #[test]
