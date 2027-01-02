@@ -344,7 +344,7 @@ fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier, solo: Term
         val field: @Composable RowScope.() -> Unit = {
             Entry(
                 typing ?: browsing.away.ifEmpty { browsing.page.orEmpty() }, { typing = it }, Modifier.weight(1f).padding(horizontal = s(1)), tr("URL を入力、または検索"), "URL", "browser-url",
-                small = true, focus = focus, all = true, kind = KeyboardType.Uri, action = ImeAction.Go, leave = { typing = null },
+                small = true, focus = focus, all = true, head = true, kind = KeyboardType.Uri, action = ImeAction.Go, leave = { typing = null },
             ) {
                 typing?.takeIf { it.isNotBlank() }?.let(browsing::go)
                 manager.clearFocus()
