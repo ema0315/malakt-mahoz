@@ -146,10 +146,9 @@ fn cites_url(s: &[u8], i: usize) -> bool {
         .take_while(|&&b| b != b'\n')
         .all(u8::is_ascii_whitespace);
     let below = String::from_utf8_lossy(&s[i..]);
+    let cited = below.lines().find(|line| !is_citation(line));
     own_line
-        && below
-            .lines()
-            .find(|line| !is_citation(line))
+        && cited
             .is_some_and(|line| !line.trim_start().starts_with("//") && line.contains("https://"))
 }
 
