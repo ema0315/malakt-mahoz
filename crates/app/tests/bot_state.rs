@@ -2802,7 +2802,7 @@ fn asks_the_bot_being_talked_to_and_keeps_the_draft_here(cx: &mut TestAppContext
     until_here(cx, &here, "w9tz4bnc", |s| {
         s.shown_items()
             .iter()
-            .any(|item| matches!(item, Item::User(text) if text.to_string() == "w9tz4bnc"))
+            .any(|item| matches!(item, Item::User(text) if text.as_ref() == "w9tz4bnc"))
     });
     assert_eq!(attached_here(cx, &here), ["q7xk2mvp"], "{spot:?}");
 }
