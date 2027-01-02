@@ -294,7 +294,7 @@ fn a_connection_that_is_answered_late_does_not_replace_a_newer_one() {
     });
     reaching.recv_timeout(WAIT).unwrap();
     let (guest, _heard) = pc.open(&phone).unwrap();
-    until("新しい接続", || {
+    until("a new connection", || {
         pc.room.open.lock().unwrap().len() == 1
     });
     go.send(()).unwrap();

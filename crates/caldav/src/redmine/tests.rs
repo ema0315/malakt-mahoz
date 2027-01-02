@@ -21,7 +21,7 @@ const STATUSES: &[(u64, &str, bool)] = &[
     (2, "進行中", false),
     (3, "解決", false),
     (5, "終了", true),
-    (6, "却下", true),
+    (6, "名前", true),
 ];
 const PRIORITIES: &[(u64, &str)] = &[
     (1, "てい"),
@@ -558,7 +558,7 @@ fn a_start_date_and_a_cancel_go_to_redmine() {
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let issue = &fake(&mut server).issues[&a];
-    assert_eq!(issue["status"]["name"], json!("却下"));
+    assert_eq!(issue["status"]["name"], json!("名前"));
     assert_eq!(issue["start_date"], json!("2026-12-01"));
     let (_, t) = app.task("のは時");
     assert_eq!(t.status, "CANCELLED");

@@ -1282,7 +1282,7 @@ mod tests {
         );
         assert_eq!(model.cursor.as_ref(), Some(&entries[2]));
         let asked = asked.lock().unwrap();
-        assert_eq!(asked[0].0, "https://api.cursor.com/v1/models");
+        assert_eq!(asked[0].0, MODELS_URL);
         assert!(asked[0]
             .1
             .contains(&("authorization", "Basic azl2dDRicWU6".to_owned())));

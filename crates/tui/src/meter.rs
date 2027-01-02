@@ -46,6 +46,12 @@ impl Meters {
         self.asked.insert(id, chat.to_owned());
     }
 
+    pub fn app_changed(&mut self) {
+        for shown in self.chats.values_mut() {
+            shown.of.clear();
+        }
+    }
+
     pub fn app_gone(&mut self) {
         self.asked.clear();
     }
