@@ -126,7 +126,7 @@ impl Plan {
 const OPENCODE_AGENT: &str = "acp-opencode";
 const GO_MODELS: &str = "opencode-go/";
 const CODEX_AGENT: &str = "acp-codex";
-const CLAUDE_AGENT: &str = "acp-claude";
+pub const CLAUDE_AGENT: &str = "acp-claude";
 const CURSOR_AGENT: &str = "acp-cursor";
 const GROK_AGENT: &str = "acp-grok-v1";
 const AGY_AGENT: &str = "acp-agy";

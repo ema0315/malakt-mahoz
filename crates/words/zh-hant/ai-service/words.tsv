@@ -429,3 +429,7 @@ cursor-agent usage --json か agent-host usage --json	cursor-agent usage --json 
 ・サインインしていなければ、{login} の手順を教えてください。	- 如果還沒有登入，請告訴我 {login} 的步驟。
 ・最後に {command} が使用量を返すことを確かめてください。	- 最後請確認 {command} 能回傳使用量。
 {shell} の {command} が返す使用量を表示します。対応するバージョンの Grok Build にサインインすると取得できます。	顯示 {shell} 中 {command} 回傳的使用量。登入支援該功能的 Grok Build 版本後即可取得。
+実験的機能を有効にする	啟用實驗性功能
+使用量を設定なしで表示	無需設定即可顯示用量
+AI Claude Code ACP 実験的 使用量	AI Claude Code ACP 實驗 用量
+「実験的機能を有効にする」をオンにすると、設定なしで表示できます。	開啟「啟用實驗性功能」後，無需設定即可顯示。
