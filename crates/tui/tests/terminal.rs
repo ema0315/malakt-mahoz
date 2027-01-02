@@ -2409,7 +2409,10 @@ fn a_due_and_priority_changed_in_the_detail_show_in_the_list_and_undo_takes_each
     assert_eq!(task(&desk.db()).priority, 0);
 
     let before = task(&desk.db()).assignee_ids;
-    type_and_enter(&terminal, &["w", "n2f7d"]);
+    press_and_wait(&terminal, &["w"], "担当の候補が出る", |s| {
+        s.contains("n2f7d")
+    });
+    type_and_enter(&terminal, &["n2f7d"]);
     wait(&terminal, "担当が一覧に出る", |s| {
         s.contains("n2f7d") && s.contains("k3v8x1")
     });
