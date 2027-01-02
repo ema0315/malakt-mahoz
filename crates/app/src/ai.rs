@@ -1092,8 +1092,6 @@ pub enum GithubAccount {
 
 const SLACK_CLI_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
-const SLACK_CLI_RETRY: std::time::Duration = std::time::Duration::from_secs(600);
-
 const SLACK_TIMED_OUT: &str = mark!("Slack の読み取りが時間切れになりました");
 const SLACK_CLI_MISSING: &str = mark!("Slack CLI が見つかりません");
 const SHELL_COMMAND_NOT_FOUND: i32 = 127;
@@ -1460,8 +1458,6 @@ pub struct Session {
     pub arrange_notes: HashMap<String, SharedString>,
     pub track: bool,
     pub browser_links: bool,
-    pub slack_browser: bool,
-    slack_cli_down: Option<(std::time::Instant, String)>,
     pub tracking: Vec<String>,
     pub track_notes: HashMap<String, SharedString>,
     pub tracked: HashMap<String, Tracked>,
@@ -2247,7 +2243,6 @@ impl Session {
         let arrange;
         let track;
         let browser_links;
-        let slack_browser;
         let mut threads_error: Option<SharedString> = None;
         let loaded = Seats::load(&db.read(cx).store);
         let seats = loaded.seats;
@@ -2365,7 +2360,6 @@ impl Session {
             arrange = switched(settings::ARRANGE);
             track = switched(settings::TRACK);
             browser_links = switched(settings::BROWSER_LINKS);
-            slack_browser = switched(settings::SLACK_BROWSER);
             watch = Watch::read(store, true).unwrap_or_default();
             coordinators
         };
@@ -2473,8 +2467,6 @@ impl Session {
             arrange_notes: HashMap::new(),
             track,
             browser_links,
-            slack_browser,
-            slack_cli_down: None,
             tracking: Vec::new(),
             track_notes: HashMap::new(),
             tracked: HashMap::new(),
@@ -3654,13 +3646,13 @@ impl Session {
             }
         });
         let coordinators = self.coordinators.clone();
-        let links = (self.browser_links, self.slack_browser);
+        let browser_links = self.browser_links;
         let local_url = self.local_url.clone();
         session.update(cx, |g, _| {
             g.provider = g.custom(g.provider).unwrap_or(g.provider);
             g.local_url = local_url;
             g.coordinators = coordinators;
-            (g.browser_links, g.slack_browser) = links;
+            g.browser_links = browser_links;
         });
         if let Some(choice) = want {
             session.update(cx, |g, cx| {
@@ -3723,7 +3715,6 @@ impl Session {
                         || g.local_url != self.local_url
                         || g.coordinators != self.coordinators
                         || g.browser_links != self.browser_links
-                        || g.slack_browser != self.slack_browser
                         || (g.provider == self.provider
                             && self.local_server.is_some()
                             && g.local_server != self.local_server)
@@ -6060,13 +6051,11 @@ impl Session {
         let arrange = on(settings::ARRANGE);
         let track = on(settings::TRACK);
         let browser_links = on(settings::BROWSER_LINKS);
-        let slack_browser = on(settings::SLACK_BROWSER);
         let auto_run = on(settings::AUTO_RUN);
         let watch = Watch::read(store, true);
         self.set_arrange(arrange, cx);
         self.set_track(track, cx);
         self.set_browser_links(browser_links, cx);
-        self.set_slack_browser(slack_browser, cx);
         self.set_auto_run(auto_run, cx);
         if let Ok(watch) = watch {
             self.set_watch(watch, cx);
@@ -6424,17 +6413,6 @@ impl Session {
             return;
         }
         self.browser_links = on;
-        cx.notify();
-    }
-
-    pub fn set_slack_browser(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.ask_owner(cx, || Cmd::SetSlackBrowser { on }) {
-            return;
-        }
-        if self.slack_browser == on || !self.save_switch(settings::SLACK_BROWSER, on, cx) {
-            return;
-        }
-        self.slack_browser = on;
         cx.notify();
     }
 
@@ -13553,43 +13531,7 @@ impl Session {
         link: &slack::Link,
         cx: &mut AsyncApp,
     ) -> Result<String, String> {
-        let (only_browser, down) = this
-            .read_with(cx, |s, _| {
-                let down = s
-                    .slack_cli_down
-                    .clone()
-                    .filter(|(at, _)| s.browser_links && at.elapsed() < SLACK_CLI_RETRY);
-                (s.slack_browser, down)
-            })
-            .map_err(gone)?;
-        if only_browser {
-            return Self::read_slack_in_browser(link, cx).await;
-        }
-        let failed = match down {
-            Some((_, why)) => why,
-            None => match Self::fetch_slack_cli(this, config, link, cx).await {
-                Ok(content) => return Ok(content),
-                Err((why, unusable)) => {
-                    let down = unusable.then(|| (std::time::Instant::now(), why.clone()));
-                    this.update(cx, |s, _| s.slack_cli_down = down)
-                        .map_err(gone)?;
-                    why
-                }
-            },
-        };
-        if !Self::reads_in_browser(this, "Slack CLI", cx)? {
-            return Err(failed);
-        }
-        Self::read_slack_in_browser(link, cx).await.map_err(|e| {
-            malakt_ai::fault(
-                malakt_ai::brief(&e),
-                say!(
-                    "{failed}\nアプリ内ブラウザでも読めませんでした: {e}",
-                    failed,
-                    e
-                ),
-            )
-        })
+        Self::fetch_slack_cli(this, config, link, cx).await
     }
 
     pub(crate) fn read_slack(
@@ -13601,34 +13543,10 @@ impl Session {
             return Task::ready(Err(not_a_slack_link(url)));
         };
         let reader = self.new_worker(None, cx);
-        let down = self.slack_cli_down.clone();
-        reader.update(cx, |reader, _| reader.slack_cli_down = down);
         let config = self.config.clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             let live = Live::front(reader.downgrade());
-            let read = Self::fetch_slack(&live, &config, &link, cx).await;
-            let down = reader.read_with(cx, |reader, _| reader.slack_cli_down.clone());
-            let _ = this.update(cx, |s, _| s.slack_cli_down = down);
-            read
-        })
-    }
-
-    async fn read_slack_in_browser(
-        link: &slack::Link,
-        cx: &mut AsyncApp,
-    ) -> Result<String, String> {
-        let page = crate::browser::read_hidden(malakt_ai::page::slack(link), cx)
-            .await
-            .map_err(|e| {
-                let headline = if crate::browser::reader_timed_out(&e) {
-                    tell(SLACK_TIMED_OUT)
-                } else {
-                    say!("アプリ内ブラウザで Slack を開けませんでした")
-                };
-                malakt_ai::fault(headline, e)
-            })?;
-        malakt_ai::page::slack_text(link, &page, |secs| {
-            malakt_core::view::format_datetime(secs.saturating_mul(1000))
+            Self::fetch_slack(&live, &config, &link, cx).await
         })
     }
 
@@ -13645,8 +13563,8 @@ impl Session {
         if !Self::reads_in_browser(this, "gh", cx)? {
             return Err(failed);
         }
-        let read = crate::browser::read_hidden(malakt_ai::page::github(link), cx).await;
-        read.and_then(|page| malakt_ai::page::github_text(link, &page))
+        let read = crate::browser::read_hidden(malakt_ai::page::read(link.url()), cx).await;
+        read.and_then(|page| malakt_ai::page::text(&page))
             .map_err(|e| {
                 say!(
                     "{failed}\nアプリ内ブラウザでも読めませんでした: {e}",
@@ -13671,8 +13589,8 @@ impl Session {
         {
             return Err(failed);
         }
-        let read = crate::browser::read_hidden(malakt_ai::page::forge(link), cx).await;
-        read.and_then(|page| malakt_ai::page::forge_text(link, &page))
+        let read = crate::browser::read_hidden(malakt_ai::page::read(link.url()), cx).await;
+        read.and_then(|page| malakt_ai::page::text(&page))
             .map_err(|e| {
                 say!(
                     "{failed}\nアプリ内ブラウザでも読めませんでした: {e}",
@@ -13706,22 +13624,14 @@ impl Session {
         };
         match link.service {
             forge::Service::Bitbucket | forge::Service::BitbucketServer => {
-                let credential = login.as_deref().and_then(forge::parse_credential);
                 info(
-                    if credential.is_some() {
-                        say!(
-                            "git の認証情報で {service} の API を読みます",
-                            service = link.service.name()
-                        )
-                    } else {
-                        say!(
-                            "git の認証情報がないので、{service} の公開の API を読みます",
-                            service = link.service.name()
-                        )
-                    },
+                    say!(
+                        "{service} の公開の API を読みます",
+                        service = link.service.name()
+                    ),
                     cx,
                 )?;
-                Self::fetch_forge_api(config, link, link.api_requests(), credential, cx).await
+                Self::fetch_forge_api(config, link, link.api_requests(), cx).await
             }
             forge::Service::Gitea => {
                 match login
@@ -13745,7 +13655,7 @@ impl Session {
                             ),
                             cx,
                         )?;
-                        Self::fetch_forge_api(config, link, link.public_requests(), None, cx).await
+                        Self::fetch_forge_api(config, link, link.public_requests(), cx).await
                     }
                 }
             }
@@ -13757,7 +13667,7 @@ impl Session {
                         say!("{cli} コマンドがないので、公開の API を読みます", cli),
                         cx,
                     )?;
-                    Self::fetch_forge_api(config, link, link.public_requests(), None, cx).await
+                    Self::fetch_forge_api(config, link, link.public_requests(), cx).await
                 }
                 Err(None) => Err(say!("{cli} コマンドが見つかりませんでした", cli)),
             },
@@ -13816,10 +13726,9 @@ impl Session {
         config: &AiConfig,
         link: &forge::Link,
         urls: Vec<String>,
-        credential: Option<(String, String)>,
         cx: &mut AsyncApp,
     ) -> Result<String, String> {
-        let bodies = Self::forge_api_bodies(config, link, urls, credential, cx).await?;
+        let bodies = Self::forge_api_bodies(config, link, urls, cx).await?;
         Ok(link.format_responses(&bodies))
     }
 
@@ -13827,12 +13736,11 @@ impl Session {
         config: &AiConfig,
         link: &forge::Link,
         urls: Vec<String>,
-        credential: Option<(String, String)>,
         cx: &mut AsyncApp,
     ) -> Result<Vec<String>, String> {
         let (link, get) = (link.clone(), config.get.clone());
         cx.background_executor()
-            .spawn(async move { link.bodies(&urls, credential, &*get) })
+            .spawn(async move { link.bodies(&urls, &*get) })
             .await
     }
 
@@ -13855,44 +13763,36 @@ impl Session {
         config: &AiConfig,
         link: &slack::Link,
         cx: &mut AsyncApp,
-    ) -> Result<String, (String, bool)> {
+    ) -> Result<String, String> {
         for spec in (config.slack)(link) {
             let output =
                 match Self::run_command_within(this, spec, Some(config.slack_wait), cx).await {
                     Ok(output) => output,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
-                        return Err((
-                            malakt_ai::fault(
-                                tell(SLACK_TIMED_OUT),
-                                say!(
-                                    "Slack CLI が {n} 秒たっても終わらなかったので止めました",
-                                    n = config.slack_wait.as_secs()
-                                ),
+                        return Err(malakt_ai::fault(
+                            tell(SLACK_TIMED_OUT),
+                            say!(
+                                "Slack CLI が {n} 秒たっても終わらなかったので止めました",
+                                n = config.slack_wait.as_secs()
                             ),
-                            true,
                         ))
                     }
                     Err(e) => {
-                        return Err((
-                            malakt_ai::fault(say!("Slack CLI を起動できませんでした"), e),
-                            true,
+                        return Err(malakt_ai::fault(
+                            say!("Slack CLI を起動できませんでした"),
+                            e,
                         ))
                     }
                 };
             if output.code != Some(0) {
-                return Err((slack_cli_failure(link, &output), true));
+                return Err(slack_cli_failure(link, &output));
             }
-            return link
-                .format_response(&output.stdout, |secs| {
-                    malakt_core::view::format_datetime(secs.saturating_mul(1000))
-                })
-                .map_err(|why| {
-                    let unusable = slack::AUTH_ERRORS.iter().any(|e| why.ends_with(e));
-                    (why, unusable)
-                });
+            return link.format_response(&output.stdout, |secs| {
+                malakt_core::view::format_datetime(secs.saturating_mul(1000))
+            });
         }
-        Err((tell(SLACK_CLI_MISSING).into(), true))
+        Err(tell(SLACK_CLI_MISSING).into())
     }
 
     async fn fetch_github_cli(
@@ -14460,9 +14360,8 @@ impl check::Commands for Checking<'_> {
         &mut self,
         link: &forge::Link,
         urls: Vec<String>,
-        credential: Option<(String, String)>,
     ) -> Result<Vec<String>, String> {
-        Session::forge_api_bodies(self.config, link, urls, credential, self.cx).await
+        Session::forge_api_bodies(self.config, link, urls, self.cx).await
     }
 }
 

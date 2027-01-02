@@ -593,7 +593,6 @@ impl SettingKey {
                     | Ai::AgentShell
                     | Ai::Coordinator
                     | Ai::BrowserLinks
-                    | Ai::SlackBrowser
                     | Ai::Shell
                     | Ai::AcpShell
                     | Ai::WatchMinutes

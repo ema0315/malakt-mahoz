@@ -254,7 +254,7 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
         in apple -> false
         else -> when (row.text("id")) {
             "AutoLock", "LockedNotices", "LockBot" -> lockEnabled
-            "AiBrowserLinks", "AiSlackBrowser" -> mirrored
+            "AiBrowserLinks" -> mirrored
             else -> true
         }
     }

@@ -32,12 +32,13 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         | "TaskAssignee" | "TaskDue" | "TaskWorkspace" | "TaskRemember" | "TaskAllDone"
         | "DueFormat" | "ChatTime" | "TimeBasis" | "StatsPeriod" | "StatsWeek"
         | "WorkspaceFirst" | "WorkspaceAiIcon" | "WorkspaceSettings" | "AiBots" | "AiAutoRun"
-        | "AiAutonomy" | "AiArrange" | "AiTrack" | "AiBrowserLinks" | "AiSlackBrowser"
-        | "AiRules" | "AiRoutines" | "AiSchedules" | "AiWatch" | "AiWatchMinutes"
-        | "AiWatchInstruction" | "AiCatchOs" | "AiCatchBrowser" | "AiCatchRules"
-        | "AiCatchRecent" | "NoticeKeep" | "AlertTimed" | "AlertDate" | "AlertHour" | "DoneOn"
-        | "DoneWhen" | "DoneRoles" | "DonePeople" | "DoneWorkspaces" | "People" | "McpKeys"
-        | "McpKeyless" | "CalDav" | "McpHttp" | "Plugins" | "TabsBeside" => Whose::Pc,
+        | "AiAutonomy" | "AiArrange" | "AiTrack" | "AiBrowserLinks" | "AiRules" | "AiRoutines"
+        | "AiSchedules" | "AiWatch" | "AiWatchMinutes" | "AiWatchInstruction" | "AiCatchOs"
+        | "AiCatchRules" | "AiCatchRecent" | "NoticeKeep" | "AlertTimed" | "AlertDate"
+        | "AlertHour" | "DoneOn" | "DoneWhen" | "DoneRoles" | "DonePeople" | "DoneWorkspaces"
+        | "People" | "McpKeys" | "McpKeyless" | "CalDav" | "McpHttp" | "Plugins" | "TabsBeside" => {
+            Whose::Pc
+        }
         "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey" | "AiAgentShell" | "AiCoordinator"
         | "AiShell" | "AiAcpShell" | "AiAccount" | "AiUsageShell" | "PaneKeys" => Whose::Live,
         _ if TWINS.iter().any(|(_, twin)| *twin == id) => Whose::Live,

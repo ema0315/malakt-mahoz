@@ -139,9 +139,7 @@ command が必要です	command is required
 GitHub のリンクとして読めません: {url}	Not a GitHub link: {url}
 GitLab・Bitbucket・Gitea / Forgejo・Azure DevOps・Subversion のリンクとして読めません: {url}	Not a GitLab, Bitbucket, Gitea / Forgejo, Azure DevOps or Subversion link: {url}
 {failed}\nアプリ内ブラウザでも読めませんでした: {e}	{failed}\nCouldn't read it in the in-app browser either: {e}
-アプリ内ブラウザで Slack を開けませんでした	Couldn't open Slack in the in-app browser
-git の認証情報で {service} の API を読みます	Reading the {service} API with the git credentials
-git の認証情報がないので、{service} の公開の API を読みます	Reading the public {service} API because there are no git credentials
+{service} の公開の API を読みます	Reading the public {service} API
 {cli} コマンドが見つかりませんでした	The {cli} command wasn't found
 {server} に tea でログインしていないので、公開の API を読みます	Reading the public API because tea isn't logged in to {server}
 {cli} コマンドがないので、公開の API を読みます	Reading the public API because the {cli} command isn't installed

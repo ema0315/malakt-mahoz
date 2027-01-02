@@ -24,67 +24,18 @@ impl Link {
     pub fn login_command(&self) -> Option<Spec> {
         match self.service {
             Service::Gitea => Some(direct("tea", &["logins", "list", "--output", "json"], &[])),
-            Service::Bitbucket | Service::BitbucketServer => {
-                let mut spec = direct(
-                    "git",
-                    &["-c", "core.askPass=", "credential", "fill"],
-                    &[
-                        ("GIT_TERMINAL_PROMPT", "0"),
-                        ("GCM_INTERACTIVE", "never"),
-                        ("GIT_ASKPASS", ""),
-                        ("SSH_ASKPASS", ""),
-                    ],
-                );
-                let host = if self.service == Service::Bitbucket {
-                    "bitbucket.org"
-                } else {
-                    self.host()
-                };
-                let protocol = self.origin.split("://").next().unwrap_or("https");
-                spec.stdin = Some(format!("protocol={protocol}\nhost={host}\n\n"));
-                Some(spec)
-            }
             _ => None,
         }
     }
 
-    pub fn bodies(
-        &self,
-        urls: &[String],
-        credential: Option<(String, String)>,
-        get: &GetDyn<'_>,
-    ) -> Result<Vec<String>, String> {
+    pub fn bodies(&self, urls: &[String], get: &GetDyn<'_>) -> Result<Vec<String>, String> {
         if urls.is_empty() {
             return Err(say!(
                 "{service} は API を直接読めません",
                 service = self.service.name()
             ));
         }
-        let mut auths: Vec<Option<String>> = credential
-            .map(|(user, password)| auth_headers(&user, &password))
-            .unwrap_or_default()
-            .into_iter()
-            .map(Some)
-            .collect();
-        auths.push(None);
-        let mut bodies = Vec::new();
-        for url in urls {
-            let mut last = String::new();
-            let found = auths.iter().find_map(|auth| {
-                let header = auth.iter().map(|value| ("authorization", value.clone()));
-                match get(url, &header.collect::<Vec<_>>()) {
-                    Ok(body) => Some((auth.clone(), body)),
-                    Err(e) => {
-                        last = e;
-                        None
-                    }
-                }
-            });
-            let (auth, body) = found.ok_or(last)?;
-            auths = vec![auth];
-            bodies.push(body);
-        }
-        Ok(bodies)
+        urls.iter().map(|url| get(url, &[])).collect()
     }
 
     pub fn commands(&self, login: Option<&str>) -> Vec<Spec> {
@@ -330,31 +281,6 @@ pub fn parse_tea_login(output: &str, link: &Link) -> Option<String> {
         .collect();
     found.sort_by_key(|(default, _)| !default);
     found.into_iter().next().map(|(_, name)| name)
-}
-
-pub fn parse_credential(output: &str) -> Option<(String, String)> {
-    let mut user = String::new();
-    let mut password = String::new();
-    for line in output.lines() {
-        match line.split_once('=') {
-            Some(("username", v)) => user = v.trim_end_matches('\r').to_owned(),
-            Some(("password", v)) => password = v.trim_end_matches('\r').to_owned(),
-            _ => {}
-        }
-    }
-    (!password.is_empty()).then_some((user, password))
-}
-
-pub fn auth_headers(user: &str, password: &str) -> Vec<String> {
-    use base64::Engine as _;
-    let basic =
-        base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}").as_bytes());
-    let mut headers = Vec::new();
-    if !user.is_empty() {
-        headers.push(format!("Basic {basic}"));
-    }
-    headers.push(format!("Bearer {password}"));
-    headers
 }
 
 #[cfg(test)]
@@ -847,23 +773,9 @@ mod tests {
     }
 
     #[test]
-    fn bitbucket_reads_the_api_with_the_git_credential() {
+    fn bitbucket_reads_the_public_api_without_a_sign_in_command() {
         let pr = parse_link("https://bitbucket.org/ws/r/pull-requests/4").unwrap();
-        let fill = pr.login_command().unwrap();
-        assert_eq!(
-            args(&fill),
-            ["git", "-c", "core.askPass=", "credential", "fill"]
-        );
-        assert_eq!(
-            fill.stdin.as_deref(),
-            Some("protocol=https\nhost=bitbucket.org\n\n")
-        );
-        assert!(fill
-            .env
-            .contains(&("GIT_TERMINAL_PROMPT".into(), "0".into())));
-        assert!(fill
-            .env
-            .contains(&("GCM_INTERACTIVE".into(), "never".into())));
+        assert!(pr.login_command().is_none());
         assert!(pr.commands(None).is_empty());
         assert_eq!(
             pr.api_requests(),
@@ -875,22 +787,11 @@ mod tests {
         let server =
             parse_link("https://git.ij8nrifm.example:7990/projects/APP/repos/web/pull-requests/3")
                 .unwrap();
-        assert_eq!(
-            server.login_command().unwrap().stdin.as_deref(),
-            Some("protocol=https\nhost=git.ij8nrifm.example:7990\n\n")
-        );
+        assert!(server.login_command().is_none());
         assert_eq!(
             server.api_requests()[0],
             "https://git.ij8nrifm.example:7990/rest/api/1.0/projects/APP/repos/web/pull-requests/3"
         );
-        assert_eq!(
-            parse_credential("protocol=https\nhost=bitbucket.org\nusername=k\npassword=tok\n"),
-            Some(("k".into(), "tok".into()))
-        );
-        assert_eq!(parse_credential("protocol=https\n"), None);
-        let headers = auth_headers("k", "tok");
-        assert_eq!(headers, ["Basic azp0b2s=", "Bearer tok"]);
-        assert_eq!(auth_headers("", "tok"), ["Bearer tok"]);
     }
 
     #[test]

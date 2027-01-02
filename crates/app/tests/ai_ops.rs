@@ -404,7 +404,7 @@ fn the_ai_changes_its_own_settings(cx: &mut TestAppContext) {
 
     world.call(
         "set_ai_settings",
-        json!({"track": false, "arrange": false, "watch_minutes": 60, "slack_browser": true}),
+        json!({"track": false, "arrange": false, "watch_minutes": 60}),
         "うだこの書。",
     );
     say(
@@ -419,7 +419,6 @@ fn the_ai_changes_its_own_settings(cx: &mut TestAppContext) {
         assert!(!s.track);
         assert!(!s.arrange);
         assert_eq!(s.watch.minutes, 60);
-        assert!(s.slack_browser);
     });
 
     world.call(
@@ -1844,20 +1843,6 @@ fn the_ai_hides_the_app_name_and_changes_the_icon(cx: &mut TestAppContext) {
     .unwrap();
     assert_eq!(named["app_name"], Value::Null);
     cx.update(|cx| assert_eq!(*app_look::current(cx), app_look::AppLook::default()));
-}
-
-#[gpui_kit::test]
-fn the_ai_turns_notifications_from_the_browser_on_and_off(cx: &mut TestAppContext) {
-    start(cx, Store::open_in_memory().unwrap());
-    let before = setting_tool(cx, "get_ai_settings", json!({})).unwrap();
-    assert_eq!(before["catch_browser"], false);
-    let changed = setting_tool(cx, "set_ai_settings", json!({"catch_browser": true})).unwrap();
-    assert_eq!(changed["catch_browser"], true);
-    let catcher = cx.update(|cx| malakt_mahoz::catch::shared(cx));
-    assert!(cx.update(|cx| catcher.read(cx).browser));
-    let changed = setting_tool(cx, "set_ai_settings", json!({"catch_browser": false})).unwrap();
-    assert_eq!(changed["catch_browser"], false);
-    assert!(!cx.update(|cx| catcher.read(cx).browser));
 }
 
 #[gpui_kit::test]

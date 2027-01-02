@@ -930,7 +930,7 @@ op run_routine(id: string): void;
 @writes
 op delete_routine(id: string): void;
 
-@doc("外部通知のルールの一覧を、上から見る順で返す。外部通知は、ほかのアプリの OS の通知と、アプリ内ブラウザのページの通知を受け取り、最初に合ったルールの指示でメインの bot が動く設定。受け取るかどうかは set_ai_settings の catch_os と catch_browser。")
+@doc("外部通知のルールの一覧を、上から見る順で返す。外部通知は、ほかのアプリの OS の通知を受け取り、最初に合ったルールの指示でメインの bot が動く設定。受け取るかどうかは set_ai_settings の catch_os。")
 op list_catch_rules(): void;
 
 @doc("外部通知のルールを、一覧の最後に追加する。app・text・skip は正規表現で、大文字と小文字を区別しない。空なら app と text はすべてに合い、skip は何も除かない。text と skip は通知の題名と本文に当てる。instruction を空にすると、通知の中身からやることをタスクにする。メインの bot は、通知から動くときコマンドの実行と削除はできない。")
@@ -995,7 +995,7 @@ op set_done_notices(
 @inAppOnly
 op github_fetch(url: string): void;
 
-@doc("GitHub 以外の Git ホスティングのリンクと、Subversion の URL の中身を取ってくる。Git ホスティングは GitLab・Bitbucket・Codeberg を含む Gitea / Forgejo・Azure DevOps で、issue、マージリクエスト・プルリクエスト、作業項目、リポジトリ、ファイル、コミットを読む。ユーザーがログイン済みの glab、tea、az、svn の CLI か、Bitbucket では git の認証情報で読む。")
+@doc("GitHub 以外の Git ホスティングのリンクと、Subversion の URL の中身を取ってくる。Git ホスティングは GitLab・Bitbucket・Codeberg を含む Gitea / Forgejo・Azure DevOps で、issue、マージリクエスト・プルリクエスト、作業項目、リポジトリ、ファイル、コミットを読む。ユーザーがログイン済みの glab、tea、az、svn の CLI か、Bitbucket では公開の API で読む。")
 @inAppOnly
 op repo_fetch(url: string): void;
 

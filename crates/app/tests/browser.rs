@@ -3119,7 +3119,6 @@ fn a_github_link_gh_cannot_read_is_read_in_the_browser(cx: &mut TestAppContext) 
         "done": true,
         "url": link,
         "title": "な種族であっ · Issue #12 · v45vilpg/app",
-        "signedIn": true,
         "text": "な種族であっ\nワした感: 保存を 2 ばかり",
     });
     let reader = fetch_with_page(cx, window, &pane, &world, "github_fetch", link, answer)
@@ -3149,116 +3148,18 @@ fn the_browser_is_not_used_for_links_unless_turned_on(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_slack_link_the_cli_cannot_read_is_read_in_the_browser(cx: &mut TestAppContext) {
+fn a_slack_link_the_cli_cannot_read_does_not_open_the_browser(cx: &mut TestAppContext) {
     let (world, window, _view, pane) = start_chat(cx);
     set_browser_links(cx, true);
     let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123456";
-    let body = json!({"ok": true, "messages": [
-        {"ts": "1700000000.123456", "user": "U1", "text": "当時は何という考も"},
-    ]})
-    .to_string();
-    let reader = fetch_with_page(
-        cx,
-        window,
-        &pane,
-        &world,
-        "slack_fetch",
-        link,
-        json!({"done": true, "body": body}),
-    )
-    .expect("ページを開く");
+    let reader = fetch_with_page(cx, window, &pane, &world, "slack_fetch", link, json!({}));
+    assert_eq!(reader, None);
     let (result, failed) = world.last_result();
-    assert!(!failed, "{result}");
-    assert!(result.contains("当時は何という考も"), "{result}");
-    let fake = world.fake(reader);
-    assert_eq!(*fake.url.borrow(), "https://t54mo7v4.slack.com/robots.txt");
-    let calls = fake.calls.borrow();
-    assert!(
-        calls
-            .iter()
-            .any(|c| c.contains("conversations.replies") && c.contains("C0123ABCD")),
-        "{calls:?}"
+    assert!(failed, "{result}");
+    assert_eq!(
+        world.slack_asked.load(std::sync::atomic::Ordering::SeqCst),
+        1
     );
-    assert!(fake.dropped.get());
-}
-
-#[gpui_kit::test]
-fn slack_links_skip_the_cli_after_it_could_not_be_used(cx: &mut TestAppContext) {
-    let (world, window, _view, pane) = start_chat(cx);
-    set_browser_links(cx, true);
-    let asked = || world.slack_asked.load(std::sync::atomic::Ordering::SeqCst);
-    for (n, text) in ["1 件目", "2 件目"].into_iter().enumerate() {
-        let link = format!("https://t54mo7v4.slack.com/archives/C0123ABCD/p170000000012345{n}");
-        let body = json!({"ok": true, "messages": [
-            {"ts": format!("1700000000.12345{n}"), "user": "U1", "text": text},
-        ]})
-        .to_string();
-        fetch_with_page(
-            cx,
-            window,
-            &pane,
-            &world,
-            "slack_fetch",
-            &link,
-            json!({"done": true, "body": body}),
-        )
-        .expect("ページを開く");
-        let (result, failed) = world.last_result();
-        assert!(!failed, "{result}");
-        assert!(result.contains(text), "{result}");
-        assert_eq!(asked(), 1, "CLI りである吾輩は猫 1 回だけ");
-    }
-    set_browser_links(cx, false);
-    let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123459";
-    let reader = fetch_with_page(cx, window, &pane, &world, "slack_fetch", link, json!({}));
-    assert_eq!(reader, None);
-    assert_eq!(asked(), 2);
-}
-
-#[gpui_kit::test]
-fn slack_links_are_read_only_in_the_browser_when_chosen(cx: &mut TestAppContext) {
-    let mut store = Store::open_in_memory().unwrap();
-    store
-        .set_setting("ai.links.slack_browser", Some("1"))
-        .unwrap();
-    let world = start(cx, store);
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
-    assert!(cx.update(|cx| ai::shared(cx).read(cx).slack_browser));
-    let asked = || world.slack_asked.load(std::sync::atomic::Ordering::SeqCst);
-    let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123456";
-    let body = json!({"ok": true, "messages": [
-        {"ts": "1700000000.123456", "user": "U1", "text": "当時は何という考も"},
-    ]})
-    .to_string();
-    fetch_with_page(
-        cx,
-        window,
-        &pane,
-        &world,
-        "slack_fetch",
-        link,
-        json!({"done": true, "body": body}),
-    )
-    .expect("ページを開く");
-    let (result, failed) = world.last_result();
-    assert!(!failed, "{result}");
-    assert!(result.contains("当時は何という考も"), "{result}");
-    assert_eq!(asked(), 0, "Slack CLI かりは何だ");
-
-    cx.update(|cx| ai::shared(cx).update(cx, |s, cx| s.set_slack_browser(false, cx)));
-    let saved = cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .setting("ai.links.slack_browser")
-            .unwrap()
-    });
-    assert_eq!(saved.as_deref(), Some("0"));
-    let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123459";
-    let reader = fetch_with_page(cx, window, &pane, &world, "slack_fetch", link, json!({}));
-    assert_eq!(reader, None);
-    assert_eq!(asked(), 1);
 }
 
 #[gpui_kit::test]
@@ -3270,8 +3171,7 @@ fn a_link_neither_can_read_reports_both_reasons(cx: &mut TestAppContext) {
         "done": true,
         "url": "https://github.com/login?return_to=x",
         "title": "Sign in to GitHub",
-        "signedIn": false,
-        "text": "Sign in",
+        "text": "",
     });
     let reader = fetch_with_page(cx, window, &pane, &world, "github_fetch", link, answer)
         .expect("ページを開く");
@@ -3279,7 +3179,9 @@ fn a_link_neither_can_read_reports_both_reasons(cx: &mut TestAppContext) {
     assert!(failed, "{result}");
     assert!(result.contains("gh が失敗しました"), "{result}");
     assert!(
-        result.contains("アプリ内ブラウザでも読めませんでした: アプリ内ブラウザで GitHub にログインしていません"),
+        result.contains(
+            "アプリ内ブラウザでも読めませんでした: https://github.com/login?return_to=x のページに文字がありませんでした"
+        ),
         "{result}"
     );
     assert!(world.fake(reader).dropped.get());
@@ -8058,88 +7960,6 @@ fn a_page_in_another_process_window_previews_and_saves_its_pdf(
     assert_eq!(item.state, downloads::State::Done);
 }
 
-fn catch_browser(cx: &mut TestAppContext, on: bool) {
-    let catcher = cx.update(|cx| malakt_mahoz::catch::shared(cx));
-    cx.update(|cx| {
-        catcher.update(cx, |c, cx| {
-            c.act(malakt_mahoz::catch::Cmd::SetBrowser { on }, cx)
-        })
-    });
-    cx.run_until_parked();
-}
-
-fn page_evals(fake: &Fake, on: bool) -> usize {
-    let script = format!("eval {}", malakt_core::catch::page_script(on));
-    fake.calls.borrow().iter().filter(|c| **c == script).count()
-}
-
-#[gpui_kit::test]
-fn page_notifications_go_to_the_rules_while_the_browser_is_caught(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    open_shell(cx, window);
-    let tab = open_page(cx, window, "https://q7xk2mvp.example/r4tn");
-    let fake = world.fake(tab);
-    let notice = |title: &str| Event::Notice {
-        title: title.into(),
-        body: "c6ni".into(),
-    };
-    let recent = |cx: &mut TestAppContext| {
-        cx.update(|cx| malakt_mahoz::catch::shared(cx).read(cx).recent.clone())
-    };
-
-    world.send(tab, notice("w8dz"));
-    ui(cx, window, |_, _| {});
-    assert!(recent(cx).is_empty());
-
-    catch_browser(cx, true);
-    assert_eq!(page_evals(&fake, true), 1);
-    world.send(tab, notice("w8dz"));
-    ui(cx, window, |_, _| {});
-    let got = recent(cx);
-    assert_eq!(got.len(), 1);
-    assert_eq!(got[0].caught.source, malakt_core::catch::Source::Browser);
-    assert_eq!(got[0].caught.app, "q7xk2mvp.example");
-    assert_eq!(got[0].caught.title, "w8dz");
-    assert_eq!(got[0].caught.body, "c6ni");
-
-    world.send(
-        tab,
-        Event::Load {
-            done: true,
-            url: "https://q7xk2mvp.example/g7hu".into(),
-        },
-    );
-    ui(cx, window, |_, _| {});
-    assert_eq!(page_evals(&fake, true), 2);
-
-    catch_browser(cx, false);
-    assert_eq!(page_evals(&fake, false), 1);
-    world.send(tab, notice("x5gt"));
-    ui(cx, window, |_, _| {});
-    assert_eq!(recent(cx).len(), 1);
-}
-
-#[test]
-fn the_page_reports_its_notifications_as_a_message() {
-    let script = malakt_core::catch::page_script(true);
-    assert!(script.contains("const ON = true;"));
-    assert!(script.contains("window.ipc.postMessage(\"notice:\""));
-    assert!(malakt_core::catch::page_script(false).contains("const ON = false;"));
-    assert_eq!(
-        malakt_core::catch::page_notice(r#"notice:{"title":"w8dz","body":"c6ni"}"#),
-        Some(malakt_core::catch::PageNotice {
-            title: "w8dz".into(),
-            body: "c6ni".into(),
-        })
-    );
-    assert_eq!(malakt_core::catch::page_notice("w8dz"), None);
-    assert_eq!(
-        malakt_core::catch::host_of("https://q7xk2mvp@Q7XK2MVP.example:8080/r4tn?a#b"),
-        "q7xk2mvp.example:8080"
-    );
-}
-
 const EXTENSION_ID: &str = "kfmpbgnaojcdlhiekfmpbgnaojcdlhie";
 
 #[derive(Default)]
@@ -8794,34 +8614,6 @@ every_shell_place!(
     every_shell_place_shows_and_restores_an_old_version_of_a_page,
     the_history_of_a_page_shows_an_old_version_and_restores_it_here
 );
-
-#[gpui_kit::test]
-fn a_slack_link_read_in_the_browser_says_to_sign_in(cx: &mut TestAppContext) {
-    let mut store = Store::open_in_memory().unwrap();
-    store
-        .set_setting("ai.links.slack_browser", Some("1"))
-        .unwrap();
-    let world = start(cx, store);
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
-    let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123456";
-    fetch_with_page(
-        cx,
-        window,
-        &pane,
-        &world,
-        "slack_fetch",
-        link,
-        json!({"done": true, "error": "signed_out"}),
-    )
-    .expect("ページを開く");
-    let (result, failed) = world.last_result();
-    assert!(failed, "{result}");
-    assert!(
-        result.starts_with("アプリ内ブラウザで Slack にログインしてください"),
-        "{result}"
-    );
-}
 
 fn an_artifact_read_again_after_an_edit_keeps_the_reload_button_here(
     cx: &mut TestAppContext,

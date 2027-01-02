@@ -17,11 +17,7 @@ pub fn run(s: &mut Store, command: &str, values: &Values) -> Result<Value> {
         "capture" => {
             let source = Source::parse(get("source"))
                 .ok_or_else(|| invalid(say!("通知元を選択してください")))?;
-            let key = match source {
-                Source::Os => catch::OS_SETTING,
-                Source::Browser => catch::BROWSER_SETTING,
-            };
-            if s.setting(key)?.as_deref() != Some("1") {
+            if source != Source::Os || s.setting(catch::OS_SETTING)?.as_deref() != Some("1") {
                 return Ok(json!({"changed":false}));
             }
             let item = Caught {

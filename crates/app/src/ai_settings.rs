@@ -168,7 +168,6 @@ pub enum AiRow {
     Arrange,
     Track,
     BrowserLinks,
-    SlackBrowser,
     Shell,
     AcpShell,
     Account,
@@ -176,13 +175,12 @@ pub enum AiRow {
     WatchMinutes,
     WatchInstruction,
     CatchOs,
-    CatchBrowser,
     CatchRules,
     CatchRecent,
 }
 
 impl AiRow {
-    pub const ALL: [AiRow; 30] = [
+    pub const ALL: [AiRow; 28] = [
         AiRow::Bots,
         AiRow::Service,
         AiRow::Custom,
@@ -199,7 +197,6 @@ impl AiRow {
         AiRow::Arrange,
         AiRow::Track,
         AiRow::BrowserLinks,
-        AiRow::SlackBrowser,
         AiRow::Shell,
         AiRow::AcpShell,
         AiRow::Skills,
@@ -210,7 +207,6 @@ impl AiRow {
         AiRow::WatchMinutes,
         AiRow::WatchInstruction,
         AiRow::CatchOs,
-        AiRow::CatchBrowser,
         AiRow::CatchRules,
         AiRow::CatchRecent,
     ];
@@ -233,7 +229,6 @@ impl AiRow {
             | AiRow::Arrange
             | AiRow::Track
             | AiRow::BrowserLinks
-            | AiRow::SlackBrowser
             | AiRow::Shell
             | AiRow::AcpShell => AiGroup::Behavior,
             AiRow::Skills => AiGroup::Skills,
@@ -242,9 +237,7 @@ impl AiRow {
             AiRow::Account | AiRow::Watch | AiRow::WatchMinutes | AiRow::WatchInstruction => {
                 AiGroup::Github
             }
-            AiRow::CatchOs | AiRow::CatchBrowser | AiRow::CatchRules | AiRow::CatchRecent => {
-                AiGroup::Catch
-            }
+            AiRow::CatchOs | AiRow::CatchRules | AiRow::CatchRecent => AiGroup::Catch,
         }
     }
 
@@ -269,7 +262,6 @@ impl AiRow {
             AiRow::Arrange => say!("新しいタスクを整える"),
             AiRow::Track => say!("コメントから進捗を更新する"),
             AiRow::BrowserLinks => say!("リンクのブラウザ取得"),
-            AiRow::SlackBrowser => say!("Slack をブラウザで読む"),
             AiRow::Shell => say!("AI のタブのシェル"),
             AiRow::AcpShell => say!("ACP のシェル"),
             AiRow::Account => say!("gh のアカウント"),
@@ -277,7 +269,6 @@ impl AiRow {
             AiRow::WatchMinutes => say!("間隔"),
             AiRow::WatchInstruction => say!("AI への指示"),
             AiRow::CatchOs => say!("ほかのアプリの通知"),
-            AiRow::CatchBrowser => say!("アプリ内ブラウザ"),
             AiRow::CatchRules => say!("ルール"; "all"),
             AiRow::CatchRecent => say!("最近の通知"),
         }
@@ -296,9 +287,6 @@ impl AiRow {
             AiRow::BrowserLinks => {
                 say!("CLI で読めないリンクを、アプリ内ブラウザのログインで読む")
             }
-            AiRow::SlackBrowser => {
-                say!("アプリ内ブラウザのログインが必要")
-            }
             AiRow::Watch => {
                 say!("issue・プルリクエストの進展をコメント")
             }
@@ -311,22 +299,39 @@ impl AiRow {
 
     pub fn former(self) -> &'static [&'static str] {
         match self {
-            AiRow::Coordinator => &[mark!("考え中に送ったメッセージを、続きか並列かに振り分ける")],
+            AiRow::Coordinator => &[mark!(
+                "考え中に送ったメッセージを、続きか並列かに振り分ける"
+            )],
             AiRow::Shell => &[mark!("AI のコマンドを動かすシェル")],
             AiRow::AcpShell => &[mark!("ACP エージェントを起動する標準のシェル")],
             AiRow::UsageShell => &[mark!("使用量を読む codex を動かすシェル")],
             AiRow::AgentShell => &[mark!("ACP エージェントを起動するシェル")],
-            AiRow::Routines => &[mark!("決まった時刻に、bot がワークスペースで指示を実行する")],
-            AiRow::Schedules => &[mark!("決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する")],
-            AiRow::Arrange => &[mark!("タスクを作ると、AI がリンクを読んでタイトルと説明を整える")],
-            AiRow::Track => &[mark!("タスクにコメントを書くと、AI が進捗・状態・期限を更新する")],
-            AiRow::BrowserLinks => &[mark!("gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む")],
-            AiRow::SlackBrowser => &[mark!("Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む")],
-            AiRow::Account => &[mark!("アカウント"), mark!("gh でログインしているアカウント")],
-            AiRow::Watch => &[mark!("タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする")],
+            AiRow::Routines => &[mark!(
+                "決まった時刻に、bot がワークスペースで指示を実行する"
+            )],
+            AiRow::Schedules => &[mark!(
+                "決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する"
+            )],
+            AiRow::Arrange => &[mark!(
+                "タスクを作ると、AI がリンクを読んでタイトルと説明を整える"
+            )],
+            AiRow::Track => &[mark!(
+                "タスクにコメントを書くと、AI が進捗・状態・期限を更新する"
+            )],
+            AiRow::BrowserLinks => &[mark!(
+                "gh で読めない GitHub のリンクを、アプリ内ブラウザのログインで読む"
+            )],
+            AiRow::Account => &[
+                mark!("アカウント"),
+                mark!("gh でログインしているアカウント"),
+            ],
+            AiRow::Watch => &[mark!(
+                "タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする"
+            )],
             AiRow::CatchOs => &[mark!("OS の通知"), mark!("ほかのアプリの通知を受け取る")],
-            AiRow::CatchBrowser => &[mark!("アプリ内ブラウザのページの通知を受け取る")],
-            AiRow::CatchRules => &[mark!("上から順に見て、最初に合ったルールの指示でメイン bot が動く")],
+            AiRow::CatchRules => &[mark!(
+                "上から順に見て、最初に合ったルールの指示でメイン bot が動く"
+            )],
             _ => &[],
         }
     }
@@ -351,8 +356,7 @@ impl AiRow {
             AiRow::AcpShell => say!("AI ACP エージェント ターミナル シェル WSL PowerShell"),
             AiRow::UsageShell => say!("AI ChatGPT codex 使用量 ターミナル シェル WSL"),
             AiRow::Account => say!("gh ログイン"),
-            AiRow::BrowserLinks => say!("AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得"),
-            AiRow::SlackBrowser => say!("AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web"),
+            AiRow::BrowserLinks => say!("AI GitHub gh CLI リンク ブラウザ ログイン 取得"),
             AiRow::Skills => say!("AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース"),
             AiRow::Routines => {
                 say!("AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース")
@@ -360,7 +364,7 @@ impl AiRow {
             AiRow::Schedules => {
                 say!("定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース")
             }
-            AiRow::CatchOs | AiRow::CatchBrowser | AiRow::CatchRules | AiRow::CatchRecent => {
+            AiRow::CatchOs | AiRow::CatchRules | AiRow::CatchRecent => {
                 say!("AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化")
             }
             _ => "AI",
@@ -1783,7 +1787,6 @@ impl AiSettings {
             AiRow::Routines => self.routines_editor(true, cx),
             AiRow::Schedules => self.schedules_editor(true, cx),
             AiRow::CatchOs => self.catch_os(cx),
-            AiRow::CatchBrowser => self.catch_browser(cx),
             AiRow::CatchRules => self.catch_editor(cx),
             AiRow::CatchRecent => self.catch_recent(cx),
             AiRow::Arrange => crate::render::on_off(
@@ -1813,16 +1816,6 @@ impl AiSettings {
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;
                         this.session.update(cx, |s, cx| s.set_browser_links(on, cx));
-                    })),
-                cx,
-            ),
-            AiRow::SlackBrowser => crate::render::on_off(
-                session.slack_browser,
-                Switch::new("ai-slack-browser")
-                    .checked(session.slack_browser)
-                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.session.update(cx, |s, cx| s.set_slack_browser(on, cx));
                     })),
                 cx,
             ),

@@ -51,7 +51,7 @@ extension Mobile {
         }
         switch row.selfID {
         case "AutoLock", "LockedNotices", "LockBot": return lockEnabled
-        case "AiBrowserLinks", "AiSlackBrowser": return mirrored
+        case "AiBrowserLinks": return mirrored
         default: return true
         }
     }

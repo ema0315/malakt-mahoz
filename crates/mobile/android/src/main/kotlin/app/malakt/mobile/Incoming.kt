@@ -69,11 +69,6 @@ fun Mobile.hear(items: List<JSONObject>) {
     }
 }
 
-fun Mobile.hear(host: String, said: String) {
-    val told = runCatching { JSONObject(said.removePrefix("notice:")) }.getOrNull() ?: return
-    if (said.startsWith("notice:")) hear(listOf(json("source" to "browser", "app" to host, "title" to told.text("title"), "body" to told.text("body"))))
-}
-
 private fun Mobile.incoming(command: String, id: String, then: (JSONObject) -> Unit = {}) = run {
     then(send(native("incoming", "command" to command, "values" to json("id" to id))))
     load()

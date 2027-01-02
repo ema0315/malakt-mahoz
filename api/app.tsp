@@ -469,11 +469,8 @@ op set_ai_settings(
   @doc("コメントから AI が進捗・状態・期限を更新する")
   track?: boolean,
 
-  @doc("gh や Slack CLI で読めなかったリンクを、アプリ内ブラウザのログインで読む")
+  @doc("gh や Git ホスティングの CLI で読めなかったリンクを、アプリ内ブラウザのログインで読む")
   browser_links?: boolean,
-
-  @doc("Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインだけで読む。「Slack CLI は使わない」と言われたらオンにする")
-  slack_browser?: boolean,
 
   @doc("定期チェック")
   watch_enabled?: boolean,
@@ -486,9 +483,6 @@ op set_ai_settings(
 
   @doc("外部通知で、ほかのアプリの OS の通知を受け取る。macOS では受け取れない")
   catch_os?: boolean,
-
-  @doc("外部通知で、アプリ内ブラウザのページの通知を受け取る")
-  catch_browser?: boolean,
 
   @doc("AI のタブのシェル。get_screen の terminal_shells の id で、null は標準")
   ai_shell?: string | null,

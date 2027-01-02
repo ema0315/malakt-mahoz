@@ -1,7 +1,6 @@
 use malakt_core::prefs::WATCH_MINUTES;
 use malakt_core::settings::{
-    Switch, ARRANGE, AUTO_RUN, BROWSER_LINKS, CATCH_BROWSER, CATCH_OS, SLACK_BROWSER, TRACK, WATCH,
-    WATCH_ASK, WATCH_EVERY,
+    Switch, ARRANGE, AUTO_RUN, BROWSER_LINKS, CATCH_OS, TRACK, WATCH, WATCH_ASK, WATCH_EVERY,
 };
 use malakt_core::Store;
 use serde_json::{json, Value};
@@ -9,14 +8,12 @@ use serde_json::{json, Value};
 use crate::view_args::{bool_arg, str_arg};
 use crate::watched::Watch;
 
-const SWITCHES: [(&str, Switch); 8] = [
+const SWITCHES: [(&str, Switch); 6] = [
     ("arrange", ARRANGE),
     ("track", TRACK),
     ("browser_links", BROWSER_LINKS),
-    ("slack_browser", SLACK_BROWSER),
     ("auto_run", AUTO_RUN),
     ("catch_os", CATCH_OS),
-    ("catch_browser", CATCH_BROWSER),
     ("watch_enabled", WATCH),
 ];
 const MINUTES_ROW: &str = "AiWatchMinutes";

@@ -1,6 +1,6 @@
 use gpui_kit::*;
 use malakt_ai::settings_patch::SettingsPatch;
-use malakt_core::settings::{AUTO_RUN, CATCH_BROWSER, CATCH_OS};
+use malakt_core::settings::{AUTO_RUN, CATCH_OS};
 use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 
@@ -22,10 +22,8 @@ pub(super) fn takes(ask: &Value) -> bool {
 pub(super) fn turn(ask: &Value, cx: &mut App) -> Result<Value, String> {
     let key = ask["key"].as_str().unwrap_or_default();
     let patch = SettingsPatch::from_row(key, &ask["value"]).ok_or(tell(UNREAD))?;
-    for (switch, os) in [(CATCH_OS, true), (CATCH_BROWSER, false)] {
-        if let Some(on) = patch.on(switch) {
-            return listen(os, on, cx);
-        }
+    if let Some(on) = patch.on(CATCH_OS) {
+        return listen(on, cx);
     }
     ai::shared(cx).update(cx, |ai, cx| {
         ai.put_settings(&patch, cx);
@@ -40,17 +38,10 @@ pub(super) fn turn(ask: &Value, cx: &mut App) -> Result<Value, String> {
     })
 }
 
-fn listen(os: bool, on: bool, cx: &mut App) -> Result<Value, String> {
+fn listen(on: bool, cx: &mut App) -> Result<Value, String> {
     catch::shared(cx).update(cx, |catcher, cx| {
-        catcher.act(
-            match os {
-                true => catch::Cmd::SetOs { on },
-                false => catch::Cmd::SetBrowser { on },
-            },
-            cx,
-        );
-        let now = if os { catcher.os } else { catcher.browser };
-        if now != on {
+        catcher.act(catch::Cmd::SetOs { on }, cx);
+        if catcher.os != on {
             let why = catcher.error.as_ref().map(ToString::to_string);
             return Err(why.unwrap_or_else(|| tell(NOT_HERE).into()));
         }

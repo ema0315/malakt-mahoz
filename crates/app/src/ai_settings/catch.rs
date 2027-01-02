@@ -393,21 +393,6 @@ impl AiSettings {
             .into_any_element()
     }
 
-    pub fn catch_browser(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = crate::catch::shared(cx).read(cx).browser;
-        crate::render::on_off(
-            on,
-            Switch::new("catch-browser")
-                .checked(on)
-                .on_click(cx.listener(|_, on: &bool, _, cx| {
-                    let on = *on;
-                    crate::catch::shared(cx).update(cx, |c, cx| c.act(Cmd::SetBrowser { on }, cx));
-                })),
-            cx,
-        )
-        .into_any_element()
-    }
-
     pub fn catch_editor(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let list = match crate::db::shared(cx).read(cx).store.catch_rules() {

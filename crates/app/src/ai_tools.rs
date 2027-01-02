@@ -1717,7 +1717,6 @@ impl Session {
         let mut settings = self.settings_json(cx);
         let catcher = crate::catch::shared(cx).read(cx);
         settings["catch_os"] = json!(catcher.os);
-        settings["catch_browser"] = json!(catcher.browser);
         settings["catch_os_state"] = json!(catcher
             .state
             .label()
@@ -1740,7 +1739,6 @@ impl Session {
             "arrange": app.arrange,
             "track": app.track,
             "browser_links": app.browser_links,
-            "slack_browser": app.slack_browser,
             "watch_enabled": app.watch.enabled,
             "watch_minutes": app.watch.minutes,
             "watch_instruction": app.watch.instruction,
@@ -1755,7 +1753,6 @@ impl Session {
                 settings::ARRANGE => self.set_arrange(*on, cx),
                 settings::TRACK => self.set_track(*on, cx),
                 settings::BROWSER_LINKS => self.set_browser_links(*on, cx),
-                settings::SLACK_BROWSER => self.set_slack_browser(*on, cx),
                 _ => {}
             }
         }
@@ -1771,7 +1768,6 @@ impl Session {
                 settings::ARRANGE => self.arrange,
                 settings::TRACK => self.track,
                 settings::BROWSER_LINKS => self.browser_links,
-                settings::SLACK_BROWSER => self.slack_browser,
                 settings::AUTO_RUN => self.auto_run,
                 _ => return true,
             };
@@ -1794,7 +1790,6 @@ impl Session {
             change(app, cx);
             self.coordinators = app.coordinators.clone();
             self.browser_links = app.browser_links;
-            self.slack_browser = app.slack_browser;
             app.error.clone()
         });
         self.error = error.or(self.error.take());
@@ -1885,14 +1880,9 @@ impl Session {
             self.set_auto_run(on, cx);
         }
         let catcher = crate::catch::shared(cx);
-        for cmd in [
-            patch
-                .on(settings::CATCH_OS)
-                .map(|on| crate::catch::Cmd::SetOs { on }),
-            patch
-                .on(settings::CATCH_BROWSER)
-                .map(|on| crate::catch::Cmd::SetBrowser { on }),
-        ]
+        for cmd in [patch
+            .on(settings::CATCH_OS)
+            .map(|on| crate::catch::Cmd::SetOs { on })]
         .into_iter()
         .flatten()
         {
@@ -2160,7 +2150,6 @@ mod tests {
             "AiArrange" => &[("set_ai_settings", "arrange")],
             "AiTrack" => &[("set_ai_settings", "track")],
             "AiBrowserLinks" => &[("set_ai_settings", "browser_links")],
-            "AiSlackBrowser" => &[("set_ai_settings", "slack_browser")],
             "AiRules" => &[("create_ai_skill", ""), ("update_ai_skill", "")],
             "AiRoutines" => &[("create_routine", ""), ("update_routine", "")],
             "AiSchedules" => &[("create_schedule", ""), ("update_schedule", "")],
@@ -2168,7 +2157,6 @@ mod tests {
             "AiWatchMinutes" => &[("set_ai_settings", "watch_minutes")],
             "AiWatchInstruction" => &[("set_ai_settings", "watch_instruction")],
             "AiCatchOs" => &[("set_ai_settings", "catch_os")],
-            "AiCatchBrowser" => &[("set_ai_settings", "catch_browser")],
             "AiCatchRules" => &[("create_catch_rule", ""), ("update_catch_rule", "")],
             "NoticeKeep" => &[("set_notice_keep", "keep")],
             "AlertTimed" => &[("set_due_alerts", "timed_minutes")],

@@ -56,7 +56,6 @@ p12 を追加	Add p12
 「{path}」を写せませんでした: {e}。書きかけの「{to}」も消せませんでした: {left}	Couldn't copy "{path}": {e}. The partial copy "{to}" couldn't be deleted either: {left}
 「{path}」を読めませんでした: {e}	Couldn't read "{path}": {e}
 「{path}」を開けませんでした: {e}	Couldn't open "{path}": {e}
-「{url}」のページの通知を受け取れませんでした: {e}	Couldn't receive notifications from "{url}": {e}
 この OS では {path} をドラッグで渡せません	{path} can't be dragged on this OS
 この OS では {text} をドラッグで渡せません	{text} can't be dragged on this OS
 この OS では、ページが開くウィンドウを作れません	Pages can't open windows on this OS
@@ -169,7 +168,6 @@ PC のブラウザのタブ {id} で開く: {url}	Open in PC browser tab {id}: {
 ページの範囲を書いてください（例: 1-5, 8, 11-13）	Enter a page range (e.g. 1-5, 8, 11-13)
 ページの角を丸められませんでした: {e}	Couldn't round the page corners: {e}
 ページの読み込みが終わりませんでした	The page didn't finish loading
-ページの通知の受け取りを切り替えられませんでした: {pages}	Couldn't change page notifications: {pages}
 ページの題名を読めませんでした: {e}	Couldn't read the page title: {e}
 ページを切り替えられませんでした: {e}	Couldn't switch pages: {e}
 ページを別のウィンドウへ移せませんでした: {e}	Couldn't move the page to another window: {e}

@@ -215,9 +215,6 @@ pub enum Cmd {
         id: String,
         choice: Option<Choice>,
     },
-    SetSlackBrowser {
-        on: bool,
-    },
     SetTrack {
         on: bool,
     },
@@ -458,7 +455,6 @@ macro_rules! plain_fields {
             arrange_notes,
             track,
             browser_links,
-            slack_browser,
             tracking,
             track_notes,
             tracked,
@@ -1028,7 +1024,6 @@ impl ipc::Shared for Session {
                 self.set_provider_model(provider, &model, cx)
             }
             Cmd::SetRoutineChoice { id, choice } => self.set_routine_choice(&id, choice, cx),
-            Cmd::SetSlackBrowser { on } => self.set_slack_browser(on, cx),
             Cmd::SetTrack { on } => self.set_track(on, cx),
             Cmd::SetWatch { watch } => self.set_watch(watch, cx),
             Cmd::SetWidths { chat, shell } => self.set_widths(chat, shell, cx),

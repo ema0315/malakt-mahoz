@@ -42,8 +42,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -116,10 +114,6 @@ class Browsing(app: Context) {
     var moved: (String) -> Unit = {}
     private var asked = ""
     val aim get() = page ?: asked
-    var watched = ""
-        private set
-    private var script: ScriptHandler? = null
-    var heard: (String, String) -> Unit = { _, _ -> }
 
     private val profile = Cookies.current
 
@@ -136,10 +130,6 @@ class Browsing(app: Context) {
         settings.displayZoomControls = false
         if (passkeys(app)) WebSettingsCompat.setWebAuthenticationSupport(settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER)
         else if (HEARS) WebViewCompat.addDocumentStartJavaScript(this, "delete window.PublicKeyCredential", setOf("*"))
-        if (HEARS) WebViewCompat.addWebMessageListener(this, "ipc", setOf("*")) { _, message, from, top, _ ->
-            val site = webURL(from.toString())?.host?.lowercase()
-            if (top && site != null && message.type == WebMessageCompat.TYPE_STRING) message.data?.let { heard(site, it) }
-        }
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (webURL(request.url.toString()) == null) return request.isForMainFrame || request.url.scheme != "about"
@@ -252,15 +242,6 @@ class Browsing(app: Context) {
         } else web.findAllAsync(text)
     }
 
-    fun watch(script: String) {
-        if (script.isEmpty() || script == watched) return
-        watched = script
-        if (!HEARS) return
-        this.script?.remove()
-        this.script = WebViewCompat.addDocumentStartJavaScript(web, "if (window === window.top) { $script }", setOf("*"))
-        web.evaluateJavascript(script, null)
-    }
-
     suspend fun save(m: Mobile, place: suspend (String, String) -> Uri): String {
         val url = offer ?: return ""
         val cookie = if (signed && sameSite(page, url)) Cookies.jar(profile).getCookie(url) else null
@@ -318,11 +299,6 @@ fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier, solo: Term
     val lan = rememberLan()
     LaunchedEffect(browsing, browsing.fault) {
         if (browsing.fault.isNotEmpty() && context.needsLan(listOf(browsing.aim))) lan { if (context.mayUseLan()) browsing.again() }
-    }
-    val notices = m.base.obj("jobs").text("notices")
-    LaunchedEffect(browsing, notices) {
-        browsing.heard = m::hear
-        browsing.watch(notices)
     }
     val pick = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) m.run {

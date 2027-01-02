@@ -1195,9 +1195,9 @@ fn external_notifications_respect_filters_and_only_prepare_a_draft() {
         None,
         json!({"name":"cm58rr","app":"c77xj9","text":"d4v4w5","skip":"s8qk4r","enabled":true,"prompt":"g6k2he"}),
     );
-    let capture = json!({"action":"incoming","command":"capture","values":{"source":"browser","app":"c77xj9","title":"d4v4w5","body":"p34p7s"}});
+    let capture = json!({"action":"incoming","command":"capture","values":{"source":"os","app":"c77xj9","title":"d4v4w5","body":"p34p7s"}});
     assert_eq!(send(&mut m, capture.clone())["changed"], false);
-    put(&mut m, "settings", "", json!({"AiCatchBrowser":"true"}));
+    put(&mut m, "settings", "", json!({"AiCatchOs":"true"}));
     let mut excluded = capture.clone();
     excluded["values"]["body"] = json!("s8qk4r");
     let missed = send(&mut m, excluded.clone());
@@ -1221,7 +1221,7 @@ fn external_notifications_respect_filters_and_only_prepare_a_draft() {
     );
     assert_eq!(done["items"], json!([]));
     for n in 1..=101 {
-        let item = json!({"action":"incoming","command":"capture","values":{"source":"browser","app":"c77xj9","title":"d4v4w5","body":n.to_string()}});
+        let item = json!({"action":"incoming","command":"capture","values":{"source":"os","app":"c77xj9","title":"d4v4w5","body":n.to_string()}});
         let got = send(&mut m, item);
         assert_eq!(got["items"].as_array().unwrap().len(), n);
     }

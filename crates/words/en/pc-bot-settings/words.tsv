@@ -6,7 +6,6 @@ ChatGPT アカウント	ChatGPT account
 新しいタスクを整える	Tidy up new tasks
 コメントから進捗を更新する	Update progress from comments
 リンクのブラウザ取得	Read links with the browser
-Slack をブラウザで読む	Read Slack with the browser
 AI のタブのシェル	Shell for AI tabs
 ACP のシェル	ACP shell
 最近の通知	Recent notifications
@@ -17,7 +16,6 @@ bot への指示を定期実行	Runs instructions for a bot on a schedule
 リンクを読んでタイトルと説明を整える	Reads links and tidies the title and description
 状態と期限も更新	Also updates status and due date
 CLI で読めないリンクを、アプリ内ブラウザのログインで読む	Reads links the CLI can't, using the in-app browser sign-in
-アプリ内ブラウザのログインが必要	Requires signing in with the in-app browser
 issue・プルリクエストの進展をコメント	Comments on progress of issues and pull requests
 上から最初に一致したルールを使う	Uses the first matching rule from the top
 AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと	AI bot character name instructions icon motion animation bubble memory memories
@@ -32,8 +30,7 @@ AI キー 鍵	AI key
 AI ACP エージェント ターミナル シェル WSL PowerShell	AI ACP agent terminal shell WSL PowerShell
 AI ChatGPT codex 使用量 ターミナル シェル WSL	AI ChatGPT codex usage terminal shell WSL
 gh ログイン	gh login sign in
-AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得	AI GitHub Slack gh slack-cli CLI link browser login fetch
-AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web	AI Slack slack-cli CLI link browser login fetch Web
+AI GitHub gh CLI リンク ブラウザ ログイン 取得	AI GitHub gh CLI link browser login fetch
 AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース	AI skill rule SKILL.md procedure instructions context prompt workspace
 AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース	AI bot routine scheduled regular weekly daily monthly summary report run now workspace
 定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース	scheduled regular weekly daily monthly report repeat schedule workspace
@@ -278,8 +275,7 @@ API 料金	API cost
 決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する	Creates a new task at set times. If there are AI instructions, the AI carries them out
 タスクを作ると、AI がリンクを読んでタイトルと説明を整える	When you create a task, the AI reads its links and tidies up the title and description
 タスクにコメントを書くと、AI が進捗・状態・期限を更新する	When you comment on a task, the AI updates its progress, status and due date
-gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む	Reads GitHub and Slack links that gh and the Slack CLI can't read, using your in-app browser sign-in
-Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む	Reads Slack links using your in-app browser sign-in, without the Slack CLI
+gh で読めない GitHub のリンクを、アプリ内ブラウザのログインで読む	Reads GitHub links that gh can't read, using your in-app browser sign-in
 AI のコマンドを動かすシェル	Shell that runs the AI's commands
 ACP エージェントを起動する標準のシェル	Default shell for starting ACP agents
 使用量を読む codex を動かすシェル	Shell that runs codex to read usage
@@ -287,5 +283,4 @@ ACP エージェントを起動するシェル	Shell for starting ACP agents
 gh でログインしているアカウント	Account signed in to gh
 タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする	When a task's issue or pull request has activity, the AI comments on the task
 ほかのアプリの通知を受け取る	Receives notifications from other apps
-アプリ内ブラウザのページの通知を受け取る	Receives notifications from pages in the in-app browser
 上から順に見て、最初に合ったルールの指示でメイン bot が動く	Rules are checked from the top. The main bot follows the instructions of the first match
