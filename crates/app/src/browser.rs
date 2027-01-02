@@ -452,6 +452,7 @@ pub struct Page {
     rereading: bool,
     untitled: bool,
     draft: Option<(String, malakt_core::direct::Draft)>,
+    unsent: HashMap<String, Vec<malakt_core::direct::Area>>,
     pub(crate) engine: Option<Rc<dyn Engine>>,
     pub(crate) opened: Option<u64>,
     pub(crate) window: Option<WindowId>,
@@ -622,6 +623,7 @@ impl Page {
             rereading: false,
             untitled: false,
             draft: None,
+            unsent: HashMap::new(),
             engine: None,
             opened: None,
             window: None,
@@ -1656,6 +1658,13 @@ impl Terms {
                     Some(crate::artifact::draft_answer(call, None))
                 }
                 crate::artifact::Draft::Read(areas) => {
+                    if let Some(areas) = page.unsent.remove(&shown) {
+                        let draft = malakt_core::direct::Draft {
+                            areas,
+                            fresh: false,
+                        };
+                        page.draft = Some((shown.clone(), draft));
+                    }
                     let kept = page.draft.as_ref().filter(|(of, _)| *of == shown);
                     let back = kept.map(|(_, draft)| draft.back(&areas));
                     if let Some(back) = &back {
@@ -1677,6 +1686,12 @@ impl Terms {
                 }
                 answer
             });
+            let left = answer.as_ref().filter(|answer| !answer.rest.is_empty());
+            if let (Some(answer), Some(shown)) = (left, crate::artifact::id_in(from)) {
+                if let Some(page) = self.page_mut(id) {
+                    page.unsent.insert(shown, answer.rest.clone());
+                }
+            }
             if answer.as_ref().map(|answer| answer.wrote) == Some(crate::artifact::Wrote::Quietly) {
                 self.stamp_artifact(id, cx);
             }
