@@ -5814,7 +5814,7 @@ fn a_translation_asked_again_takes_only_the_newest_answer(cx: &mut TestAppContex
     );
     ui(cx, window, |_, _| {});
     for _ in 0..2 {
-        fake.translated.set(false);
+        *fake.translated.borrow_mut() = false;
         ui(cx, window, |window, cx| {
             window.click_with_options(
                 ("browser-tab", tab as usize),
