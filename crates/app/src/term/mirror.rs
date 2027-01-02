@@ -290,6 +290,8 @@ struct TabShown {
     bot_id: Option<SharedString>,
     #[serde(default)]
     lent: bool,
+    #[serde(default)]
+    resume: Option<malakt_core::AgentRun>,
     paths: malakt_term::PathStyle,
     profile: Profile,
     exit: Option<Option<i32>>,
@@ -370,6 +372,7 @@ impl ipc::Shared for Terms {
                     bot: tab.bot.clone(),
                     bot_id: tab.bot_id.clone(),
                     lent: tab.lent,
+                    resume: tab.resume.clone(),
                     paths: tab.paths,
                     profile: tab.profile.clone(),
                     exit: tab.exit,
@@ -706,6 +709,7 @@ impl Terms {
             tab.bot = shown.bot;
             tab.bot_id = shown.bot_id;
             tab.lent = shown.lent;
+            tab.resume = shown.resume;
             tab.paths = shown.paths;
             tab.profile = shown.profile;
             tab.exit = shown.exit;

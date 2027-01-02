@@ -794,9 +794,17 @@ fn place_for(
         let main = root.read(cx).view().clone().downcast::<MainView>().ok()?;
         main.read(cx).hosted.is_none().then_some(main)
     };
+    let hosted_panes = |handle: AnyWindowHandle| -> Option<Entity<MainView>> {
+        let root = match current.filter(|window| window.window_handle() == handle) {
+            Some(window) => window.root::<gpui_kit::base::Root>().flatten()?,
+            None => handle.downcast::<gpui_kit::base::Root>()?.entity(cx).ok()?,
+        };
+        let main = root.read(cx).view().clone().downcast::<MainView>().ok()?;
+        main.read(cx).hosted.as_ref()?.read(cx).panes.clone()
+    };
     if let Some(task) = op.task(cx) {
         for handle in recent_windows(cx) {
-            let Some(root) = root_of(handle) else {
+            let Some(root) = root_of(handle).or_else(|| hosted_panes(handle)) else {
                 continue;
             };
             let view = root.read(cx);

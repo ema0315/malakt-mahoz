@@ -32,7 +32,7 @@ fn open(url: &str, cx: &mut App) {
         return crate::in_recent_task_window(&MainOp::OpenWorkspace(id), cx);
     }
     if crate::recent_task_window(cx).is_none() {
-        if let Err(error) = crate::open_main_window_anywhere(None, cx) {
+        if let Err(error) = crate::open_window_with(None, cx) {
             eprintln!("ウィンドウを開けませんでした: {error}");
         }
     }

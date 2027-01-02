@@ -692,7 +692,8 @@ fn find(id: u64, gate: Gate, cx: &mut AsyncApp) -> Result<Arc<Terminal>, String>
 
 fn launched(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> String {
     cx.update(|cx| {
-        super::shared(cx).update(cx, |terms, _| {
+        super::shared(cx).update(cx, |terms, cx| {
+            cx.notify();
             let Some(tab) = terms.tabs.iter_mut().find(|tab| tab.id == id) else {
                 return line.to_owned();
             };
@@ -769,7 +770,8 @@ fn note_session(
         return Err("session は会話の ID です".into());
     }
     cx.update(|cx| {
-        super::shared(cx).update(cx, |terms, _| {
+        super::shared(cx).update(cx, |terms, cx| {
+            cx.notify();
             let Some(tab) = terms.tabs.iter_mut().find(|tab| tab.id == id) else {
                 return Ok(());
             };

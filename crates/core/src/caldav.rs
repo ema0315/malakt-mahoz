@@ -1068,7 +1068,9 @@ impl Store {
             }
             kind => Actor::service(kind, account.host()),
         };
-        let result = self.acting(actor, |s| s.apply_caldav_inner(&account, outcome));
+        let result = crate::lock::write_together(self, |s| {
+            s.acting(actor, |s| s.apply_caldav_inner(&account, outcome))
+        });
         self.undo_skip()?;
         result
     }
