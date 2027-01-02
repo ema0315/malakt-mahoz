@@ -613,7 +613,7 @@ impl Action {
             Self::PageLink { url } => pages::link(s, &url),
             Self::PageMenu { url } => {
                 let to = malakt_core::translate::toggled(&url);
-                json!({"name":malakt_core::translate::label(&url),"to":to})
+                json!({"name":malakt_core::translate::label(&url),"to":to,"ask":malakt_core::bot_translate::request(&url)})
             }
             Self::PageNet(net) => return net.run(s),
             Self::Bundle { id, path, stamp } => return documents::bundle(s, &id, &path, &stamp),

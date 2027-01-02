@@ -1828,6 +1828,10 @@ fn the_menu_of_a_page_translates_it_and_goes_back() {
     let page = "https://q7xk2mvp.example/a";
     let shown = menu(page);
     assert_eq!(shown["name"], "ページを翻訳");
+    assert_eq!(
+        shown["ask"],
+        "https://q7xk2mvp.example/a を日本語に翻訳して"
+    );
     let back = menu(shown["to"].as_str().unwrap());
     assert_eq!(
         (&back["name"], &back["to"]),

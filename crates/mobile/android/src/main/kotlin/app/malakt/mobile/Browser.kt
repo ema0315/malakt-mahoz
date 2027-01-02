@@ -401,6 +401,7 @@ fun pageMenu(m: Mobile, browsing: Browsing, context: Context, at: Rect) {
 private fun choices(m: Mobile, browsing: Browsing, context: Context, translation: JSONObject) = listOf(
     Choice(tr("ページ内を検索"), "search") { browsing.finding = true },
     Choice(translation.text("name"), "languages") { browsing.go(translation.text("to")) },
+    Choice(tr("botで翻訳"), "bot") { m.askBot(translation.text("ask")) },
     Choice(tr("印刷"), "printer") { m.attempt { browsing.print(context) } },
     Choice(tr("URL をコピー"), "copy") { m.copy(browsing.page.orEmpty()) },
     Choice(tr("保存"), "file-down") { browsing.offer(browsing.page) },

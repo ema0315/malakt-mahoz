@@ -145,6 +145,7 @@ pub enum Event {
     Zoom(Zoom),
     Lock,
     Translate,
+    BotTranslate,
     EditPage,
     Key(String),
     Data {
@@ -1385,6 +1386,18 @@ impl Terms {
         }
     }
 
+    pub fn bot_translate(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(url) = self
+            .page(id)
+            .map(|p| p.url.clone())
+            .filter(|url| is_web(url))
+        else {
+            return;
+        };
+        let text = malakt_core::bot_translate::request(&url);
+        cx.defer(move |cx| crate::bot_focus::say_to_chat(text, cx));
+    }
+
     pub fn page_step(&mut self, id: u64, step: Step, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || term::mirror::Cmd::PageStep { id, step }) {
             return;
@@ -2545,6 +2558,7 @@ impl Terms {
                     | Event::Zoom(_)
                     | Event::Lock
                     | Event::Translate
+                    | Event::BotTranslate
                     | Event::EditPage
                     | Event::Key(_)
                     | Event::PdfSaved { .. }
@@ -2639,6 +2653,10 @@ impl Terms {
             }
             Event::Translate => {
                 self.translate_page(id, cx);
+                return;
+            }
+            Event::BotTranslate => {
+                self.bot_translate(id, cx);
                 return;
             }
             Event::EditPage => {
@@ -2777,6 +2795,7 @@ impl Terms {
             | Event::Zoom(_)
             | Event::Lock
             | Event::Translate
+            | Event::BotTranslate
             | Event::EditPage
             | Event::Key(_)
             | Event::Data { .. }

@@ -508,6 +508,7 @@ private struct FindBar: View {
         [
             Choice(tr("ページ内を検索"), "search") { self.finding = true },
             Choice(translation.text("name"), "languages") { self.go(translation.text("to")) },
+            Choice(tr("botで翻訳"), "bot") { m.askBot(translation.text("ask")) },
             Choice(tr("印刷"), "printer") { self.print() },
             Choice(tr("URL をコピー"), "copy") { m.copy(self.page?.absoluteString ?? "") },
             Choice(tr("保存"), "file-down") { self.hold(self.page) },

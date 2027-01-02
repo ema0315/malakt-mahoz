@@ -8518,6 +8518,7 @@ impl AiPane {
                             .unwrap_or_default();
                         let (translate, close, end) =
                             (shared.clone(), shared.clone(), shared.clone());
+                        let ask = shared.clone();
                         let menu = if cfg!(target_os = "macos") {
                             menu.item(
                                 PopupMenuItem::new(crate::browser::translate::label(&url))
@@ -8534,6 +8535,19 @@ impl AiPane {
                             menu
                         };
                         menu.item(
+                            PopupMenuItem::new(malakt_words::tell(
+                                malakt_core::bot_translate::BOT_TRANSLATE_LABEL,
+                            ))
+                            .icon(app_icon("bot"))
+                            .disabled(!crate::browser::is_web(&url))
+                            .on_click(move |_, _, cx| {
+                                ask.update(cx, |terms, cx| {
+                                    terms.activate(Some(id), cx);
+                                    terms.bot_translate(id, cx);
+                                })
+                            }),
+                        )
+                        .item(
                             PopupMenuItem::new(say!("タブを閉じる"))
                                 .icon(app_icon("x"))
                                 .on_click(move |_, _, cx| {

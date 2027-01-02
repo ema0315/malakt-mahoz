@@ -241,6 +241,39 @@ fn bring(
     });
 }
 
+pub fn say_to_chat(text: String, cx: &mut App) {
+    let current = cx
+        .try_global::<Shared>()
+        .and_then(|s| s.0.read(cx).current(cx).map(|seen| seen.window));
+    let Some(window) = current.or_else(|| cx.active_window()) else {
+        return;
+    };
+    let Some(host) = host_in(window, cx) else {
+        return;
+    };
+    let panes = match &host {
+        Host::Tasks(main) => Some(main.clone()),
+        Host::Chat(_, panes) => panes.clone(),
+    };
+    let here = panes.map(|main| main.read(cx).ai_place());
+    let place = [here, crate::browser::ai_place(cx)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
+    crate::ai::shared(cx).update(cx, |s, cx| {
+        if !s.send(&text, place, cx) {
+            if let Some(why) = s.send_blocked(&text, cx) {
+                s.set_error(Some(why.into()), cx);
+            }
+        }
+    });
+    let _ = window.update(cx, |_, window, cx| match host {
+        Host::Tasks(main) => main.update(cx, |m, cx| m.show_chat_input(window, cx)),
+        Host::Chat(chat, _) => chat.update(cx, |c, cx| c.focus_input(window, cx)),
+    });
+}
+
 pub fn open_bot(bot: &str, from: AnyWindowHandle, cx: &mut App) {
     if let Some((handle, host, pane)) = find(bot, cx) {
         bring(handle, host, pane, None, cx);
