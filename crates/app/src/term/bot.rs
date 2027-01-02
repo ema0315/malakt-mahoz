@@ -485,7 +485,7 @@ pub fn open_in(session: &str, cx: &App) -> Option<u64> {
     terms
         .tabs
         .iter()
-        .find(|tab| tab.exit.is_none() && tab.resume.as_ref().is_some_and(|run| run.id == session))
+        .find(|tab| tab.holds(session))
         .map(|tab| tab.id)
 }
 
@@ -697,13 +697,18 @@ fn launched(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> String {
             let Some(tab) = terms.tabs.iter_mut().find(|tab| tab.id == id) else {
                 return line.to_owned();
             };
-            if tab.agent.is_some() && !relaunch {
+            let ended = tab.terminal.launch_ended();
+            if tab.agent.is_some() && !relaunch && !ended {
                 return line.to_owned();
             }
             let shell = malakt_ai::shell::Shell::of_profile(&tab.profile);
             let Some(launch) = malakt_ai::agent::launch(&shell, line) else {
                 return line.to_owned();
             };
+            if ended {
+                tab.resume = None;
+            }
+            tab.terminal.mark_launch();
             tab.agent = Some(launch.cli);
             tab.agent_dir = None;
             tab.agent_cd = malakt_ai::agent::cd_before(line);
@@ -933,6 +938,7 @@ async fn resume(
             .iter_mut()
             .find(|tab| tab.id == id)
             .ok_or(say!("ターミナルを開けませんでした"))?;
+        tab.terminal.mark_launch();
         tab.agent = Some(cli);
         tab.resume = Some(run.clone());
         let shell = malakt_ai::shell::Shell::of_profile(&tab.profile);
