@@ -4587,13 +4587,13 @@ fn due_picker_takes_spellings(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn due_picker_takes_chips_and_days_of_the_calendar(cx: &mut TestAppContext) {
     use chrono::{Datelike, NaiveDate};
-    let p = DuePicker::new(cx, Some("2027-01-05 15:30"));
+    let p = DuePicker::new(cx, Some("2099-01-05 15:30"));
     let tomorrow = tomorrow();
     p.click(cx, "due-value");
     p.click(cx, ("time-chip", 4usize));
-    assert_eq!(p.due(cx).as_deref(), Some("2027-01-05"));
+    assert_eq!(p.due(cx).as_deref(), Some("2099-01-05"));
     p.click(cx, ("time-chip", 0usize));
-    assert_eq!(p.due(cx).as_deref(), Some("2027-01-05 09:00"));
+    assert_eq!(p.due(cx).as_deref(), Some("2099-01-05 09:00"));
     p.click(cx, ("date-chip", 1usize));
     assert_eq!(p.due(cx), Some(format!("{tomorrow} 09:00")));
     assert!(p.is_open(cx));
@@ -4634,8 +4634,8 @@ fn due_picker_takes_the_start_and_shows_the_span(cx: &mut TestAppContext) {
     let p = DuePicker::new(cx, None);
     let tomorrow = tomorrow();
     p.click(cx, "start-value");
-    p.type_in(cx, "pick-date-input", "20270104 10時");
-    assert_eq!(p.start(cx).as_deref(), Some("2027-01-04 10:00"));
+    p.type_in(cx, "pick-date-input", "20990104 10時");
+    assert_eq!(p.start(cx).as_deref(), Some("2099-01-04 10:00"));
 
     p.click(cx, "start-value");
     p.click(cx, ("date-chip", 1usize));
