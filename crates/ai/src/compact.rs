@@ -741,8 +741,7 @@ fn used_tools(turns: &[Turn]) -> Vec<String> {
         };
         for call in calls {
             if call.name == crate::toolbox::READ_TOOLS {
-                let names = call.args["names"].as_array().into_iter().flatten();
-                used.extend(names.filter_map(Value::as_str).map(str::to_owned));
+                used.extend(crate::toolbox::asked_names(&call.args["names"]));
             } else {
                 used.push(crate::toolbox::unwrap(call).name);
             }

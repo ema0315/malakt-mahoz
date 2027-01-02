@@ -151,6 +151,9 @@ fn open(
     };
     launch(&call.args())?;
     let mut reader = accept(&listener, &call.token, deadline)?;
+    if mode == Mode::Access {
+        reader.get_ref().set_read_timeout(None).map_err(lost)?;
+    }
     let mut early = Vec::new();
     loop {
         match read(&mut reader)? {
