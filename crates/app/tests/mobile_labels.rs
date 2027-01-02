@@ -106,6 +106,7 @@ const FOLDERS_AND_PROGRAMS_OF_THE_PC: &[&str] = &[
     "MCP に登録",
     "言語を追加する",
     "AI のタブと同じにする",
+    "Grok Build で続ける",
 ];
 
 const PHONES_REGISTERED_ON_THE_PC: &[&str] = &["範囲", "再確認", "端末を追加", "登録"];
