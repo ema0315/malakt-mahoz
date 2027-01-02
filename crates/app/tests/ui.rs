@@ -7749,6 +7749,32 @@ fn a_window_is_shown_before_the_update_restarts_the_app(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn long_early_versions_keep_clear_of_the_update_window_edges(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| cx.set_global(an_early_build()));
+    let _main = open(cx, wide());
+    let root = tempfile::tempdir().unwrap();
+    let staged = malakt_mahoz::update::Staged {
+        version: "1.0.20261209-linux.rc-10".into(),
+        ..staged_update(root.path())
+    };
+    updater(cx, Ok(Some(staged)), Ok(()));
+    cx.update(malakt_mahoz::update::install_and_restart)
+        .unwrap();
+    let window = update_window(cx).expect("update window");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let width = window.viewport_size().width;
+        for id in ["update-window-from", "update-window-next"] {
+            let bounds = window.find(id).bounds();
+            assert!(bounds.left() > px(0.), "{id}: {bounds:?}");
+            assert!(bounds.right() < width, "{id}: {bounds:?}");
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn the_update_installs_the_newest_version_found_when_it_is_pressed(cx: &mut TestAppContext) {
     start(cx);
     let _main = open(cx, wide());
