@@ -13937,7 +13937,10 @@ impl MainView {
         }
         let delta = match event.delta {
             ScrollDelta::Pixels(delta) => delta,
-            ScrollDelta::Lines(lines) if unphased && lines.x % LINUX_WHEEL_LINES != 0. => {
+            ScrollDelta::Lines(lines)
+                if unphased
+                    && (lines.x % LINUX_WHEEL_LINES != 0. || lines.y % LINUX_WHEEL_LINES != 0.) =>
+            {
                 event.delta.pixel_delta(px(16.))
             }
             ScrollDelta::Lines(_) => return,
