@@ -5,9 +5,16 @@ here=$(cd "$(dirname "$0")" && pwd)
 tested=${1:-}
 names=$(sh "$here/stack-name.sh" --all)
 refs=
-for name in main $names; do refs="$refs +refs/heads/$name:refs/remotes/origin/$name"; done
+heads=
+for name in main $names; do
+  refs="$refs +refs/heads/$name:refs/remotes/origin/$name"
+  heads="$heads refs/remotes/origin/$name"
+done
 git fetch -q --no-tags origin $refs
-old=$(git rev-parse refs/remotes/origin/main)
+shas=$(git rev-parse $heads)
+set -- $shas
+old=$1
+shift
 combined=$old
 merged=
 
@@ -15,8 +22,9 @@ within() {
   git merge-base --is-ancestor "$1" "$2"
 }
 take() {
-  if within "$1" "$combined"; then return; fi
-  if within "$combined" "$1"; then
+  base=$(git merge-base "$1" "$combined") || base=
+  if [ "$base" = "$1" ]; then return; fi
+  if [ "$base" = "$combined" ]; then
     combined=$1
     return
   fi
@@ -29,7 +37,8 @@ take() {
 
 stacks=
 for name in $names; do
-  tip=$(git rev-parse "refs/remotes/origin/$name")
+  tip=$1
+  shift
   stacks="$stacks $name:$tip"
   take "$tip"
 done
@@ -41,9 +50,8 @@ if [ -n "$tested" ]; then
     land=$tested
   fi
 else
-  commits=$(git rev-list --topo-order "$old..$combined")
+  commits=$(git rev-list --topo-order --ancestry-path "$old..$combined")
   for sha in $commits; do
-    within "$old" "$sha" || continue
     passed=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs" -f check_name=ビルドと単体テスト \
       --jq '[.check_runs[] | select(.conclusion == "success")] | length')
     if [ "$passed" -gt 0 ]; then
@@ -62,7 +70,9 @@ stack-????????)
   ;;
 esac
 
-next=stack-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+bytes=$(od -An -N4 -tx1 /dev/urandom)
+set -- $bytes
+next=stack-$1$2$3$4
 git push -q origin "$combined:refs/heads/$next"
 echo "次のスタックは $next です。"
 
