@@ -1170,7 +1170,7 @@ pub fn pill(
                         )
                     } else if meter.is_none() && plan.needs_official_usage() {
                         d.child(match shown.error_at(&slot) {
-                            Some(e) if e == SharedString::from(meter::unset()) => meter::unset(),
+                            Some(e) if e == meter::unset() => meter::unset(),
                             Some(_) => meter::unavailable(),
                             None => "…".into(),
                         })
