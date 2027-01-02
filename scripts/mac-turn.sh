@@ -2,7 +2,6 @@
 set -euo pipefail
 
 every=${MALAKT_TURN_SECONDS:-60}
-# https://docs.github.com/en/rest/actions/workflow-runs
 actions="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY:?}/actions"
 
 get() {
