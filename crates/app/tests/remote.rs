@@ -2756,6 +2756,10 @@ fn a_phone_on_its_own_reads_the_plan_of_an_agent_from_the_pc(cx: &mut TestAppCon
     let ask = json!({"do": "agent", "call": "c1", "agent": "acp-agy", "usage": "antigravity"});
     let told = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
     assert_eq!(told["meter"]["windows"][0]["percent"], 40.);
+    let ask = json!({"do": "agent", "call": "t5ck83", "agent": "", "officialUsage": "cursor"});
+    let told = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
+    assert_eq!(told["error"], "未取得");
+    assert!(told["meter"].is_null());
 }
 
 #[gpui_kit::test]

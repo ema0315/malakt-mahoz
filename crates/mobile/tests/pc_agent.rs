@@ -391,6 +391,24 @@ fn told(chat: &Value) -> Vec<&str> {
 }
 
 #[test]
+fn a_phone_does_not_request_legacy_sign_in_usage_from_a_pc() {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let mut room = room();
+    room.v.insert("provider".into(), "acp-claude".into());
+    *room.far.front.fails.lock().unwrap() = Some("q7xk2mvp".into());
+    let ask = json!({"action": "usage", "chat": "", "how": "see", "values": room.v});
+    let told = room.native(ask)["usage"].clone();
+    assert_eq!(told["fault"], "未取得");
+    assert_eq!(told["head"]["page"], malakt_ai::usage::CLAUDE_PAGE);
+    let sent = &room.far.ran()[0];
+    assert_eq!(sent["officialUsage"], "claude-code");
+    assert_eq!(sent["agent"], "");
+    assert!(sent["usage"].is_null());
+}
+
+#[test]
 fn a_plan_run_on_the_pc_shows_the_same_meter_as_the_pc() {
     if ran_in_its_own_process() {
         return;

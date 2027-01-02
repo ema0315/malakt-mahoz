@@ -165,7 +165,11 @@ impl Remote {
             return;
         };
         let text = |name: &str| ask[name].as_str().unwrap_or_default().to_owned();
-        if let Some(plan) = ask["usage"].as_str().and_then(Plan::named) {
+        if let Some(plan) = ask["officialUsage"]
+            .as_str()
+            .or_else(|| ask["usage"].as_str())
+            .and_then(Plan::named)
+        {
             return self.metered(&key, plan, &ask, cx);
         }
         if ask["here"] == true {

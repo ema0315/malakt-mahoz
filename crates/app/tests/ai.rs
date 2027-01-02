@@ -318,16 +318,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             if url == "https://gitea.com/api/v1/repos/o/r/issues/2/comments" {
                 return Ok("[]".into());
             }
-            if url == malakt_ai::usage::CLAUDE_USAGE_URL {
-                if !headers.contains(&("authorization", "Bearer q7xk2mvp-claude".into())) {
-                    return Err("拒否（401）".into());
-                }
-                return Ok(json!({
-                    "five_hour": {"utilization": 25, "resets_at": "2099-01-01T00:00:00Z"},
-                    "seven_day": {"utilization": 60, "resets_at": null}
-                })
-                .to_string());
-            }
             if let Some(ids) = model_lists.lock().unwrap().get(url) {
                 let rows: Vec<Value> = ids.iter().map(|id| json!({"id": id})).collect();
                 return Ok(json!({"data": rows}).to_string());
@@ -7778,8 +7768,6 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
     let _world = start(cx);
     let spawned: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
     let seen = spawned.clone();
-    let read_in: Arc<Mutex<Vec<String>>> = Arc::default();
-    let shells = read_in.clone();
     let ran_in: Arc<Mutex<Vec<String>>> = Arc::default();
     let ran = ran_in.clone();
     cx.update(|cx| {
@@ -7795,18 +7783,14 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
             }),
             cx,
         );
-        malakt_mahoz::usage::set_claude_credentials(
-            Arc::new(move |sign_in: &malakt_ai::usage::SignIn, shell: &malakt_ai::shell::Shell| {
-                assert_eq!(sign_in.name, "Claude Code");
-                shells.lock().unwrap().push(shell.name());
-                Ok(json!({"claudeAiOauth": {"accessToken": "q7xk2mvp-claude",
-                    "subscriptionType": "max"}})
-                .to_string())
-            }),
-            cx,
-        );
         malakt_mahoz::usage::set_shell_run(
             Arc::new(move |command: &str, shell: &malakt_ai::shell::Shell| {
+                if command == "cursor-agent --help" {
+                    return Ok("  usage [options]".into());
+                }
+                if command == "cursor-agent usage --help" {
+                    return Ok("Usage: cursor-agent usage [options]\n  --json".into());
+                }
                 ran.lock().unwrap().push(shell.name());
                 if command == "cursor-agent usage --json" {
                     return Ok(json!({"status": "planUsage", "period": "monthly",
@@ -7861,11 +7845,18 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
     assert!(found(cx, window, "ai-usage-face"));
 
     cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent("acp-claude"), cx)));
-    assert_eq!(
-        meter(cx, Plan::ClaudeCode),
-        ("Claude".into(), Some("Max".into()), 25.)
-    );
-    assert_eq!(read_in.lock().unwrap().clone(), ["h3nd8wzr"]);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let usage = malakt_mahoz::usage::shared(cx);
+        assert!(usage.read(cx).meter(Plan::ClaudeCode).is_none());
+        assert_eq!(
+            usage.read(cx).meter_error(Plan::ClaudeCode).as_deref(),
+            Some("未取得")
+        );
+    });
+    click(cx, window, "ai-usage");
+    assert!(found(cx, window, "ai-usage-page"));
+    click(cx, window, "ai-usage");
 
     cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent("acp-agy"), cx)));
     assert_eq!(
@@ -7912,15 +7903,7 @@ fn a_go_model_of_opencode_over_acp_shows_what_is_left_of_go(cx: &mut TestAppCont
     cx.update(|cx| {
         ai::init(config.clone(), cx);
         malakt_mahoz::usage::init(config.clone(), cx);
-        malakt_mahoz::usage::set_claude_credentials(
-            Arc::new(
-                |sign_in: &malakt_ai::usage::SignIn, _: &malakt_ai::shell::Shell| {
-                    assert_eq!(sign_in.name, "OpenCode");
-                    Ok(json!({"opencode-go": {"type": "api", "key": "q7xk2mvp"}}).to_string())
-                },
-            ),
-            cx,
-        );
+        config.keys.set(Provider::OpenCodeGo, "q7xk2mvp").unwrap();
     });
     agents_do_not_start(cx);
     let opencode = *Provider::ALL

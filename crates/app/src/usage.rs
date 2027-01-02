@@ -62,7 +62,6 @@ pub struct Usage {
     acp_shell: Option<malakt_ai::shell::Shell>,
     _codex_watch: Option<Subscription>,
     agent_profiles: HashMap<Plan, Option<String>>,
-    credentials: Arc<CredentialsFn>,
     run: Arc<RunFn>,
 }
 
@@ -74,9 +73,6 @@ pub struct AgentShell {
 }
 
 pub type RunFn = dyn Fn(&str, &malakt_ai::shell::Shell) -> Result<String, String> + Send + Sync;
-
-pub type CredentialsFn =
-    dyn Fn(&meter::SignIn, &malakt_ai::shell::Shell) -> Result<String, String> + Send + Sync;
 
 struct SharedUsage(Entity<Usage>);
 
@@ -92,9 +88,6 @@ pub fn init(config: AiConfig, cx: &mut App) {
         codex_profile: None,
         acp_shell: None,
         agent_profiles: HashMap::new(),
-        credentials: Arc::new(|sign_in: &meter::SignIn, shell: &malakt_ai::shell::Shell| {
-            sign_in.read(shell)
-        }),
         run: Arc::new(meter::run_in),
         _codex_watch: None,
     });
@@ -198,7 +191,7 @@ fn codex_profile(terms: &crate::term::Terms) -> Option<String> {
 }
 
 fn signed_plans(config: &AiConfig) -> Vec<Plan> {
-    [Plan::ChatGpt, Plan::Cursor, Plan::Go]
+    [Plan::ChatGpt, Plan::Go]
         .into_iter()
         .filter(|plan| {
             keys::lookup(&*config.keys, plan.provider(), |n| (config.env)(n))
@@ -215,10 +208,6 @@ pub fn shared(cx: &App) -> Entity<Usage> {
 
 pub fn present(cx: &App) -> Option<Entity<Usage>> {
     cx.try_global::<SharedUsage>().map(|u| u.0.clone())
-}
-
-pub fn set_claude_credentials(read: Arc<CredentialsFn>, cx: &mut App) {
-    shared(cx).update(cx, |usage, _| usage.credentials = read);
 }
 
 pub fn set_shell_run(run: Arc<RunFn>, cx: &mut App) {
@@ -280,11 +269,15 @@ impl Usage {
     pub fn meter(&self, plan: Plan) -> Option<&Meter> {
         self.meters
             .get(&plan)
+            .filter(|f| !f.reading.expired())
             .and_then(|f| f.reading.meter.as_ref())
     }
 
     pub fn meter_error(&self, plan: Plan) -> Option<SharedString> {
         let reading = &self.meters.get(&plan)?.reading;
+        if reading.expired() {
+            return Some(meter::unavailable().into());
+        }
         reading.fault.clone().map(Into::into)
     }
 
@@ -451,7 +444,7 @@ impl Usage {
             (malakt_ai::brief(&e).to_owned(), note.map(|n| n.to_owned()))
         });
         let entry = self.meters.entry(plan).or_default();
-        entry.reading.took(read, Instant::now());
+        entry.reading.took(plan, read, Instant::now());
     }
 
     fn soon(&mut self, plan: Plan, cx: &mut Context<Self>) {
@@ -481,7 +474,6 @@ impl Usage {
         }
         cx.notify();
         let (config, talk) = (self.config.clone(), self.talk.clone());
-        let credentials = self.credentials.clone();
         let run = self.run.clone();
         let shell = if plan.runs_agent() {
             let profile = self.agent_profiles.get(&plan).cloned().flatten();
@@ -493,14 +485,24 @@ impl Usage {
             let shown = cx.background_executor().timer(shown);
             let read = cx
                 .background_executor()
-                .spawn(
-                    async move { read_meter(plan, &config, &shell, &*talk, &*credentials, &*run) },
-                )
+                .spawn(async move { read_meter(plan, &config, &shell, &*talk, &*run) })
                 .await;
             shown.await;
             let _ = this.update(cx, |usage, cx| {
                 usage.took(plan, read);
                 usage.tell(plan, None, cx);
+                if let Some(until) = usage.meter(plan).and_then(|m| m.valid_until) {
+                    let wait = Duration::from_secs((until - now_unix()).max(1) as u64);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        let _ = this.update(cx, |usage, cx| {
+                            if usage.wants(plan, How::See) {
+                                usage.fetch(plan, Duration::ZERO, cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
                 let entry = usage.meters.entry(plan).or_default();
                 if std::mem::take(&mut entry.reading.again) {
                     usage.fetch(plan, Duration::ZERO, cx);
@@ -519,7 +521,7 @@ impl Usage {
         cx: &App,
     ) -> Task<Result<Meter, String>> {
         let (config, talk) = (self.config.clone(), self.talk.clone());
-        let (credentials, run) = (self.credentials.clone(), self.run.clone());
+        let run = self.run.clone();
         let shell = match plan.runs_agent() {
             true => crate::term::agent_shell(profile, cx),
             false => crate::term::usage_shell(cx),
@@ -529,7 +531,7 @@ impl Usage {
                 Plan::ChatGpt => {
                     meter::codex(env!("CARGO_PKG_VERSION"), email.as_deref(), &shell, &*talk)
                 }
-                _ => read_meter(plan, &config, &shell, &*talk, &*credentials, &*run),
+                _ => read_meter(plan, &config, &shell, &*talk, &*run),
             }
         })
     }
@@ -557,48 +559,49 @@ fn read_meter(
     config: &AiConfig,
     shell: &malakt_ai::shell::Shell,
     talk: &meter::TalkDyn<'_>,
-    credentials: &CredentialsFn,
     run: &RunFn,
 ) -> Result<Meter, String> {
-    let found = keys::lookup(&*config.keys, plan.provider(), |n| (config.env)(n))?;
     match plan {
         Plan::Codex => meter::codex(env!("CARGO_PKG_VERSION"), None, shell, talk),
         Plan::ClaudeCode => {
-            let text = credentials(&meter::CLAUDE_SIGN_IN, shell)?;
-            meter::claude_code(&text, malakt_core::now_ms(), &*config.get)
-        }
-        Plan::CursorAgent => {
-            let read = [meter::CURSOR_USAGE, meter::UNIFIED_USAGE]
-                .into_iter()
-                .find_map(|command| {
-                    let told = run(command, shell).ok()?;
-                    meter::agent_usage(&told, "Grok Build", meter::CURSOR_PAGE)
-                });
-            if let Some(read) = read {
-                return read;
-            }
-            let post = |url: &str, headers: &[(&'static str, String)], body: &serde_json::Value| {
-                (config.post)(url, headers, body, &|_| {})
+            let path = config.files.join("claude-statusline.json");
+            let snapshot = || {
+                let meta = path.symlink_metadata().ok()?;
+                if !meta.is_file() || meta.len() > 4096 {
+                    return None;
+                }
+                let modified = meta.modified().ok()?;
+                let left = GAP.checked_sub(modified.elapsed().ok()?)?;
+                let status = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+                Some((status, left.as_secs()))
             };
-            let signed = credentials(&meter::CURSOR_SIGN_IN, shell)
-                .and_then(|text| meter::cursor_signed_in(&text, &post));
-            if signed.is_ok() {
-                return signed;
-            }
-            match keys::lookup(&*config.keys, Provider::Cursor, |n| (config.env)(n))? {
-                Some((key, _)) => meter::cursor(&key, &post),
-                None => signed,
-            }
+            let (status, left) = snapshot().ok_or_else(meter::unavailable)?;
+            let now = now_unix();
+            let mut meter = meter::claude_meter(&status, now)?;
+            meter.valid_until = meter.valid_until.map(|reset| reset.min(now + left as i64));
+            Ok(meter)
         }
-        Plan::GrokBuild => {
-            let told = run(meter::GROK_USAGE, shell).ok();
-            if let Some(read) =
-                told.and_then(|said| meter::agent_usage(&said, "Grok", meter::GROK_PAGE))
-            {
-                return read;
-            }
-            let text = credentials(&meter::GROK_SIGN_IN, shell)?;
-            meter::grok_build(&text, malakt_core::now_ms() / 1000, &*config.get)
+        Plan::Cursor => Err(meter::unavailable()),
+        Plan::CursorAgent | Plan::GrokBuild => {
+            let (programs, name): (&[&str], _) = match plan {
+                Plan::CursorAgent => (&["cursor-agent", "agent-host"], "Grok Build"),
+                _ => (&["grok"], "Grok"),
+            };
+            programs
+                .iter()
+                .find_map(|program| {
+                    if !meter::lists_usage(&run(&format!("{program} --help"), shell).ok()?) {
+                        return None;
+                    }
+                    let help = run(&format!("{program} usage --help"), shell).ok()?;
+                    if !meter::offers_usage(&help) {
+                        return None;
+                    }
+                    let output = run(&format!("{program} usage --json"), shell).ok()?;
+                    meter::agent_usage(&output, name, plan.page())
+                })
+                .and_then(Result::ok)
+                .ok_or_else(meter::unavailable)
         }
         Plan::Antigravity => {
             let output = run(meter::AGY_USAGE, shell)
@@ -610,33 +613,9 @@ fn read_meter(
             let email = malakt_ai::chatgpt::Account::load(&*config.keys)?.and_then(|a| a.email);
             meter::codex(env!("CARGO_PKG_VERSION"), email.as_deref(), shell, talk)
         }
-        Plan::Cursor => {
-            let (key, _) = found.ok_or(say!("Grok Build の API キーがありません"))?;
-            let post = |url: &str, headers: &[(&'static str, String)], body: &serde_json::Value| {
-                (config.post)(url, headers, body, &|_| {})
-            };
-            meter::cursor(&key, &post)
-        }
-        Plan::OpenCode => {
-            let signed = credentials(&meter::OPENCODE_SIGN_IN, shell);
-            let key = match signed.as_deref().ok().and_then(meter::opencode_key) {
-                Some(key) => key,
-                None => {
-                    let kept =
-                        keys::lookup(&*config.keys, Provider::OpenCodeGo, |n| (config.env)(n))?;
-                    match (kept, signed) {
-                        (Some((key, _)), _) => key,
-                        (None, Err(why)) => return Err(why),
-                        (None, Ok(_)) => {
-                            return Err(say!("OpenCode の API キーがありません").into())
-                        }
-                    }
-                }
-            };
-            meter::opencode_go(&key, &*config.get)
-        }
-        Plan::Go => {
-            let (key, _) = found.ok_or(say!("OpenCode の API キーがありません"))?;
+        Plan::Go | Plan::OpenCode => {
+            let (key, _) = keys::lookup(&*config.keys, Provider::OpenCodeGo, |n| (config.env)(n))?
+                .ok_or_else(meter::unavailable)?;
             meter::opencode_go(&key, &*config.get)
         }
     }
@@ -988,8 +967,18 @@ pub fn pill(
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .child(ring(percent, cx))
-                .when(meter.is_some(), |d| d.child(drawn))
+                .map(|d| {
+                    if meter.is_none() && plan.needs_official_usage() {
+                        d.child(if shown.meter_error(plan).is_some() {
+                            meter::unavailable()
+                        } else {
+                            "…".into()
+                        })
+                    } else {
+                        d.child(ring(percent, cx))
+                            .when(meter.is_some(), |d| d.child(drawn))
+                    }
+                })
                 .into_any_element();
             (face, label)
         }
@@ -1364,7 +1353,13 @@ fn usage_panel(provider: Provider, billing: Billing, conversation: &str, cx: &Ap
             let fetch = usage.meters.get(&plan);
             let loading = fetch.is_some_and(|f| f.reading.loading);
             let Some(meter) = usage.meter(plan) else {
-                let body = body.child(head(provider.label().into(), access, None, None, cx));
+                let body = body.child(head(
+                    provider.label().into(),
+                    access,
+                    None,
+                    Some(plan.page().into()),
+                    cx,
+                ));
                 return match usage.meter_error(plan) {
                     Some(e) => body.child(error_line(e, usage.meter_error_note(plan), loading)),
                     None => body.child(
@@ -1532,42 +1527,84 @@ mod tests {
 
     impl KeyStore for LockedKeys {
         fn read(&self, _: &str, _: &str) -> Result<Option<String>, String> {
-            Err("w8dz".into())
+            panic!()
         }
 
         fn write(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
-            Err("w8dz".into())
+            panic!()
         }
 
         fn remove(&self, _: &str, _: &str) -> Result<(), String> {
-            Err("w8dz".into())
+            panic!()
         }
     }
 
     #[test]
-    fn cursor_usage_from_the_sign_in_of_its_cli_does_not_need_the_keychain() {
+    fn missing_usage_never_reads_keys_or_falls_back_to_http() {
+        let dir = tempfile::tempdir().unwrap();
         let config = AiConfig {
+            files: dir.path().into(),
             keys: Arc::new(LockedKeys),
-            env: Arc::new(|_| None),
-            post: Arc::new(|url, _, _, _| {
-                Ok(if url.ends_with("GetCurrentPeriodUsage") {
-                    json!({"planUsage": {"totalPercentUsed": 10}})
-                } else {
-                    json!({"planInfo": {"planName": "Pro"}})
-                })
-            }),
+            env: Arc::new(|_| panic!()),
+            post: Arc::new(|_, _, _, _| panic!()),
+            get: Arc::new(|_, _| panic!()),
             ..AiConfig::default()
         };
-        let meter = read_meter(
+        let read = |plan| {
+            read_meter(
+                plan,
+                &config,
+                &Shell::standard(),
+                &|_, _| panic!(),
+                &|command, _| {
+                    assert!(!command.contains("npx"));
+                    if command.ends_with("usage --help") {
+                        Ok("Usage: q7xk2mvp usage [options]\n  --json".into())
+                    } else if command.ends_with(" --help") {
+                        Ok("  usage [options]".into())
+                    } else {
+                        assert!(command.ends_with(" usage --json"));
+                        Err("q7xk2mvp".into())
+                    }
+                },
+            )
+        };
+        for plan in [
+            Plan::ClaudeCode,
+            Plan::Cursor,
             Plan::CursorAgent,
-            &config,
-            &Shell::standard(),
-            &|_, _| Ok(Vec::new()),
-            &|_, _| Ok(json!({"accessToken": "h3nd8wzr"}).to_string()),
-            &|_, _| Err("q7xk2mvp".into()),
-        )
-        .unwrap();
-        assert_eq!(meter.windows[0].percent, 10.);
+            Plan::GrokBuild,
+        ] {
+            assert_eq!(read(plan), Err("未取得".into()));
+        }
+        let go = AiConfig {
+            keys: Arc::new(malakt_ai::keys::MemoryKeys::default()),
+            env: Arc::new(|_| None),
+            get: Arc::new(|_, _| panic!()),
+            post: Arc::new(|_, _, _, _| panic!()),
+            ..AiConfig::default()
+        };
+        assert_eq!(
+            read_meter(
+                Plan::OpenCode,
+                &go,
+                &Shell::standard(),
+                &|_, _| panic!(),
+                &|_, _| panic!()
+            ),
+            Err("未取得".into())
+        );
+        let status = dir.path().join("claude-statusline.json");
+        let limits = json!({"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":super::now_unix()+60}}});
+        std::fs::write(&status, limits.to_string()).unwrap();
+        assert_eq!(read(Plan::ClaudeCode).unwrap().peak(), 12.);
+        std::fs::File::options()
+            .write(true)
+            .open(&status)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - super::GAP)
+            .unwrap();
+        assert_eq!(read(Plan::ClaudeCode), Err("未取得".into()));
     }
 
     #[test]

@@ -160,8 +160,14 @@ fn read(s: &Store, v: &Values, plan: Plan) -> Read {
             .map_err(|why| (malakt_ai::brief(&why).to_owned(), None));
     }
     let email = (plan == Plan::ChatGpt).then(|| email(token)).flatten();
-    let told = agent::meter(s, v, plan.name(), email);
-    let told = told.map_err(|why| (malakt_ai::brief(&why.to_string()).to_owned(), None))?;
+    let told = agent::meter(s, v, plan, email);
+    let told = told.map_err(|why| {
+        if plan.needs_official_usage() {
+            (meter::unavailable(), None)
+        } else {
+            (malakt_ai::brief(&why.to_string()).to_owned(), None)
+        }
+    })?;
     if let Some(why) = told["error"].as_str() {
         return Err((why.to_owned(), told["note"].as_str().map(str::to_owned)));
     }
@@ -188,7 +194,7 @@ fn plan_seen(s: &Store, v: &Values, plan: Plan, how: How) -> Reading {
     let mut all = held(&SEEN);
     let reading = &mut all.entry(key).or_default().reading;
     let now = Instant::now();
-    reading.took(done, now);
+    reading.took(plan, done, now);
     reading.put_off(now);
     reading.clone()
 }

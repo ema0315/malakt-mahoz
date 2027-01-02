@@ -267,6 +267,7 @@ Claude の返事に使用量の枠がありません	The Claude response has no 
 Claude Code のサインインの期限が切れています。Claude Code を一度開いてください	The Claude Code sign-in has expired. Open Claude Code once
 Claude Code が Claude のアカウントでサインインしていません	Claude Code is not signed in with a Claude account
 Claude Code のサインインの情報を読めませんでした	Couldn't read the Claude Code sign-in
+未取得	Unavailable
 OpenCode Go の使用量の返事を読めませんでした	Couldn't read the OpenCode Go usage response
 OpenCode Go に接続できません	Couldn't connect to OpenCode Go
 OpenCode Go の API キーが無効です	The OpenCode Go API key is not valid
