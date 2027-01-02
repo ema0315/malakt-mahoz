@@ -271,8 +271,8 @@ impl Remote {
                     Ok(meter) => json!({"meter": meter, "shell": label}),
                     Err(why) => {
                         let said = malakt_ai::brief(&why);
-                        let help = crate::usage::help_of(plan, said, &runs, cx)
-                            .map(|help| json!({"why": help.why.join(" "), "prompt": help.prompt}));
+                        let help =
+                            crate::usage::help_of(plan, said, &runs, cx).map(|help| help.told());
                         json!({
                             "error": said, "shell": label, "help": help,
                             "note": shell::wsl_refusal_note_in(&why),

@@ -231,7 +231,12 @@ impl Remote {
             cx.update(|cx| {
                 let now = session.read(cx);
                 let (mut said, rows) = (told(now), Rows::of(now, cx));
-                said["usage"] = watched(cx).gauge(cx).drawn();
+                let seen = watched(cx);
+                let gauge = seen.gauge(cx);
+                said["usage"] = gauge.drawn();
+                if let Some(help) = seen.help(&gauge, cx) {
+                    said["usage"]["help"] = help.told();
+                }
                 seat.leave(cx);
                 answer(line, ask, said, rows, cx);
             });

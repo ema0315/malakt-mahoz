@@ -2,6 +2,7 @@ use std::path::Path;
 
 use malakt_ai::shell::Shell;
 use malakt_words::say;
+use serde_json::{json, Value};
 
 use crate::usage::Plan;
 
@@ -9,6 +10,12 @@ use crate::usage::Plan;
 pub struct Help {
     pub why: Vec<String>,
     pub prompt: String,
+}
+
+impl Help {
+    pub fn told(&self) -> Value {
+        json!({"why": self.why.join(" "), "prompt": self.prompt})
+    }
 }
 
 pub fn help(plan: Plan, file: &Path, shell: &Shell, experimental: bool) -> Option<Help> {

@@ -47,6 +47,7 @@ pub const RETRY_SHOWN: Duration = Duration::from_millis(600);
 const RECORDED_NOTE: &str = "usage.recorded";
 const METER_NOTE: &str = "usage.meter";
 const ASK_NOTE: &str = "usage.ask";
+const QUOTA_NOTE: &str = "usage.quota_switched";
 const CLAUDE_STATUS_FILE: &str = "claude-statusline.json";
 const ASK_USED: &str = "used";
 const ASK_RETRY: &str = "retry";
@@ -148,6 +149,15 @@ pub fn init(config: AiConfig, cx: &mut App) {
                 usage.took(slot, read);
                 cx.notify();
             });
+        },
+        cx,
+    );
+    crate::ipc::on_note(
+        QUOTA_NOTE,
+        |_, _, cx| {
+            if !crate::ipc::is_child(cx) {
+                shared(cx).update(cx, |usage, cx| usage.reread_claude(cx));
+            }
         },
         cx,
     );
@@ -320,9 +330,22 @@ pub fn heard(status: &Value, shell: &Shell, cx: &mut App) {
     }
     if let Some(usage) = present(cx) {
         usage.update(cx, |usage, cx| {
-            usage.heard(status, shell);
-            cx.notify();
+            if let Some(slot) = usage.heard(status, shell) {
+                usage.tell(&slot, None, cx);
+                cx.notify();
+            }
         });
+    }
+}
+
+pub fn quota_switched(cx: &mut App) {
+    let Some(usage) = present(cx) else {
+        return;
+    };
+    if crate::ipc::is_child(cx) {
+        crate::ipc::send_note(None, QUOTA_NOTE, serde_json::json!({}), cx);
+    } else {
+        usage.update(cx, |usage, cx| usage.reread_claude(cx));
     }
 }
 
@@ -550,18 +573,32 @@ impl Usage {
         cx.notify();
     }
 
-    fn heard(&mut self, status: &Value, shell: &Shell) {
-        let Ok(meter) = meter::quota_meter(status, now_unix()) else {
-            return;
-        };
+    fn reread_claude(&mut self, cx: &mut Context<Self>) {
+        let slots: Vec<Slot> = self
+            .meters
+            .keys()
+            .filter(|slot| slot.plan == Plan::ClaudeCode)
+            .cloned()
+            .collect();
+        for slot in slots {
+            if let Some(entry) = self.meters.get_mut(&slot) {
+                (entry.reading.fault, entry.reading.note) = (None, None);
+            }
+            self.fetch(slot, Duration::ZERO, cx);
+        }
+    }
+
+    fn heard(&mut self, status: &Value, shell: &Shell) -> Option<Slot> {
+        let meter = meter::quota_meter(status, now_unix()).ok()?;
         let slot = Slot {
             plan: Plan::ClaudeCode,
             shell: Some(shell.clone()),
         };
         self.latest.insert(slot.plan, slot.clone());
-        let reading = &mut self.meters.entry(slot).or_default().reading;
+        let reading = &mut self.meters.entry(slot.clone()).or_default().reading;
         (reading.meter, reading.fault, reading.note) = (Some(meter), None, None);
         reading.at = Some(Instant::now());
+        Some(slot)
     }
 
     fn took(&mut self, slot: Slot, read: Result<Meter, String>) {
@@ -1029,6 +1066,15 @@ impl Watched {
                 _ => usage.ensure(billing, slot, cx),
             });
         });
+    }
+
+    pub(crate) fn help(&self, gauge: &Gauge, cx: &App) -> Option<Help> {
+        let Billing::Plan(plan) = self.billing() else {
+            return None;
+        };
+        let runs = self.agent.as_ref().and_then(|agent| agent.runs.as_deref());
+        let shell = crate::term::agent_shell(runs, cx);
+        help_of(plan, gauge.fault.as_deref()?, &shell, cx)
     }
 
     pub fn gauge(&self, cx: &App) -> Gauge {
@@ -1512,6 +1558,7 @@ fn help_block(help: Help, copied: bool, cx: &App) -> impl IntoElement {
                 .gap_2()
                 .p_2()
                 .rounded(px(8.))
+                .overflow_hidden()
                 .bg(theme.muted)
                 .child(line(say!("AI に送るプロンプト"), copy, cx))
                 .child(
@@ -1682,8 +1729,8 @@ fn usage_panel(
                 let text = spend_text(spend);
                 body = body.child(priced("ai-usage-spend", say!("従量"), text, cx).test_support());
             }
-            if let Some(e) = usage.meter_error(plan) {
-                body = body.child(error_line(e, usage.meter_error_note(plan), loading, None));
+            if let Some(e) = usage.error_at(&slot) {
+                body = body.child(error_line(e, usage.note_at(&slot), loading, None));
             }
             body.into_any_element()
         }
