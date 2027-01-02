@@ -2,6 +2,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use malakt_ai::chatgpt;
+use malakt_ai::gauge::CLAUDE_AGENT;
 use malakt_ai::keys::{self, KeyStore, Source};
 use malakt_ai::provider::{Compat, Shape};
 use malakt_ai::seat::{offered, Seats};
@@ -244,6 +245,7 @@ pub fn fill(
     for mut row in std::mem::take(rows) {
         match row.key.as_str() {
             KEY if !takes_a_key(provider) => continue,
+            "AiClaudeQuota" if provider.as_str() != CLAUDE_AGENT => continue,
             KEY => {
                 row.name = format!("{}  {service}", row.name);
                 if let Some(keychain) = keychain {

@@ -785,7 +785,7 @@ private let turnLimit = 120
             ("sync", sync), ("calendars", calendars), ("faults", faults),
             ("model of a bot", chatModel), ("answer", chatAnswer), ("next message", nextMessage), ("chats", chatList), ("chats folded", chatsFolded), ("steady chat", chatSteady), ("converted words", chatConverted), ("glass while typing", typedGlass),
             ("mark of running alone", chatAuto), ("settings of a bot", chatSettings), ("routine", chatRoutine), ("buttons while thinking", heldButtons), ("message taken back", heldTakenBack),
-            ("message sent now", heldNow), ("new chat while thinking", heldBehind), ("message in its own thread", heldApart), ("menu to attach", attachMenu), ("attached files", attachedFiles),
+            ("message sent now", heldNow), ("new chat while thinking", heldBehind), ("message in its own thread", heldApart), ("menu to attach", attachMenu), ("attached files", attachedFiles), ("chosen chat after a restart", chatRestored),
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("chat of a deleted bot", deletedBot), ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
             ("end of a long chat", longChat), ("chat glides to the end", glides), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
@@ -3119,6 +3119,23 @@ private let turnLimit = 120
         await tap("ファイルを添付")
         await wait("menu of what to attach") { shows("menu:写真") && shows("menu:ファイル") }
         await capture("attach-menu")
+    }
+
+    private func chatRestored() async throws {
+        let talk = try await talking("cat")
+        await write(first)
+        await wait("first answer", 120) { !talk.running && talk.history.last?.text("text") == first }
+        let kept = talk.id
+        m.startChat(talk.bot)
+        await wait("another chat") { m.talk(talk.bot).form != nil && m.talk(talk.bot).id != kept }
+        await write(first)
+        await wait("second answer", 120) { !m.talk(talk.bot).running && m.talk(talk.bot).history.last?.text("text") == first }
+        m.openChat(talk.bot, kept)
+        await wait("chosen chat") { m.talk(talk.bot).form != nil && m.talk(talk.bot).id == kept }
+        m.saveWindows()
+        let again = Mobile().talk(talk.bot)
+        again.load()
+        await wait("chosen chat after a restart") { again.id == kept }
     }
 
     private func attachedFiles() async throws {

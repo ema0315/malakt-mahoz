@@ -74,6 +74,7 @@ enum Goal {
     Models {
         model: String,
     },
+    Quota,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +85,7 @@ enum Step {
     Set,
     Wiring,
     Prompt,
+    Quota,
     Done,
 }
 
@@ -136,6 +138,7 @@ pub struct Turn {
     sees_images: bool,
     pictured: Option<String>,
     unseen: bool,
+    quota: Option<Value>,
 }
 
 pub const ANSWERED_PATIENCE: Duration = Duration::from_secs(3 * 60);
@@ -215,7 +218,12 @@ impl Turn {
             sees_images: false,
             pictured: None,
             unseen: false,
+            quota: None,
         }
+    }
+
+    pub fn quota(name: &str, cwd: &Path) -> Self {
+        Self::new(name, cwd, Goal::Quota)
     }
 
     pub fn hears(&mut self, agent: &str, shell: &Shell, voice: Voice) {
@@ -492,6 +500,10 @@ impl Turn {
 
     fn advance(&mut self) {
         let (model, wanted) = match self.goal.clone() {
+            Goal::Quota => {
+                self.step = Step::Quota;
+                return self.ask("quota/status", json!({}));
+            }
             Goal::Models { model } => (model, None),
             Goal::Reply {
                 prompt,
@@ -808,6 +820,17 @@ impl Turn {
                     }
                 }
             }
+            Step::Quota => {
+                if let Some(error) = error {
+                    let text = self.failed_call(
+                        error,
+                        &say!("{name} の会話を始められませんでした。", name = self.name),
+                    );
+                    return self.fail(text);
+                }
+                self.step = Step::Done;
+                self.outcome = Some(Ok(result.to_string()));
+            }
             Step::Wiring | Step::Done => {}
         }
     }
@@ -1015,6 +1038,10 @@ pub fn with_known_settings(
 }
 
 impl Follow for Turn {
+    fn take_quota(&mut self) -> Option<Value> {
+        self.quota.take()
+    }
+
     fn line(&mut self, line: &str) -> bool {
         let line = line.trim().trim_start_matches('\u{feff}');
         if line == STIRRED {
@@ -1027,6 +1054,10 @@ impl Follow for Turn {
         let id = message.get("id").cloned();
         match (message.get("method").and_then(Value::as_str), id) {
             (Some("session/update"), None) => self.update(&message["params"]["update"]),
+            (Some("quota/status_update"), None) => {
+                self.quota = Some(message["params"].clone());
+                true
+            }
             (Some("session/request_permission"), Some(id)) => {
                 self.permission(&id, &message["params"]);
                 true
@@ -1480,14 +1511,14 @@ pub fn list_models(
     list_models_via(&shell::Via::default(), name, launch, model, wait)
 }
 
-fn list_models_via(
+fn run_turn(
     via: &shell::Via,
     name: &str,
     launch: &Launch,
-    model: &str,
+    mut turn: Turn,
     wait: Duration,
-) -> Result<Vec<CatalogModel>, String> {
-    let mut turn = Turn::models(name, &launch.dir, model);
+    late: impl Fn() -> String,
+) -> Result<Turn, String> {
     let mut spec = launch.spec.clone();
     spec.stdin = Some(turn.opening());
     let (tx, rx) = std::sync::mpsc::channel::<Event>();
@@ -1522,11 +1553,7 @@ fn list_models_via(
                 break Some(ended_early(name, &launch.missing, None, &tail));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                break Some(say!(
-                    "{name} がモデルの一覧を {seconds} 秒以内に返しませんでした",
-                    seconds = wait.as_secs(),
-                    name
-                ));
+                break Some(late());
             }
         }
     };
@@ -1536,12 +1563,56 @@ fn list_models_via(
             e,
         ));
     }
-    if let Some(error) = ended {
-        return Err(error);
+    match ended {
+        Some(error) => Err(error),
+        None => Ok(turn),
     }
+}
+
+fn list_models_via(
+    via: &shell::Via,
+    name: &str,
+    launch: &Launch,
+    model: &str,
+    wait: Duration,
+) -> Result<Vec<CatalogModel>, String> {
+    let turn = Turn::models(name, &launch.dir, model);
+    let turn = run_turn(via, name, launch, turn, wait, || {
+        say!(
+            "{name} がモデルの一覧を {seconds} 秒以内に返しませんでした",
+            seconds = wait.as_secs(),
+            name
+        )
+    })?;
     match turn.outcome() {
         Some(Err(error)) => Err(error.clone()),
         _ => Ok(turn.listed().to_vec()),
+    }
+}
+
+const QUOTA_WAIT: Duration = Duration::from_secs(60);
+
+pub fn ask_quota(shell: &Shell) -> Result<Value, String> {
+    let compat = crate::gauge::Plan::ClaudeCode
+        .provider()
+        .compat()
+        .ok_or_else(crate::usage::unavailable)?;
+    let launch = launch(compat.name, compat.base, &work_dir()?, shell)?;
+    quota_via(&shell::Via::default(), compat.name, &launch, QUOTA_WAIT)
+}
+
+fn quota_via(
+    via: &shell::Via,
+    name: &str,
+    launch: &Launch,
+    wait: Duration,
+) -> Result<Value, String> {
+    let turn = Turn::quota(name, &launch.dir);
+    let turn = run_turn(via, name, launch, turn, wait, crate::usage::unavailable)?;
+    match turn.outcome() {
+        Some(Ok(said)) => serde_json::from_str(said).map_err(|_| crate::usage::unavailable()),
+        Some(Err(error)) => Err(error.clone()),
+        None => Err(crate::usage::unavailable()),
     }
 }
 
@@ -2150,6 +2221,43 @@ mod tests {
         );
         assert_eq!(sent(&mut turn)[0]["method"], "session/prompt");
         assert_eq!(found(&turn)[1].2, ["minimal", "ultra"]);
+    }
+
+    #[test]
+    fn the_quota_is_asked_in_a_new_session_without_a_prompt() {
+        let asked = || {
+            let mut turn = Turn::quota("k3vn8rtc", &cwd());
+            turn.opening();
+            turn.line(&reply(0, json!({"protocolVersion": 1})));
+            assert_eq!(sent(&mut turn)[0]["method"], "session/new");
+            turn.line(&reply(1, json!({"sessionId": "h3nd8wzr"})));
+            let ask = sent(&mut turn);
+            assert_eq!(ask.len(), 1);
+            assert_eq!(ask[0]["method"], "quota/status");
+            assert_eq!(ask[0]["params"], json!({}));
+            turn
+        };
+        let mut turn = asked();
+        turn.line(&reply(2, json!({"pools": []})));
+        assert_eq!(turn.outcome(), Some(&Ok(json!({"pools": []}).to_string())));
+        let mut older = asked();
+        older.line(&failed(2, METHOD_NOT_FOUND, "Method not found"));
+        assert!(matches!(older.outcome(), Some(Err(_))));
+    }
+
+    #[test]
+    fn a_pushed_quota_is_kept_and_leaves_the_reply_alone() {
+        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
+        started(&mut turn);
+        sent(&mut turn);
+        turn.line(
+            &json!({"jsonrpc": "2.0", "method": "quota/status_update", "params": {"pools": []}})
+                .to_string(),
+        );
+        assert!(sent(&mut turn).is_empty());
+        assert!(turn.outcome().is_none());
+        assert_eq!(turn.take_quota(), Some(json!({"pools": []})));
+        assert_eq!(turn.take_quota(), None);
     }
 
     #[test]

@@ -175,12 +175,14 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
 
     private var turn = 0
 
+    var recall = ""
+
     private suspend fun read() {
         val turn = turn
         if (id.isEmpty() && !fresh && routine.isEmpty() && thread == null) {
-            val last = m.read(screen("chats", "q" to "")).rows("rows").firstOrNull { it.obj("bot").text("id") == bot }
+            val mine = m.read(screen("chats", "q" to "")).rows("rows").filter { it.obj("bot").text("id") == bot }
             if (turn != this.turn) return
-            id = last?.text("id").orEmpty()
+            id = (mine.firstOrNull { it.text("id") == recall } ?: mine.firstOrNull())?.text("id").orEmpty()
         }
         val next = m.read(ask(), form)
         if (turn != this.turn) return
@@ -688,7 +690,10 @@ fun Mobile.talk(bot: String, window: Window = this.window, chat: String = "", fr
     val wanted = chat.ifEmpty { kept?.id.orEmpty() }
     val found = if (fresh || kept != null && wanted.isEmpty()) null else left(own, wanted)
     if (kept != null && found == null) return kept
-    return (found ?: Talk(this, own)).also { talks[key] = it }
+    val made = found ?: Talk(this, own)
+    if (found == null && !fresh) made.recall = window.chats[own].orEmpty()
+    talks[key] = made
+    return made
 }
 
 private fun Mobile.left(bot: String, chat: String): Talk? {

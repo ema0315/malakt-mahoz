@@ -153,7 +153,7 @@ private struct BotRoom: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bot-page")
         .task(id: "\(ObjectIdentifier(talk)).\(m.stamp)") {
-            if !place.chat.isEmpty && talk.id.isEmpty && talk.form == nil { talk.open(place.chat) } else { talk.load() }
+            if !place.chat.isEmpty && talk.recall.isEmpty && talk.id.isEmpty && talk.form == nil { talk.open(place.chat) } else { talk.load() }
         }
     }
 }

@@ -1027,6 +1027,9 @@ private let earlierKeys: [String: String] = [
     }
 
     private func storeWindows() {
+        for one in windows {
+            for (key, talk) in talks where key == "\(one.key).\(talk.bot)" && !talk.id.isEmpty { one.chats[talk.bot] = talk.id }
+        }
         let keys = windows.map(\.key)
         let groups = strip.groups.map { group in group.with(["tabs": group.strings("tabs").compactMap { keys.firstIndex(of: $0) }.map(String.init)]) }
         prefs.set(line(["active": active, "windows": windows.map { $0.record() }, "groups": groups] as Record), forKey: "windows.\(profile)")

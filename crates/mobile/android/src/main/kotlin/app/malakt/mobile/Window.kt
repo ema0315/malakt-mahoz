@@ -37,6 +37,7 @@ class Window(place: Place = Place()) {
     val title get() = titles[place].orEmpty()
     var name by mutableStateOf("")
     private var seen = ""
+    val chats = mutableMapOf<String, String>()
     val lists = mutableStateMapOf<String, JSONObject>()
     val picked = mutableStateListOf<String>()
     val folded = mutableStateListOf<String>()
@@ -126,7 +127,7 @@ class Window(place: Place = Place()) {
 
     fun record() = json(
         "name" to name, "place" to place.json(), "task" to task,
-        "back" to back.map { it.json() }, "ahead" to ahead.map { it.json() }, "lists" to lists.toMap(),
+        "back" to back.map { it.json() }, "ahead" to ahead.map { it.json() }, "lists" to lists.toMap(), "chats" to chats.toMap(),
     )
 
     private fun earlier(record: JSONObject) = apply {
@@ -159,8 +160,10 @@ class Window(place: Place = Place()) {
         ahead = record.rows("ahead").map { it.place() }
         val saved = record.obj("lists")
         for (scope in saved.keys()) lists[scope] = saved.getJSONObject(scope)
+        val kept = record.obj("chats")
+        for (bot in kept.keys()) chats[bot] = kept.getString(bot)
         if (place.tabbed) terminal.turn(place.kind)
     }
 
-    fun copied() = Window().restore(JSONObject(record().toString()))
+    fun copied() = Window().restore(JSONObject(record().toString())).also { it.chats.clear() }
 }
