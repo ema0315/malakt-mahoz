@@ -4254,12 +4254,12 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
         let first = inbox.recv_timeout(wait).ok();
         app.beat(&view::now());
         let lapsed = app.lapse(Instant::now());
-        if first.is_none() {
-            let due = ticked.elapsed()
-                >= match app.busy() {
-                    true => BUSY_TICK,
-                    false => IDLE_TICK,
-                };
+        let due = ticked.elapsed()
+            >= match app.busy() {
+                true => BUSY_TICK,
+                false => IDLE_TICK,
+            };
+        if first.is_none() || due {
             if due {
                 app.tick += 1;
                 ticked = Instant::now();
@@ -4268,7 +4268,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
             let changed = changed || home::held(&app.db) != app.app_open;
             if changed || due && (app.locked || app.tick.is_multiple_of(30)) {
                 app.note(Ok(()));
-            } else if !app.busy() && !lapsed {
+            } else if first.is_none() && !app.busy() && !lapsed {
                 continue;
             }
         }
