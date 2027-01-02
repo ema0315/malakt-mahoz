@@ -5848,6 +5848,52 @@ every_shell_place!(
     a_page_is_translated_from_its_menus_here
 );
 
+fn the_bot_is_asked_to_translate_the_page_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    const PAGE: &str = "https://ij8nrifm.example/a";
+    let main = start_for(cx, spot);
+    let mut owner = cx.clone();
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&main);
+    add_tab(cx, window, "ブラウザ");
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(cx, window, "ij8nrifm.example/a", "enter");
+    world.send(
+        tab,
+        Event::Load {
+            done: true,
+            url: PAGE.into(),
+        },
+    );
+    ui(cx, window, |_, _| {});
+    ui(cx, window, |window, cx| {
+        window.click_with_options(
+            ("browser-tab", tab as usize),
+            ClickOptions::new().with_button(MouseButton::Right),
+            cx,
+        )
+    });
+    pick(cx, window, "botで翻訳");
+    let asked = || {
+        let sent = main.sent.lock().unwrap();
+        let wanted = format!("{PAGE} を日本語に翻訳して");
+        sent.iter().any(|body| body.to_string().contains(&wanted))
+    };
+    for _ in 0..200 {
+        pump(&mut owner, cx);
+        if asked() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(asked());
+}
+every_shell_place!(
+    every_shell_place_asks_the_bot_to_translate,
+    the_bot_is_asked_to_translate_the_page_here
+);
+
 fn task_with_url(cx: &mut TestAppContext, title: &str, url: &str) -> String {
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| {

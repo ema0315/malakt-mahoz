@@ -572,15 +572,17 @@ private struct FindBar: View {
 
 @MainActor extension Browsing {
     func pageMenu(_ m: Mobile, _ rect: CGRect) {
-        guard page != nil else { return }
+        guard let page = page?.absoluteString else { return }
         m.run { [self, m] in
             let translate = try await translateChoice(m)
-            m.layers.menu(rect, pageChoices(m, translate), .topRight)
+            let menu = try await m.send(native("page_menu", ["url": page]))
+            let ask = Choice(tr("botで翻訳"), "bot") { m.askBot(menu.text("ask")) }
+            m.layers.menu(rect, pageChoices(m, [translate, ask].compactMap { $0 }), .topRight)
         }
     }
 
-    private func pageChoices(_ m: Mobile, _ translate: Choice?) -> [Choice] {
-        [Choice(tr("ページ内を検索"), "search") { self.finding = true }] + [translate].compactMap { $0 } + [
+    private func pageChoices(_ m: Mobile, _ translations: [Choice]) -> [Choice] {
+        [Choice(tr("ページ内を検索"), "search") { self.finding = true }] + translations + [
             Choice(tr("印刷"), "printer") { self.print() },
             Choice(tr("URL をコピー"), "copy") { m.copy(self.page?.absoluteString ?? "") },
             Choice(tr("保存"), "file-down") { self.hold(self.page) },

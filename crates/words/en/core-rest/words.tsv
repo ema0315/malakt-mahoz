@@ -251,3 +251,5 @@ operation か command のどちらか一方を指定してください	Give eith
 自動の範囲	Automatic scope
 コマンドの先頭	Start of the command
 AI 許可 確認 拒否 コマンド 権限	AI allow ask deny command permission
+botで翻訳	Translate with bot
+{url} を{language}に翻訳して	Translate {url} into {language}

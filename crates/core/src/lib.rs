@@ -15,6 +15,7 @@ pub mod attachment;
 pub mod attachmentlink;
 pub mod autonomy;
 pub mod backdrop;
+pub mod bot_translate;
 pub mod botcall;
 pub mod bots;
 pub mod bubbles;

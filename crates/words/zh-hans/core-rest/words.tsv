@@ -251,3 +251,5 @@ operation か command のどちらか一方を指定してください	请指定
 自動の範囲	自动执行范围
 コマンドの先頭	命令开头
 AI 許可 確認 拒否 コマンド 権限	AI 允许 确认 拒绝 命令 权限
+botで翻訳	用 bot 翻译
+{url} を{language}に翻訳して	把 {url} 翻译成{language}
