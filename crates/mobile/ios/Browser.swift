@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
+// https://support.google.com/websearch/answer/3284611
 private let search = "https://www.google.com/search?q="
 
 func webURL(_ text: String) -> URL? {

@@ -57,6 +57,7 @@ fun passkeys(context: Context) = WebViewFeature.isFeatureSupported(WebViewFeatur
 private fun PackageManager.services(intent: Intent) =
     if (Build.VERSION.SDK_INT >= 33) queryIntentServices(intent, PackageManager.ResolveInfoFlags.of(0)) else queryIntentServices(intent, 0)
 
+// https://support.google.com/websearch/answer/3284611
 private const val SEARCH = "https://www.google.com/search?q="
 
 fun webURL(text: String): Uri? =
