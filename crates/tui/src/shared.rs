@@ -160,17 +160,19 @@ fn entry(row: &Value) -> Setting {
     }
 }
 
-fn each_of(found: Setting) -> Vec<Setting> {
+fn each_of(found: Setting, off: &[String]) -> Vec<Setting> {
     let held: Vec<&str> = found.value.split(',').filter(|v| !v.is_empty()).collect();
     let rows = found.choices.iter().map(|(id, name)| {
-        let on = held.contains(&id.as_str());
+        let kept = held.contains(&id.as_str());
+        let covered = off.contains(id);
         let mut other: Vec<&str> = held.iter().copied().filter(|v| v != id).collect();
-        if !on {
+        if !kept {
             other.push(id);
         }
-        let (word, turned) = match on {
-            true => (say!("オン"), say!("オフ")),
-            false => (say!("オフ"), say!("オン")),
+        let (word, turned) = match (kept, covered) {
+            (true, false) => (say!("オン"), say!("オフ")),
+            (true, true) => (say!("オフ"), say!("オフ")),
+            (false, _) => (say!("オフ"), say!("オン")),
         };
         let other = other.join(",");
         Setting {
@@ -307,7 +309,12 @@ pub fn entries(
                 found.value = store.setting(AUTO_UPDATE)?.unwrap_or_default();
             }
             if seen["multi"] == true {
-                all.extend(each_of(found));
+                let off: Vec<String> = list(&seen["choices"])
+                    .iter()
+                    .filter(|c| c["on"] == false)
+                    .map(|c| text(&c["id"]))
+                    .collect();
+                all.extend(each_of(found, &off));
                 continue;
             }
             all.push(found);
@@ -439,6 +446,18 @@ mod tests {
         assert!(!s.done_notices().unwrap().enabled);
         let kept = malakt_core::lock::locked_notices(&s).unwrap();
         assert_ne!(kept, Default::default());
+    }
+
+    #[test]
+    fn a_workspace_under_a_muted_one_is_shown_as_off() {
+        let mut s = Store::open_in_memory().unwrap();
+        let above = s.create_workspace(None, "q7xk2mvp").unwrap().id;
+        let below = s.create_workspace(Some(&above), "w3hn9tzc").unwrap().id;
+        let mut notices = s.done_notices().unwrap();
+        notices.muted_workspaces = vec![above];
+        s.set_done_notices(&notices).unwrap();
+        let row = named(&mut s, &format!("DoneWorkspaces.{below}"));
+        assert_eq!(row.shown(), "オフ");
     }
 
     #[test]

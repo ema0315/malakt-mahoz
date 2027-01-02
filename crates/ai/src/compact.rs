@@ -8,7 +8,7 @@ use serde_json::Value;
 pub use crate::context::{known_window, meter_text, short_count, tokens_of, ContextSize, Part};
 use crate::files::{FilePart, Kind};
 use crate::toolbox::DELEGATE;
-use crate::wire::{strip_thinking, ToolCall, ToolDef, Turn};
+use crate::wire::{from_app, strip_thinking, ToolCall, ToolDef, Turn};
 
 mod memo;
 mod places;
@@ -301,13 +301,13 @@ fn digest_of(turns: &[Turn], found: &[(usize, usize, String)], room: u64, skills
     out
 }
 
+fn asked(turn: &Turn) -> bool {
+    matches!(turn, Turn::User(text) if !from_app(text))
+}
+
 fn digest(turns: &[Turn], room: u64, skills: u64, current: bool) -> String {
     let mut out = digest_of(turns, &topics(turns), room, skills);
-    if let Some(ix) = turns
-        .iter()
-        .rposition(|t| matches!(t, Turn::User(_)))
-        .filter(|_| current)
-    {
+    if let Some(ix) = turns.iter().rposition(asked).filter(|_| current) {
         if let Turn::User(text) = &turns[ix] {
             out.push_str(&format!(
                 "\n\n今の依頼（n{ix}）:\n{}",
@@ -464,6 +464,10 @@ fn join_users(turns: Vec<Turn>) -> Vec<Turn> {
 }
 
 pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
+    fit_past(turns, room, 0)
+}
+
+fn fit_past(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
     let sizes: Vec<u64> = turns.iter().map(turn_tokens).collect();
     let total: u64 = sizes.iter().sum();
     if total <= room {
@@ -497,6 +501,7 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
         true => keep.min(current),
         false => keep,
     };
+    let keep = keep.max(squeezed);
     let elided: Vec<Turn> = turns[..keep].iter().map(aged).collect();
     let mut elided_cum = vec![0u64];
     for turn in &elided {
@@ -517,18 +522,19 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
         };
         let back: u64 = related
             .iter()
-            .filter(|range| range.end <= from)
+            .filter(|range| range.start >= squeezed && range.end <= from)
             .map(|range| elided_cum[range.end] - elided_cum[range.start])
             .sum();
         elided_cum[keep] - elided_cum[from] + tail + summary + back <= room
     };
     let from = std::iter::once(0)
         .chain(marks.iter().copied().filter(|&m| m <= keep))
+        .map(|m| m.max(squeezed))
         .find(|&m| fits(m))
         .unwrap_or(keep);
     let mut out: Vec<Turn> = Vec::new();
     if from > 0 {
-        let current = !turns[from..].iter().any(|t| matches!(t, Turn::User(_)));
+        let current = !turns[from..].iter().any(asked);
         out.push(Turn::User(digest(
             &turns[..from],
             summary_room,
@@ -536,7 +542,8 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
             current,
         )));
     }
-    for range in related.into_iter().filter(|range| range.end <= from) {
+    let back = |range: &std::ops::Range<usize>| range.start >= squeezed && range.end <= from;
+    for range in related.into_iter().filter(back) {
         out.extend_from_slice(&elided[range]);
     }
     out.extend(elided[from..].iter().cloned());
@@ -550,7 +557,7 @@ pub fn squeeze_point(turns: &[Turn]) -> usize {
     (1..turns.len())
         .rev()
         .find(|&ix| {
-            starts_message(turns, ix) && matches!(turns[ix], Turn::User(_) | Turn::Files(_))
+            starts_message(turns, ix) && (asked(&turns[ix]) || matches!(turns[ix], Turn::Files(_)))
         })
         .unwrap_or(0)
 }
@@ -815,7 +822,7 @@ fn newest(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
         return fit(turns, room);
     }
     if head.as_deref().map_or(0, tokens_of) + turns_tokens(&tail) > room {
-        let mut fitted = Cow::Owned(fit(turns, room)?);
+        let mut fitted = Cow::Owned(fit_past(turns, room, squeezed)?);
         terminal::shorten(&mut fitted);
         return Some(fitted.into_owned());
     }
@@ -1690,6 +1697,49 @@ mod tests {
         let again = fit_from(&later, room, point).unwrap();
         assert_eq!(again[0], sent[0]);
         assert_eq!(again.len(), 3);
+    }
+
+    #[test]
+    fn what_was_squeezed_stays_out_when_the_rest_outgrows_the_room() {
+        let mut turns = talk(6);
+        let point = turns.len();
+        let said = || Turn::Assistant {
+            text: "名前はまだ無い。".into(),
+            calls: Vec::new(),
+            raw: None,
+        };
+        turns.push(Turn::User("w2hd5qpe".into()));
+        turns.push(Turn::Assistant {
+            text: String::new(),
+            calls: vec![call("k3", "get_artifact", json!({"id": "y9fz3wqd"}))],
+            raw: None,
+        });
+        turns.push(Turn::Tool {
+            id: "k3".into(),
+            name: "get_artifact".into(),
+            output: long(20_000),
+            is_error: false,
+        });
+        turns.extend([said(), Turn::User("k3vn8rtc".into()), said()]);
+        turns.extend([Turn::User("zr4n8wdc".into()), said()]);
+        let sent = shortened(&turns, 30_000, point).unwrap();
+        assert!(turns_tokens(&sent) <= 30_000);
+        let old = |t: &Turn| matches!(t, Turn::Tool { id, .. } if id == "c0");
+        assert!(!sent.iter().any(old));
+    }
+
+    #[test]
+    fn a_note_of_the_app_is_not_taken_for_the_request() {
+        let mut turns = talk(2);
+        turns.push(Turn::User("w2hd5qpe".into()));
+        let point = turns.len() - 1;
+        turns.push(Turn::Assistant {
+            text: "名前はまだ無い。".into(),
+            calls: Vec::new(),
+            raw: None,
+        });
+        turns.push(Turn::User(crate::wire::CONTINUE.into()));
+        assert_eq!(squeeze_point(&turns), point);
     }
 
     #[test]

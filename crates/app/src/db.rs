@@ -104,17 +104,13 @@ impl crate::ipc::Shared for Db {
                 }
             }
             Cmd::Input { at } => self.last_input = self.last_input.max(at),
-            Cmd::Changed => {
-                if self.changed_outside() {
-                    cx.notify();
-                }
-            }
+            Cmd::Changed => self.follow_change(cx),
         }
     }
 
     fn take_event(&mut self, event: serde_json::Value, cx: &mut Context<Self>) {
-        if event.get("changed").is_some() && self.changed_outside() {
-            cx.notify();
+        if event.get("changed").is_some() {
+            self.follow_change(cx);
         }
     }
 }
@@ -309,6 +305,13 @@ impl Db {
         unsent(&self.store).unwrap_or_default()
     }
 
+    fn follow_change(&mut self, cx: &mut Context<Self>) {
+        if self.changed_outside() {
+            cx.notify();
+            cx.defer(after_outside);
+        }
+    }
+
     pub fn changed_outside(&mut self) -> bool {
         let version = self.store.data_version().unwrap_or(self.data_version);
         let changed = std::mem::replace(&mut self.data_version, version) != version;
@@ -396,6 +399,9 @@ pub fn init(mut store: Store, cx: &mut App) {
         let mut db = Db::new(store, unlocked);
         db.remote = remote;
         db.last_input = resumed.unwrap_or(db.last_input);
+        if !unlocked {
+            db.marked = Some(false);
+        }
         db.sync_open_mark(unix_now());
         db
     });
@@ -517,6 +523,11 @@ pub fn watch_keys(cx: &mut App) {
     cx.intercept_keystrokes(|_, _, cx| note_input(cx)).detach();
 }
 
+fn after_outside(cx: &mut App) {
+    crate::pr_times::nudge(cx);
+    crate::on_top::answer_asks(cx);
+}
+
 fn follow_outside(now: i64, cx: &mut App) {
     match shared(cx).update(cx, |db, _| db.turned_outside(now)) {
         Some(true) => unlock(cx),
@@ -616,8 +627,7 @@ pub fn watch(cx: &mut App) {
                     outside
                 });
                 if outside {
-                    crate::pr_times::nudge(cx);
-                    crate::on_top::answer_asks(cx);
+                    after_outside(cx);
                 }
                 crate::pr_times::tick(cx);
                 crate::profile_menu::tick(cx);

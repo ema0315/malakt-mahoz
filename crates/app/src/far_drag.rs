@@ -260,12 +260,19 @@ pub fn begin(cx: &mut App) {
     }
 }
 
+fn open_bounds(handle: AnyWindowHandle, cx: &mut App) -> Option<Bounds<Pixels>> {
+    let bounds = handle.update(cx, |_, window, _| {
+        (!crate::is_minimized(window)).then(|| window.bounds())
+    });
+    bounds.ok().flatten()
+}
+
 fn answer(to: u64, cx: &mut App) {
     let me = ipc::here(cx);
     let mut places = Vec::new();
     for handle in cx.windows() {
         let id = handle.window_id().as_u64();
-        let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) else {
+        let Some(bounds) = open_bounds(handle, cx) else {
             continue;
         };
         places.push(Place {
@@ -311,7 +318,7 @@ pub fn remote_at(screen: Point<Pixels>, own: &Window, cx: &mut App) -> Option<Wi
         if Some(handle) == ghost || handle == own {
             continue;
         }
-        let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) else {
+        let Some(bounds) = open_bounds(handle, cx) else {
             continue;
         };
         if !bounds.contains(&screen) {
