@@ -19,7 +19,6 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::page_files::{self, Clip};
 use malakt_ai::wire::ToolCall;
-use malakt_link::cookies::Cookie;
 use serde_json::{json, Value};
 
 use crate::feel;
@@ -305,15 +304,6 @@ pub trait Engine {
     fn read(&self, done: Box<dyn Fn(String) + Send + 'static>) -> Result<(), String>;
     fn eval(&self, script: &str, done: Box<dyn Fn(String) + Send + 'static>) -> Result<(), String>;
     fn clear_data(&self) -> Result<(), String>;
-    fn cookies(&self) -> Result<Vec<Cookie>, String> {
-        Err(say!("このアプリではブラウザを使えません").to_owned())
-    }
-    fn set_cookie(&self, _: &Cookie) -> Result<(), String> {
-        Err(say!("このアプリではブラウザを使えません").to_owned())
-    }
-    fn delete_cookie(&self, _: &Cookie) -> Result<(), String> {
-        Err(say!("このアプリではブラウザを使えません").to_owned())
-    }
     fn snapshot(&self, done: Shot) -> Result<(), String>;
     fn zoom(&self, factor: f64) -> Result<(), String>;
     fn print_title(&self, done: Box<dyn Fn(String) + Send + 'static>) -> Result<(), String>;
@@ -7021,45 +7011,6 @@ pub fn ai_place(cx: &App) -> Option<String> {
         page.title.as_deref().unwrap_or(""),
         page.url
     ))
-}
-
-thread_local! {
-    static COOKIE_PAGE: std::cell::RefCell<Option<(String, std::rc::Rc<dyn Engine>)>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-pub(crate) async fn cookie_engine(cx: &mut AsyncApp) -> Result<Rc<dyn Engine>, String> {
-    let profile = crate::profiles::current_id();
-    let kept = COOKIE_PAGE.with_borrow(|kept| {
-        kept.as_ref()
-            .filter(|(of, _)| *of == profile)
-            .map(|(_, engine)| engine.clone())
-    });
-    if let Some(engine) = kept {
-        return Ok(engine);
-    }
-    let build = cx.update(|cx| {
-        let none = || say!("このアプリではブラウザを使えません").to_owned();
-        let make = cx.try_global::<Factory>().ok_or_else(none)?.0.clone();
-        let window = cx.windows().into_iter().next().ok_or_else(none)?;
-        let events = crate::term::shared(cx).read(cx).page_events.clone();
-        window
-            .update(cx, |_, window, _| {
-                make(
-                    window,
-                    Setup {
-                        id: u64::MAX,
-                        url: "about:blank".into(),
-                        bounds: Bounds::default(),
-                        events,
-                    },
-                )
-            })
-            .map_err(|e| e.to_string())?
-    })?;
-    let engine = build()?;
-    COOKIE_PAGE.with_borrow_mut(|kept| *kept = Some((profile, engine.clone())));
-    Ok(engine)
 }
 
 pub fn profile_dir() -> PathBuf {

@@ -66,7 +66,6 @@ enum Passkeys {
     lazy var web: WKWebView = {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = Cookies.store(Mobile.shared.profile)
-        Cookies.shared.watch(configuration.websiteDataStore)
         let made = WKWebView(frame: .zero, configuration: configuration)
         built = true
         hidePasskeys(made.configuration.userContentController)
@@ -159,15 +158,7 @@ enum Passkeys {
         fault = ""
         offer = nil
         asked = url
-        guard Mobile.shared.mirrored else {
-            web.load(URLRequest(url: url))
-            return
-        }
-        _ = web
-        Task {
-            await Cookies.shared.sync()
-            if asked == url { web.load(URLRequest(url: url)) }
-        }
+        web.load(URLRequest(url: url))
     }
 
     func again() {

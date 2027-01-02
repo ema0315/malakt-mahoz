@@ -17,7 +17,6 @@ import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -132,11 +131,6 @@ class Browsing(app: Context) {
         if (passkeys(app)) WebSettingsCompat.setWebAuthenticationSupport(settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER)
         else if (HEARS) WebViewCompat.addDocumentStartJavaScript(this, "delete window.PublicKeyCredential", setOf("*"))
         webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                Cookies.saw(profile, request.url)
-                return null
-            }
-
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (webURL(request.url.toString()) == null) return request.isForMainFrame || request.url.scheme != "about"
                 if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) tell(request.url.toString())
@@ -151,13 +145,11 @@ class Browsing(app: Context) {
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, again: Boolean) {
                 read(url)
-                Cookies.soon()
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 loading = false
                 read(url)
-                Cookies.soon()
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -226,7 +218,7 @@ class Browsing(app: Context) {
         offer = null
         asked = url
         loading = true
-        Cookies.first { if (asked == url) web.loadUrl(url) }
+        web.loadUrl(url)
     }
 
     fun again() {

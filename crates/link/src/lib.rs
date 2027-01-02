@@ -1,6 +1,5 @@
 mod channel;
 mod code;
-pub mod cookies;
 mod guest;
 #[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
 pub mod host;
