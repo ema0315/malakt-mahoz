@@ -13169,6 +13169,15 @@ impl Session {
             };
             return Ok(done.map_err(ToolError::Failed));
         }
+        if name == crate::browser::TOOL && crate::browser::acts(&call.args) {
+            return match crate::browser::act_page(&call.args, cx).await {
+                Ok(done) => {
+                    Self::note_page(this, call, &done, cx)?;
+                    Ok(Ok(done))
+                }
+                Err(e) => failed(e),
+            };
+        }
         if name == crate::browser::READ_TOOL {
             return match crate::browser::read_page(&call.args, cx).await {
                 Ok(text) => {

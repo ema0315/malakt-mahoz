@@ -146,6 +146,9 @@ impl Engine for FakeEngine {
             let answer =
                 serde_json::json!({"html": "<p>q7xk2mvp</p>\n", "wants": [], "mark": "h3"});
             done(serde_json::to_string(&answer.to_string()).unwrap());
+        } else if script.contains("scrollBy") || script.contains("el.click()") {
+            self.0.calls.borrow_mut().push(format!("eval {script}"));
+            done(serde_json::to_string("true").unwrap());
         } else if script == browser::BUSY_CHECK {
             done(serde_json::to_string(&*self.0.busy.borrow()).unwrap());
         } else if script.contains("__malaktWebMcp.ready") {
@@ -1232,6 +1235,32 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
     );
     say(cx, window, &pane, "してい");
     assert!(terms(cx, |t| t.pages.is_empty()));
+}
+
+#[gpui_kit::test]
+fn the_bot_presses_a_link_or_button_of_a_page_and_scrolls_it(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = start_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
+    for (args, sent, answer) in [
+        (
+            json!({"action": "click", "control": 3, "tab": tab}),
+            "[3 - 1]",
+            json!({"tab": tab}),
+        ),
+        (
+            json!({"action": "scroll", "direction": "up", "tab": tab}),
+            "top: -1 * ",
+            json!({"tab": tab, "moved": true}),
+        ),
+    ] {
+        world.call("browser", args, "という考も");
+        say(cx, window, &pane, "名前はまだ無いどこで");
+        let (result, failed) = world.last_result();
+        assert!(!failed, "{result}");
+        assert_eq!(serde_json::from_str::<Value>(&result).unwrap(), answer);
+        let calls = world.fake(tab).calls.borrow().clone();
+        assert!(calls.iter().any(|call| call.contains(sent)), "{calls:?}");
+    }
 }
 
 #[gpui_kit::test]

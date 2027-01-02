@@ -261,13 +261,20 @@ fn find_script(text: &str, backwards: bool, again: bool) -> String {
     format!("(() => {{ {restart} return window.find({text}, false, {backwards}, true, false, false, false); }})()")
 }
 
-const READ_SCRIPT: &str = r#"(() => JSON.stringify({
-  url: location.href,
-  title: document.title,
-  selection: String(window.getSelection ? window.getSelection() : ""),
-  text: document.body ? document.body.innerText : "",
-  tools: window.__malaktWebMcp ? window.__malaktWebMcp.list() : []
-}))()"#;
+const READ_SCRIPT: &str = r#"(() => {
+  const name = (el) => (el.innerText || el.value || el.getAttribute("aria-label") || el.title || el.querySelector("img[alt]")?.alt || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden" && name(el);
+  const found = [...document.querySelectorAll('a[href], button, summary, input[type="button"], input[type="submit"], [role="button"], [role="link"]')].filter(shown);
+  window.__malaktControls = found;
+  return JSON.stringify({
+    url: location.href,
+    title: document.title,
+    selection: String(window.getSelection ? window.getSelection() : ""),
+    text: document.body ? document.body.innerText : "",
+    controls: found.map((el, i) => ({ control: i + 1, kind: el.matches('a[href], [role="link"]') ? "link" : "button", text: name(el) })),
+    tools: window.__malaktWebMcp ? window.__malaktWebMcp.list() : []
+  });
+})()"#;
 
 const PRINT_TITLE_SCRIPT: &str = r#"(() => {
   const tell = (name) => { try { window.dispatchEvent(new Event(name)); } catch (_) {} };

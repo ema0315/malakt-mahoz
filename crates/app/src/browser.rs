@@ -6263,6 +6263,70 @@ pub async fn read_page(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<Stri
     }
 }
 
+const SCROLL_SCRIPT: &str = r#"(() => {
+  const moves = (el) => el.scrollHeight > el.clientHeight + 1 && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY);
+  const page = document.scrollingElement || document.documentElement;
+  let box = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  while (box && box !== document.body && box !== page && !moves(box)) box = box.parentElement;
+  if (!box || box === document.body || box === page) {
+    const size = (el) => el.clientWidth * el.clientHeight;
+    box = page.scrollHeight > page.clientHeight + 1 ? page : [...document.querySelectorAll("*")].filter(moves).sort((a, b) => size(b) - size(a))[0] || page;
+  }
+  const before = box.scrollTop;
+  box.scrollBy({ top: __WAY__ * box.clientHeight * 0.9, behavior: "instant" });
+  return JSON.stringify(box.scrollTop !== before);
+})()"#;
+
+fn click_script(control: u64) -> String {
+    format!(
+        r#"(() => {{
+  const el = (window.__malaktControls || [])[{control} - 1];
+  if (!el || !el.isConnected) return "false";
+  el.scrollIntoView({{ block: "center", behavior: "instant" }});
+  el.click();
+  return "true";
+}})()"#
+    )
+}
+
+pub fn acts(args: &Value) -> bool {
+    matches!(
+        args.get("action").and_then(Value::as_str),
+        Some("click" | "scroll")
+    )
+}
+
+pub async fn act_page(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<String, String> {
+    let click = args.get("action").and_then(Value::as_str) == Some("click");
+    let script = if click {
+        let control = args
+            .get("control")
+            .and_then(Value::as_u64)
+            .filter(|control| *control > 0)
+            .ok_or_else(|| {
+                "control に read_browser の controls の番号を渡してください".to_owned()
+            })?;
+        click_script(control)
+    } else {
+        let way = match args.get("direction").and_then(Value::as_str) {
+            Some("up") => "-1",
+            Some("down") => "1",
+            _ => return Err("direction に up か down を渡してください".into()),
+        };
+        SCROLL_SCRIPT.replace("__WAY__", way)
+    };
+    let (id, engine, _) = page_engine(args, cx).await?;
+    let done = page_answer(&engine, &script, cx).await? == Value::Bool(true);
+    match (click, done) {
+        (true, false) => Err(
+            "その番号のリンクやボタンはページにありません。read_browser で読み直してください"
+                .into(),
+        ),
+        (true, true) => Ok(json!({"tab": id}).to_string()),
+        (false, moved) => Ok(json!({"tab": id, "moved": moved}).to_string()),
+    }
+}
+
 pub async fn shoot_page(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<Vec<u8>, String> {
     let (_, engine, _) = page_engine(args, cx).await?;
     let (tx, rx) = async_channel::bounded(1);
@@ -6987,12 +7051,14 @@ pub fn page_text(id: u64, raw: &str, loading: bool, max: usize) -> String {
     let total = text.chars().count();
     let clipped: String = text.chars().take(max).collect();
     page.insert("text".into(), json!(clipped));
-    if page
-        .get("tools")
-        .and_then(Value::as_array)
-        .is_some_and(Vec::is_empty)
-    {
-        page.remove("tools");
+    for list in ["controls", "tools"] {
+        if page
+            .get(list)
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
+            page.remove(list);
+        }
     }
     page.insert("tab".into(), json!(id));
     page.insert("loading".into(), json!(loading));

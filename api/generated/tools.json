@@ -4212,7 +4212,7 @@
     {
       "name": "browser",
       "group": "app",
-      "description": "シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開き、同じ場所のタブがあればそれを返す。open はユーザーの見ているタブとキーの入力先を変えず、シェルの場所も開かない。list は開いているタブの一覧。show は tab をユーザーに見せるときだけ使う。ほかの操作と read_browser、call_page_tool は、バックグラウンドのタブのまま使える。同じページで操作をやり直すときは、open をせずに開いてあるタブの番号を渡す。navigate は tab で url を開く。back、forward、reload。close は tab を閉じ、ユーザーに閉じるように頼まれたときに使う。finish は用事の済んだ tabs をまとめて閉じる。ユーザーが今見ているタブ、入力の途中のページ、音や動画を再生中のタブ、ほかの bot が使っているタブは残し、理由を kept に返す。list の group_name はタブグループ、bot はそのタブを最後に開いた・使った bot（ないものはユーザーだけが使ったタブ）、shown はユーザーが今見ているタブ。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。open には目的の名前の group を渡す。開いたタブをその名前のタブグループに入れ、なければ作る。同じ目的のグループがあれば、その名前を渡す。すでにグループにあるタブは移さない。open の返事の groups は今あるグループの名前。タブグループの一覧、閉じる、解除は tab_groups でする。",
+      "description": "シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開き、同じ場所のタブがあればそれを返す。open はユーザーの見ているタブとキーの入力先を変えず、シェルの場所も開かない。list は開いているタブの一覧。show は tab をユーザーに見せるときだけ使う。ほかの操作と read_browser、call_page_tool は、バックグラウンドのタブのまま使える。同じページで操作をやり直すときは、open をせずに開いてあるタブの番号を渡す。navigate は tab で url を開く。back、forward、reload。close は tab を閉じ、ユーザーに閉じるように頼まれたときに使う。finish は用事の済んだ tabs をまとめて閉じる。ユーザーが今見ているタブ、入力の途中のページ、音や動画を再生中のタブ、ほかの bot が使っているタブは残し、理由を kept に返す。list の group_name はタブグループ、bot はそのタブを最後に開いた・使った bot（ないものはユーザーだけが使ったタブ）、shown はユーザーが今見ているタブ。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。click は read_browser の controls の番号 control のリンクかボタンを押す。scroll は direction へ 1 画面分スクロールする。click と scroll のあとは read_browser で読み直す。CLI で読めないリンクは open して読み、続きがリンクやボタンの先にあれば click する。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。open には目的の名前の group を渡す。開いたタブをその名前のタブグループに入れ、なければ作る。同じ目的のグループがあれば、その名前を渡す。すでにグループにあるタブは移さない。open の返事の groups は今あるグループの名前。タブグループの一覧、閉じる、解除は tab_groups でする。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -4231,7 +4231,9 @@
               "open_external",
               "zoom_in",
               "zoom_out",
-              "zoom_reset"
+              "zoom_reset",
+              "click",
+              "scroll"
             ]
           },
           "url": {
@@ -4249,6 +4251,18 @@
               "type": "integer"
             },
             "description": "finish で閉じる、用事の済んだブラウザのタブの番号"
+          },
+          "control": {
+            "type": "integer",
+            "description": "click で押す、read_browser の controls の番号"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down"
+            ],
+            "description": "scroll の向き"
           }
         },
         "required": [
@@ -4314,7 +4328,7 @@
     {
       "name": "read_browser",
       "group": "app",
-      "description": "アプリ内ブラウザのページの url、title、ユーザーが選んでいる文字の selection、本文の text を読む。tab を省くと、ユーザーが見ているタブ。browser の open で開いたタブは、open が返した tab を渡して読む。ログインが要るページも、ユーザーのログインのまま読める。ページが WebMCP で公開するツールがあれば、name、description、inputSchema、annotations を tools に返す。そのツールは call_page_tool で呼ぶ。",
+      "description": "アプリ内ブラウザのページの url、title、ユーザーが選んでいる文字の selection、本文の text を読む。表示されているリンクとボタンは、番号 control を付けて controls に返す。tab を省くと、ユーザーが見ているタブ。browser の open で開いたタブは、open が返した tab を渡して読む。ログインが要るページも、ユーザーのログインのまま読める。ページが WebMCP で公開するツールがあれば、name、description、inputSchema、annotations を tools に返す。そのツールは call_page_tool で呼ぶ。",
       "input_schema": {
         "type": "object",
         "properties": {
