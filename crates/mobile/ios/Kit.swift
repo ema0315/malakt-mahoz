@@ -1495,6 +1495,7 @@ func measure(_ text: String, _ size: CGFloat, bold: Bool = false, mono: Bool = f
 }
 
 @MainActor func dismissKeyboard() {
+    Presses.dismissals += 1
     InputKeeper.atOnce = true
     defer { InputKeeper.atOnce = false }
     for scene in UIApplication.shared.connectedScenes {
