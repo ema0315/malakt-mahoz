@@ -277,3 +277,4 @@ HTML で保存	Save as HTML
 ページの読み取りが終わりませんでした	Reading the page didn't finish
 アーティファクト「{title}」の表示中のページを HTML にできませんでした: {e}	Couldn't turn the shown page of artifact "{title}" into HTML: {e}
 結果を待っているページのツールに、この run はありません: {run}	No page tool waiting for a result has this run: {run}
+{url} を翻訳できませんでした: {error}	Couldn't translate {url}: {error}
