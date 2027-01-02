@@ -292,7 +292,7 @@ const SCRIPT: &str = r#"(() => {
     save.disabled = true;
     tell("");
     try {
-      await window.malakt.call("direct_save", { parts: rewritten() });
+      await window.malakt.call("direct_save", { parts: rewritten(), rest });
       leave();
     } catch (e) {
       tell(e.message);
