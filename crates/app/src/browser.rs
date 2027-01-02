@@ -54,6 +54,7 @@ pub const BUSY_CHECK: &str = "(() => window.__malaktBusy ? window.__malaktBusy()
 
 pub const TOOL: &str = "browser";
 const MAX_READ_CHARS: usize = 20_000;
+// https://support.google.com/websearch/answer/3284611
 const SEARCH: &str = "https://www.google.com/search?q=";
 const SHOT_WAIT: Duration = Duration::from_millis(300);
 const PREVIEW_SIDE_BY_SIDE: f32 = 760.;
