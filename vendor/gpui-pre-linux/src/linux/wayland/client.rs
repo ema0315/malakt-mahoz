@@ -403,6 +403,7 @@ pub(crate) struct WaylandClientState {
     scroll_event_received: bool,
     finger_scrolling: bool,
     finger_lifted: bool,
+    finger_axes: [bool; 2],
     enter_token: Option<()>,
     button_pressed: Option<MouseButton>,
     mouse_focused_window: Option<WaylandWindowStatePtr>,
@@ -1121,6 +1122,7 @@ impl WaylandConnection {
             scroll_event_received: false,
             finger_scrolling: false,
             finger_lifted: false,
+            finger_axes: [false; 2],
             axis_source: AxisSource::Wheel,
             mouse_location: None,
             continuous_scroll_delta: None,
@@ -2429,6 +2431,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     state.cursor_hidden_window = None;
                     state.finger_scrolling = false;
                     state.finger_lifted = false;
+                    state.finger_axes = [false; 2];
 
                     drop(state);
                     focused_window.handle_input(input);
@@ -2590,8 +2593,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
             } => {
                 state.axis_source = axis_source;
             }
-            wl_pointer::Event::AxisStop { .. } => {
-                state.finger_lifted = true;
+            wl_pointer::Event::AxisStop {
+                axis: WEnum::Value(axis),
+                ..
+            } => {
+                state.finger_axes[usize::from(axis == wl_pointer::Axis::HorizontalScroll)] = false;
+                state.finger_lifted = state.finger_axes == [false; 2];
             }
             wl_pointer::Event::Axis {
                 axis: WEnum::Value(axis),
@@ -2600,6 +2607,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
             } => {
                 if state.axis_source == AxisSource::Wheel {
                     return;
+                }
+                if state.axis_source == AxisSource::Finger {
+                    state.finger_axes[usize::from(axis == wl_pointer::Axis::HorizontalScroll)] =
+                        true;
+                    state.finger_lifted = false;
                 }
                 let axis = if state.modifiers.shift {
                     wl_pointer::Axis::HorizontalScroll
