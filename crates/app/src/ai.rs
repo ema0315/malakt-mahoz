@@ -8184,7 +8184,7 @@ impl Session {
         self.keep(cx, |store| row.write(store, on))
     }
 
-    pub(crate) fn set_claude_quota(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub fn set_claude_quota(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.save_switch(settings::CLAUDE_QUOTA, on, cx) {
             crate::usage::quota_switched(cx);
             cx.notify();
