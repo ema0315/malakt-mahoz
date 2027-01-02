@@ -722,6 +722,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_restart_after_an_idle_lock_stays_locked(
+        a: &mut gpui_kit::TestAppContext,
+        b: &mut gpui_kit::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        lock::enable(&mut store).unwrap();
+        lock::set_auto_after(&mut store, Some(5)).unwrap();
+        let start = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| {
+                crate::init(Store::open(&path).unwrap(), cx);
+                super::locked(cx)
+            })
+        };
+        assert!(start(a));
+        a.update(super::unlock);
+        let now = super::unix_now();
+        a.update(|cx| super::lock_if_idle(now + 5 * 60, cx));
+        assert!(a.update(|cx| super::locked(cx)));
+        a.update(super::close_open_mark);
+        assert!(start(b));
+    }
+
+    #[gpui_kit::test]
     fn the_watch_redraws_when_a_due_alert_comes_and_not_otherwise(
         cx: &mut gpui_kit::TestAppContext,
     ) {

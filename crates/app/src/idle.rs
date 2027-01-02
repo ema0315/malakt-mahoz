@@ -259,8 +259,9 @@ fn drafting(cx: &mut App) -> bool {
 }
 
 fn here_now(cx: &mut App) -> Option<Why> {
-    let db = crate::db::shared(cx);
-    if recent(db.read(cx).last_input, crate::db::unix_now()) {
+    let db = crate::db::shared(cx).read(cx);
+    let locked_away = !db.unlocked && !db.verifying;
+    if !locked_away && recent(db.last_input, crate::db::unix_now()) {
         return Some(Why::Recent);
     }
     if crate::ai::shared(cx).read(cx).busy_anywhere(cx) {
@@ -585,6 +586,20 @@ mod tests {
     fn a_touch_within_ten_minutes_is_recent() {
         assert!(recent(1_000, 1_599));
         assert!(!recent(1_000, 1_600));
+    }
+
+    #[gpui_kit::test]
+    async fn a_locked_app_does_not_wait_out_the_last_touch(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| crate::init(malakt_core::Store::open_in_memory().unwrap(), cx));
+        let shared = cx.update(|cx| crate::db::shared(cx));
+        cx.update(crate::db::note_input);
+        cx.update(|cx| shared.update(cx, |db, _| db.unlocked = false));
+        assert_eq!(cx.update(why_busy).await, None);
+        cx.update(|cx| shared.update(cx, |db, _| db.verifying = true));
+        assert_eq!(cx.update(why_busy).await, Some(Why::Recent));
+        cx.update(|cx| shared.update(cx, |db, _| db.verifying = false));
+        cx.update(|cx| crate::ai::shared(cx).update(cx, |session, _| session.busy = true));
+        assert_eq!(cx.update(why_busy).await, Some(Why::Bot));
     }
 
     #[gpui_kit::test]
