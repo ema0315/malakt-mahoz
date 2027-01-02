@@ -1,5 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use malakt_words::say;
+use std::fs::{File, TryLockError};
 use std::io::{IsTerminal, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -107,6 +108,26 @@ fn door_path(db: &Path) -> PathBuf {
     db.with_extension("tui.json")
 }
 
+pub fn sole(db: &Path) -> Result<Option<File>, String> {
+    let text = |e: std::io::Error| e.to_string();
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(db.with_extension("tui.lock"))
+        .map_err(text)?;
+    for _ in 0..100 {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) if connect(db).is_none() => {}
+            Err(TryLockError::WouldBlock) => break,
+            Err(TryLockError::Error(error)) => return Err(text(error)),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(None)
+}
+
 pub fn listen(db: &Path) -> Result<(TcpListener, String), String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
@@ -178,10 +199,7 @@ fn same_build(exe: &Path, copy: &Path) -> bool {
 fn copied(exe: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::copy(exe, to)?;
     let built = std::fs::metadata(exe)?.modified()?;
-    std::fs::File::options()
-        .write(true)
-        .open(to)?
-        .set_modified(built)
+    File::options().write(true).open(to)?.set_modified(built)
 }
 
 pub fn replaced_whole(exe: &Path, copy: PathBuf) -> std::io::Result<PathBuf> {
@@ -446,6 +464,18 @@ mod tests {
         text.chars()
             .flat_map(|c| [key(c, KeyEventKind::Press), key(c, KeyEventKind::Release)])
             .collect()
+    }
+
+    #[test]
+    fn one_background_serves_a_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("q7xk2mvp.db");
+        let first = sole(&db).unwrap();
+        assert!(first.is_some());
+        let _door = listen(&db).unwrap();
+        assert!(sole(&db).unwrap().is_none());
+        drop(first);
+        assert!(sole(&db).unwrap().is_some());
     }
 
     #[test]

@@ -39,6 +39,39 @@ fn tail_at(text: &str, most: usize) -> usize {
     from + at
 }
 
+fn latest_request(text: &str) -> Option<(usize, usize)> {
+    let from = text.rfind(REQUEST)? + 1;
+    let after = from + REQUEST.len() - 1;
+    let to = ["\n## アシスタント\n", "\n## ツール "]
+        .iter()
+        .filter_map(|next| text[after..].find(next))
+        .min()
+        .map_or(text.len(), |at| after + at + 1);
+    Some((from, to))
+}
+
+fn keeping_the_request(text: &str, first: usize, most: usize) -> String {
+    let cut = without_the_middle(text, first, most);
+    if cut.len() == text.len() {
+        return cut;
+    }
+    let head = text.floor_char_boundary(first);
+    let tail = tail_at(text, most - first - LEFT_OUT.len());
+    let Some((from, to)) = latest_request(text).filter(|&(from, to)| from < tail && to > head)
+    else {
+        return cut;
+    };
+    let room = most - first - 2 * LEFT_OUT.len();
+    let request = &text[from..to];
+    let request = &request[..request.floor_char_boundary(room)];
+    let tail = tail_at(text, room - request.len()).max(to);
+    format!(
+        "{}{LEFT_OUT}{request}{LEFT_OUT}{}",
+        &text[..head.min(from)],
+        &text[tail..]
+    )
+}
+
 fn without_the_middle(text: &str, first: usize, most: usize) -> String {
     if text.len() <= most {
         return text.to_owned();
@@ -59,7 +92,7 @@ impl Handing {
         if !takes_a_system_prompt(agent) {
             return Self {
                 system: None,
-                message: without_the_middle(prompt, MESSAGE_BYTES / 2, MESSAGE_BYTES),
+                message: keeping_the_request(prompt, MESSAGE_BYTES / 2, MESSAGE_BYTES),
             };
         }
         let (before, rest) = prompt.split_at(tail_at(prompt, MESSAGE_BYTES - GOES_ON.len()));
@@ -143,6 +176,23 @@ mod tests {
         assert!(handed.message.len() <= MESSAGE_BYTES);
         assert!(handed.message.starts_with("k3vn8rtc\n"));
         assert!(handed.message.contains(LEFT_OUT) && handed.message.contains(LATEST));
+    }
+
+    #[test]
+    fn long_results_do_not_push_the_latest_request_out_without_a_system_prompt() {
+        let result = format!(
+            "## ツール list_tasks の結果\n{}\n\n",
+            "吾輩は".repeat(5_000)
+        );
+        let prompt = talk(40).replace(
+            &format!("{LATEST}\n\n"),
+            &format!("{LATEST}\n\n{}", result.repeat(6)),
+        );
+        let handed = Handing::to(&agy(false), &prompt);
+        assert!(handed.message.len() <= MESSAGE_BYTES);
+        assert!(handed.message.starts_with("k3vn8rtc\n"));
+        assert_eq!(handed.message.matches(LATEST).count(), 1);
+        assert!(handed.message.ends_with("\n## アシスタント\n"));
     }
 
     #[test]
