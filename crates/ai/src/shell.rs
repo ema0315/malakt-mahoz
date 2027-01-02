@@ -389,6 +389,9 @@ pub trait Follow {
         None
     }
     fn give_up(&mut self) {}
+    fn take_quota(&mut self) -> Option<serde_json::Value> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

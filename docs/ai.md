@@ -34,6 +34,7 @@ API キーを入れたとき（ローカル AI は、選んだとき）だけ動
   - OpenCode Go と OpenCode の ACP で `opencode-go/` のモデルを使う場合は、OpenCode Go 用に設定した API キーで公開の使用量 API を呼びます。ACP では PC 側のキーに対応する使用量です。CLI にだけ設定したキーは使いません。
   - Claude Code の「未設定」「未取得」と、ACP の Grok Build の「未取得」の横の「?」を押すと、理由と、AI に送ると設定できるプロンプトが出ます。
   - Claude Code は、書き出しのファイルがない間は「未設定」、ファイルが古いか読めないときは「未取得」です。連携する場合は、Claude Code の statusline コマンドが標準入力で受け取る JSON のうち、`rate_limits.five_hour` と `rate_limits.seven_day` の `used_percentage` と `resets_at`（Unix 秒）だけを、PC のプロファイルのデータベースの隣の `ai-files/claude-statusline.json` に同じ構造で書き出してください。次は既存のコマンド内で同じ入力を分けて処理するための抽出例です。出力は一時ファイルに書き、完成時に置き換えてください。アプリは statusline の設定を変更しません。
+  - 「設定」の「モデル」の「実験的機能を有効にする」は、サービスが Claude Code（ACP）のときだけ出ます（標準はオフ）。オンにすると、ACP アダプターの `quota/status` の 5 時間と週間の使用量を先に表示し、取れないときは上の statusline のファイルを読みます。どちらも取れないときは「未取得」です。アダプターが会話中に送る `quota/status_update` も反映します。メッセージは送らず、定期的な取得もしません。アダプターの中の Claude Agent SDK の実験的な機能を使い、アプリは認証情報を読みません。
 
     ```sh
     jq '{rate_limits: ((.rate_limits // {}) | {five_hour, seven_day} | map_values(select(. != null) | {used_percentage, resets_at}))}'

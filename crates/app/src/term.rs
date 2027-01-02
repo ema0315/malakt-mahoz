@@ -160,6 +160,12 @@ impl Tab {
         }
     }
 
+    fn holds(&self, session: &str) -> bool {
+        self.exit.is_none()
+            && self.resume.as_ref().is_some_and(|run| run.id == session)
+            && !self.terminal.launch_ended()
+    }
+
     pub fn label(&self) -> SharedString {
         self.task
             .clone()
@@ -1530,9 +1536,7 @@ impl Terms {
             return None;
         }
         let cli = malakt_ai::agent::Cli::from_key(&run.cli)?;
-        let open = self.tabs.iter().find(|tab| {
-            tab.exit.is_none() && tab.resume.as_ref().is_some_and(|have| have.id == run.id)
-        });
+        let open = self.tabs.iter().find(|tab| tab.holds(&run.id));
         if let Some(id) = open.map(|tab| tab.id) {
             self.activate(Some(id), cx);
             return Some(id);
@@ -1544,6 +1548,7 @@ impl Terms {
         };
         let id = self.open_agent(&run.shell, &dir, line, cx)?;
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.terminal.mark_launch();
             tab.agent = Some(cli);
             tab.resume = Some(run.clone());
         }

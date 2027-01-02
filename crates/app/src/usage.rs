@@ -27,6 +27,8 @@ use malakt_ai::usage::{self as meter, How, Meter, Reading, TalkFn, Tokens};
 pub use malakt_ai::usage::{GAP, SETTLE};
 use malakt_ai::Provider;
 use malakt_core::ai_usage::UsageRow;
+use malakt_core::settings::CLAUDE_QUOTA;
+use serde_json::Value;
 
 use crate::ai::{AiConfig, KeyState, Session};
 use crate::ai_pick::access_badge;
@@ -53,6 +55,7 @@ const ASK_OPENED: &str = "opened";
 struct Fetch {
     reading: Reading,
     later: Option<Task<()>>,
+    filed: bool,
 }
 
 pub struct Usage {
@@ -66,6 +69,7 @@ pub struct Usage {
     _codex_watch: Option<Subscription>,
     agent_profiles: HashMap<Plan, Option<String>>,
     run: Arc<RunFn>,
+    quota: Arc<QuotaFn>,
     help: Option<Plan>,
     copied: bool,
 }
@@ -78,6 +82,7 @@ pub struct AgentShell {
 }
 
 pub type RunFn = dyn Fn(&str, &malakt_ai::shell::Shell) -> Result<String, String> + Send + Sync;
+type QuotaFn = dyn Fn(&malakt_ai::shell::Shell) -> Result<Value, String> + Send + Sync;
 
 struct SharedUsage(Entity<Usage>);
 
@@ -94,6 +99,7 @@ pub fn init(config: AiConfig, cx: &mut App) {
         acp_shell: None,
         agent_profiles: HashMap::new(),
         run: Arc::new(meter::run_in),
+        quota: Arc::new(malakt_ai::acp::ask_quota),
         _codex_watch: None,
         help: None,
         copied: false,
@@ -259,6 +265,23 @@ pub fn record(
             serde_json::json!({ "service": service }),
             cx,
         );
+    }
+}
+
+pub fn claude_quota_on(cx: &App) -> bool {
+    let store = &crate::db::shared(cx).read(cx).store;
+    CLAUDE_QUOTA.read(store).unwrap_or(false)
+}
+
+pub fn heard(status: &Value, cx: &mut App) {
+    if !claude_quota_on(cx) {
+        return;
+    }
+    if let Some(usage) = present(cx) {
+        usage.update(cx, |usage, cx| {
+            usage.heard(status);
+            cx.notify();
+        });
     }
 }
 
@@ -451,6 +474,15 @@ impl Usage {
         }
     }
 
+    fn heard(&mut self, status: &Value) {
+        let Ok(meter) = meter::quota_meter(status, now_unix()) else {
+            return;
+        };
+        let reading = &mut self.meters.entry(Plan::ClaudeCode).or_default().reading;
+        (reading.meter, reading.fault, reading.note) = (Some(meter), None, None);
+        reading.at = Some(Instant::now());
+    }
+
     fn took(&mut self, plan: Plan, read: Result<Meter, String>) {
         let read = read.map_err(|e| {
             let note = malakt_ai::shell::wsl_refusal_note_in(&e);
@@ -488,6 +520,16 @@ impl Usage {
         cx.notify();
         let (config, talk) = (self.config.clone(), self.talk.clone());
         let run = self.run.clone();
+        let filed = self
+            .meters
+            .get_mut(&plan)
+            .is_some_and(|entry| std::mem::take(&mut entry.filed));
+        let quota = claude_quota_on(cx).then(|| match filed {
+            true => {
+                Arc::new(|_: &malakt_ai::shell::Shell| Err(meter::unavailable())) as Arc<QuotaFn>
+            }
+            false => self.quota.clone(),
+        });
         let shell = if plan.runs_agent() {
             let profile = self.agent_profiles.get(&plan).cloned().flatten();
             crate::term::agent_shell(profile.as_deref(), cx)
@@ -496,10 +538,12 @@ impl Usage {
         };
         cx.spawn(async move |this, cx| {
             let shown = cx.background_executor().timer(shown);
-            let read = cx
-                .background_executor()
-                .spawn(async move { read_meter(plan, &config, &shell, &*talk, &*run) })
-                .await;
+            let read =
+                cx.background_executor()
+                    .spawn(async move {
+                        read_meter(plan, &config, &shell, &*talk, &*run, quota.as_deref())
+                    })
+                    .await;
             shown.await;
             let _ = this.update(cx, |usage, cx| {
                 usage.took(plan, read);
@@ -510,6 +554,9 @@ impl Usage {
                         cx.background_executor().timer(wait).await;
                         let _ = this.update(cx, |usage, cx| {
                             if usage.wants(plan, How::See) {
+                                if wait <= GAP {
+                                    usage.meters.entry(plan).or_default().filed = true;
+                                }
                                 usage.fetch(plan, Duration::ZERO, cx);
                             }
                         });
@@ -535,6 +582,7 @@ impl Usage {
     ) -> Task<Result<Meter, String>> {
         let (config, talk) = (self.config.clone(), self.talk.clone());
         let run = self.run.clone();
+        let quota = claude_quota_on(cx).then(|| self.quota.clone());
         let shell = match plan.runs_agent() {
             true => crate::term::agent_shell(profile, cx),
             false => crate::term::usage_shell(cx),
@@ -544,7 +592,7 @@ impl Usage {
                 Plan::ChatGpt => {
                     meter::codex(env!("CARGO_PKG_VERSION"), email.as_deref(), &shell, &*talk)
                 }
-                _ => read_meter(plan, &config, &shell, &*talk, &*run),
+                _ => read_meter(plan, &config, &shell, &*talk, &*run, quota.as_deref()),
             }
         })
     }
@@ -573,16 +621,26 @@ fn read_meter(
     shell: &malakt_ai::shell::Shell,
     talk: &meter::TalkDyn<'_>,
     run: &RunFn,
+    quota: Option<&QuotaFn>,
 ) -> Result<Meter, String> {
     match plan {
         Plan::Codex => meter::codex(env!("CARGO_PKG_VERSION"), None, shell, talk),
         Plan::ClaudeCode => {
+            let asked = quota.map(|quota| {
+                quota(shell).and_then(|status| meter::quota_meter(&status, now_unix()))
+            });
+            if let Some(Ok(meter)) = asked {
+                return Ok(meter);
+            }
             let path = config.files.join(CLAUDE_STATUS_FILE);
             if path
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             {
-                return Err(meter::unset());
+                return Err(match quota {
+                    Some(_) => meter::unavailable(),
+                    None => meter::unset(),
+                });
             }
             let snapshot = || {
                 let meta = path.symlink_metadata().ok()?;
@@ -1492,7 +1550,8 @@ fn usage_panel(
                         let missing = [meter::unset(), meter::unavailable()]
                             .into_iter()
                             .any(|said| e == SharedString::from(said));
-                        let help = help(plan, &file, &shell).filter(|_| missing);
+                        let help =
+                            help(plan, &file, &shell, claude_quota_on(cx)).filter(|_| missing);
                         let ask = help.as_ref().map(|_| help_button(plan));
                         let note = usage.meter_error_note(plan);
                         body.child(error_line(e, note, loading, ask))
@@ -1680,6 +1739,36 @@ mod tests {
     }
 
     #[test]
+    fn the_agent_quota_is_used_first_and_the_status_line_when_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AiConfig {
+            files: dir.path().into(),
+            ..AiConfig::default()
+        };
+        let read = |answer: Result<u64, ()>| {
+            read_meter(
+                Plan::ClaudeCode,
+                &config,
+                &Shell::standard(),
+                &|_, _| panic!(),
+                &|_, _| panic!(),
+                Some(&move |_| match answer {
+                    Ok(percent) => Ok(json!({"pools": [{"poolId": "plan", "meters": [
+                        {"meterId": "five_hour", "usedPercent": percent}
+                    ]}]})),
+                    Err(()) => Err("q7xk2mvp".into()),
+                }),
+            )
+        };
+        assert_eq!(read(Err(())), Err("未取得".into()));
+        let status = dir.path().join("claude-statusline.json");
+        let limits = json!({"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":super::now_unix()+60}}});
+        std::fs::write(&status, limits.to_string()).unwrap();
+        assert_eq!(read(Err(())).unwrap().peak(), 12.);
+        assert_eq!(read(Ok(34)).unwrap().peak(), 34.);
+    }
+
+    #[test]
     fn missing_usage_never_reads_keys_or_falls_back_to_http() {
         let dir = tempfile::tempdir().unwrap();
         let config = AiConfig {
@@ -1707,6 +1796,7 @@ mod tests {
                         Err("q7xk2mvp".into())
                     }
                 },
+                None,
             )
         };
         assert_eq!(read(Plan::ClaudeCode), Err("未設定".into()));
@@ -1726,7 +1816,8 @@ mod tests {
                 &go,
                 &Shell::standard(),
                 &|_, _| panic!(),
-                &|_, _| panic!()
+                &|_, _| panic!(),
+                None
             ),
             Err("未取得".into())
         );

@@ -18602,6 +18602,53 @@ fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn an_agent_talk_is_closed_once_its_cli_is_left_and_the_next_launch_is_its_own(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let claude = world.files.path().join("claude");
+    executable::write(
+        &claude,
+        "#!/bin/sh\necho ready-q7xk\nread x\necho \"bye-$x\"\n",
+    );
+    let ask = |cx: &mut TestAppContext, call: &str, args: serde_json::Value| {
+        world.tool(call, "terminal", args);
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "名前はまだ無い");
+        wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    };
+    let note = |cx: &mut TestAppContext| {
+        let runs = read(cx, |s| s.agent_runs());
+        cx.update(|cx| malakt_mahoz::term::bot::ai_note(&runs, cx).unwrap())
+    };
+
+    ask(cx, "t1", json!({"action": "open", "command": claude}));
+    let id = terminal_tabs(cx)[0].0;
+    let opened = format!("ターミナル {id} で開いている");
+    assert!(note(cx).contains(&opened));
+    ask(
+        cx,
+        "t2",
+        json!({"action": "send", "id": id, "text": "h3nd"}),
+    );
+    wait_terminal(cx, id, "bye-h3nd");
+    assert!(!note(cx).contains(&opened));
+
+    ask(
+        cx,
+        "t3",
+        json!({"action": "send", "id": id, "text": claude}),
+    );
+    let runs = read(cx, |s| s.agent_runs());
+    assert_eq!(runs.len(), 2);
+    assert_ne!(runs[0].id, runs[1].id);
+    assert!(note(cx).contains(&opened));
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn arrow_keys_and_enter_reach_a_program_that_reads_single_keys(cx: &mut TestAppContext) {
     let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
@@ -21178,6 +21225,35 @@ fn the_switches_of_the_ai_behavior_stay_flipped_after_a_restart(
         assert_eq!(ai_switch(second, window, &view, id, false), on, "{id}");
         assert_ne!(ai_switch(second, window, &view, id, true), on, "{id}");
     }
+}
+
+#[gpui_kit::test]
+fn the_experimental_switch_is_offered_for_claude_code_only(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, size(px(1600.), px(2000.)));
+    let shown = |cx: &mut TestAppContext| {
+        open_section(
+            cx,
+            window,
+            &view,
+            malakt_mahoz::state::CustomizeSection::AiModel,
+        );
+        found(cx, window, "ai-claude-quota")
+    };
+    assert!(!shown(cx));
+    click(cx, window, "dialog-close");
+    let claude = *Provider::ALL
+        .iter()
+        .find(|p| p.as_str() == "acp-claude")
+        .unwrap();
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(claude, cx)));
+    cx.run_until_parked();
+    assert!(shown(cx));
+    assert_eq!(setting(cx, "ai.claude_quota"), None);
+    click(cx, window, "ai-claude-quota");
+    cx.run_until_parked();
+    assert_eq!(setting(cx, "ai.claude_quota").as_deref(), Some("1"));
 }
 
 fn scoped_settings(

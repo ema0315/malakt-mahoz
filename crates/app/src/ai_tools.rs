@@ -2180,9 +2180,8 @@ mod tests {
             "PluginFolders" => &[("plugin_folder", "path")],
             "ButtonSize" | "BrowserData" | "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey"
             | "AiAccount" | "AiCatchRecent" | "Devices" | "Calendar" | "RemindersApp"
-            | "CalDav" | "PhoneAccess" | "Pcs" | "McpKeys" | "McpKeyless" | "McpHttp" | "Keys" => {
-                USER_ONLY
-            }
+            | "CalDav" | "PhoneAccess" | "Pcs" | "McpKeys" | "McpKeyless" | "McpHttp" | "Keys"
+            | "AiClaudeQuota" => USER_ONLY,
             _ => return None,
         })
     }

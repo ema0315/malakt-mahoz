@@ -8168,6 +8168,12 @@ impl Session {
         self.keep(cx, |store| row.write(store, on))
     }
 
+    pub(crate) fn set_claude_quota(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.save_switch(settings::CLAUDE_QUOTA, on, cx) {
+            cx.notify();
+        }
+    }
+
     fn save_setting(&mut self, key: &str, value: &str, cx: &mut Context<Self>) -> bool {
         self.keep(cx, |store| store.set_setting(key, Some(value)))
     }
@@ -14088,6 +14094,9 @@ impl Session {
                                 Some((stream, writing)) => {
                                     let before = stream.shown().len();
                                     let logged = stream.line(&line);
+                                    if let Some(status) = stream.take_quota() {
+                                        crate::usage::heard(&status, cx);
+                                    }
                                     let changed = s.cli_doing.as_deref() != stream.doing();
                                     if changed && !beside {
                                         s.cli_doing = stream.doing().map(str::to_owned);

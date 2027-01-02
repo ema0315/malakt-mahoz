@@ -96,8 +96,9 @@ pub const WATCH: Switch = Switch::kept("AiWatch", "ai.watch.enabled", true);
 pub const BROWSER_LINKS: Switch = Switch::kept("AiBrowserLinks", "ai.links.browser", false);
 pub const AUTO_RUN: Switch = Switch::kept("AiAutoRun", "ai.auto_run", false);
 pub const CATCH_OS: Switch = Switch::marked("AiCatchOs", crate::catch::OS_SETTING);
+pub const CLAUDE_QUOTA: Switch = Switch::kept("AiClaudeQuota", "ai.claude_quota", false);
 
-pub const SWITCHES: [Switch; 10] = [
+pub const SWITCHES: [Switch; 11] = [
     CARDS,
     FLOAT,
     OVERLAY,
@@ -108,6 +109,7 @@ pub const SWITCHES: [Switch; 10] = [
     BROWSER_LINKS,
     AUTO_RUN,
     CATCH_OS,
+    CLAUDE_QUOTA,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

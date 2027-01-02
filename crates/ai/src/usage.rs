@@ -699,6 +699,40 @@ pub fn claude_meter(status: &Value, now: i64) -> Result<Meter, String> {
     })
 }
 
+pub fn quota_meter(status: &Value, now: i64) -> Result<Meter, String> {
+    let plan = status["pools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|pool| pool["poolId"] == "plan")
+        .ok_or_else(unavailable)?;
+    let meters = plan["meters"].as_array().ok_or_else(unavailable)?;
+    let windows: Vec<Window> = [("five_hour", 300), ("seven_day", 10080)]
+        .into_iter()
+        .filter_map(|(id, minutes)| {
+            let window = meters.iter().find(|meter| meter["meterId"] == id)?;
+            let percent = window["usedPercent"].as_f64()?;
+            let resets_at = window["resetsAt"].as_str().and_then(parse_time);
+            resets_at.is_none_or(|at| at > now).then(|| Window {
+                label: window_label(minutes),
+                percent: percent.clamp(0., 100.),
+                resets_at,
+            })
+        })
+        .collect();
+    if windows.is_empty() {
+        return Err(unavailable());
+    }
+    Ok(Meter {
+        valid_until: windows.iter().filter_map(|w| w.resets_at).min(),
+        service: "Claude".into(),
+        plan: None,
+        windows,
+        spend: None,
+        page: CLAUDE_PAGE.into(),
+    })
+}
+
 fn seconds_of(value: &Value) -> Option<i64> {
     match value {
         Value::String(text) => text.trim().parse::<i64>().ok().or_else(|| parse_time(text)),
@@ -1447,6 +1481,28 @@ mod tests {
             claude_meter(&json!({"rate_limits":{"five_hour":{"resets_at":120}}}), 110),
             Err(unavailable())
         );
+    }
+
+    #[test]
+    fn the_agent_quota_gives_the_windows_of_the_plan_until_they_reset() {
+        let status = json!({"pools": [
+            {"poolId": "extra_usage", "meters": [{"meterId": "monthly_cap", "usedPercent": 90}]},
+            {"poolId": "plan", "meters": [
+                {"meterId": "five_hour", "usedPercent": 12.5, "resetsAt": "1970-01-01T00:02:00.000Z"},
+                {"meterId": "seven_day", "usedPercent": 130, "resetsAt": "1970-01-01T00:04:00.000Z"}
+            ]}
+        ]});
+        let meter = quota_meter(&status, 119).unwrap();
+        assert_eq!(meter.windows.len(), 2);
+        assert_eq!(meter.windows[0].percent, 12.5);
+        assert_eq!(meter.windows[1].percent, 100.);
+        assert_eq!(meter.valid_until, Some(120));
+        assert_eq!(
+            quota_meter(&status, 120).unwrap().windows,
+            meter.windows[1..]
+        );
+        assert_eq!(quota_meter(&status, 240), Err(unavailable()));
+        assert_eq!(quota_meter(&json!({"pools": []}), 0), Err(unavailable()));
     }
 
     #[test]

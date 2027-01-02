@@ -591,6 +591,7 @@ impl SettingKey {
                     | Ai::Server
                     | Ai::UsageShell
                     | Ai::AgentShell
+                    | Ai::ClaudeQuota
                     | Ai::Coordinator
                     | Ai::BrowserLinks
                     | Ai::Shell
