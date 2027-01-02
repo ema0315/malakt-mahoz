@@ -358,6 +358,7 @@ impl Note {
             | Event::Zoom(_)
             | Event::Lock
             | Event::Translate
+            | Event::BotTranslate
             | Event::EditPage
             | Event::Key(_)
             | Event::Found { .. }

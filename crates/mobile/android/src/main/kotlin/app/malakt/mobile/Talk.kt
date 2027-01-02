@@ -346,6 +346,15 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         m.tutorialSent()
     }
 
+    fun request(text: String) {
+        val typed = m.drafts[draft]
+        val held = about
+        about = emptyList()
+        deliver(text, emptyList())
+        m.drafts[draft] = typed
+        about = held
+    }
+
     fun absorb(text: String) {
         if (listOf("task/", "workspace/", "comment/").none { "malakt-mahoz://$it" in text }) return
         m.run {
@@ -714,6 +723,13 @@ fun Mobile.openChat(bot: String, id: String = "", workspace: String = "") {
     talk.page = ""
     if (id.isEmpty() || talk.id != id) talk.open(id, workspace)
     window.go(Place("bot", own))
+}
+
+fun Mobile.askBot(text: String) {
+    val own = base.text("mainBotId")
+    layers.clear()
+    openChat(own)
+    talk(own).request(text)
 }
 
 fun Mobile.chooseBot(talk: Talk, bot: String) {

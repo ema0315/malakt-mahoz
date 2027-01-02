@@ -251,3 +251,5 @@ operation か command のどちらか一方を指定してください	operation
 自動の範囲	자동 범위
 コマンドの先頭	명령의 앞부분
 AI 許可 確認 拒否 コマンド 権限	AI 허용 확인 거부 명령 권한
+botで翻訳	bot으로 번역
+{url} を{language}に翻訳して	{url}을(를) {language}(으)로 번역해 줘

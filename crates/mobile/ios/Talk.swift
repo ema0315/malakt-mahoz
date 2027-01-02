@@ -397,6 +397,15 @@ struct Branch: Equatable {
         m.tutorialSent()
     }
 
+    func request(_ text: String) {
+        let typed = m.drafts[draft]
+        let held = about
+        about = []
+        deliver(text, [])
+        m.drafts[draft] = typed
+        about = held
+    }
+
     func absorb(_ text: String) {
         guard ["task/", "workspace/", "comment/"].contains(where: { text.contains("malakt-mahoz://" + $0) }) else { return }
         m.run { [self] in
@@ -864,6 +873,13 @@ extension Mobile {
         talk.run(routine, workspace)
         layers.clear()
         window.go(Place("bot", own))
+    }
+
+    func askBot(_ text: String) {
+        let own = base.text("mainBotId")
+        layers.clear()
+        openChat(own)
+        talk(own).request(text)
     }
 
     func askAbout(_ task: Record) {

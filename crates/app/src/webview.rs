@@ -1192,6 +1192,14 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                         items.RemoveValueAtIndex(index)?;
                         items.InsertValueAtIndex(index, &print)?;
                     }
+                    if crate::browser::is_web(&shown) {
+                        let title =
+                            malakt_words::tell(malakt_core::bot_translate::BOT_TRANSLATE_LABEL);
+                        let ask = custom(&HSTRING::from(title), Event::BotTranslate)?;
+                        unsafe { items.InsertValueAtIndex(index + 1, &ask)? };
+                        index += 1;
+                        count += 1;
+                    }
                 }
                 ("openLinkInNewWindow", Some(url)) => {
                     unsafe { items.RemoveValueAtIndex(index)? };
@@ -1313,6 +1321,7 @@ mod mac_menu {
         let chosen: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = translate_chosen;
         let new_tab: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = new_tab_chosen;
         let edit: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = edit_chosen;
+        let ask: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = bot_translate_chosen;
         let added = unsafe {
             objc2::ffi::class_addMethod(
                 class,
@@ -1351,6 +1360,16 @@ mod mac_menu {
                         unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject),
                         Imp,
                     >(edit),
+                    c"v@:@".as_ptr(),
+                )
+                .as_bool()
+                && objc2::ffi::class_addMethod(
+                    class,
+                    sel!(malaktBotTranslate:),
+                    std::mem::transmute::<
+                        unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject),
+                        Imp,
+                    >(ask),
                     c"v@:@".as_ptr(),
                 )
                 .as_bool()
@@ -1468,24 +1487,41 @@ mod mac_menu {
             menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 0);
             menu.insertItem_atIndex(&edit, 0);
         }
-        if crate::device_translate::translator().is_none()
-            || !crate::browser::translate::can_toggle(&shown)
-        {
+        let translates = crate::device_translate::translator().is_some()
+            && crate::browser::translate::can_toggle(&shown);
+        let asks = crate::browser::is_web(&shown);
+        if !translates && !asks {
             return;
         }
-        let translated = TRANSLATED.with_borrow(|pages| pages.contains(&key(this)));
-        let title = crate::browser::translate::state_label(translated);
-        let item = unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &NSString::from_str(title),
-                Some(sel!(malaktTranslate:)),
-                &NSString::from_str(""),
-            )
-        };
-        unsafe { item.setTarget(Some(this)) };
         menu.addItem(&NSMenuItem::separatorItem(mtm));
-        menu.addItem(&item);
+        if translates {
+            let translated = TRANSLATED.with_borrow(|pages| pages.contains(&key(this)));
+            let title = crate::browser::translate::state_label(translated);
+            let item = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(title),
+                    Some(sel!(malaktTranslate:)),
+                    &NSString::from_str(""),
+                )
+            };
+            unsafe { item.setTarget(Some(this)) };
+            menu.addItem(&item);
+        }
+        if asks {
+            let ask = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(malakt_words::tell(
+                        malakt_core::bot_translate::BOT_TRANSLATE_LABEL,
+                    )),
+                    Some(sel!(malaktBotTranslate:)),
+                    &NSString::from_str(""),
+                )
+            };
+            unsafe { ask.setTarget(Some(this)) };
+            menu.addItem(&ask);
+        }
     }
 
     const OPEN_IN_NEW_WINDOW: &str = "WKMenuItemIdentifierOpenLinkInNewWindow";
@@ -1501,6 +1537,13 @@ mod mac_menu {
         let send = SENDERS.with_borrow(|senders| senders.get(&key(this)).cloned());
         if let Some(send) = send {
             send(Event::EditPage);
+        }
+    }
+
+    unsafe extern "C-unwind" fn bot_translate_chosen(this: &AnyObject, _: Sel, _: &AnyObject) {
+        let send = SENDERS.with_borrow(|senders| senders.get(&key(this)).cloned());
+        if let Some(send) = send {
+            send(Event::BotTranslate);
         }
     }
 
@@ -1565,6 +1608,18 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                 }
                 return false;
             }
+            if hit.context_is_selection() || !crate::browser::is_web(&shown) {
+                return false;
+            }
+            let action = webkit2gtk::gio::SimpleAction::new("malakt-bot-translate", None);
+            let send = send.clone();
+            action.connect_activate(move |_, _| send(Event::BotTranslate));
+            menu.append(&ContextMenuItem::new_separator());
+            menu.append(&ContextMenuItem::from_gaction(
+                &action,
+                malakt_words::tell(malakt_core::bot_translate::BOT_TRANSLATE_LABEL),
+                None,
+            ));
             false
         });
     Ok(())

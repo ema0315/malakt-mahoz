@@ -8512,8 +8512,13 @@ impl AiPane {
                     .right_menu(move |menu, window, cx| {
                         let menu = group_menu(menu, window, cx);
                         let choice = shared.read(cx).translate_choice(id);
+                        let web = shared
+                            .read(cx)
+                            .page(id)
+                            .is_some_and(|p| crate::browser::is_web(&p.url));
                         let (translate, close, end) =
                             (shared.clone(), shared.clone(), shared.clone());
+                        let ask = shared.clone();
                         let menu = match choice {
                             Some((label, can)) => menu.item(
                                 PopupMenuItem::new(label)
@@ -8529,6 +8534,19 @@ impl AiPane {
                             None => menu,
                         };
                         menu.item(
+                            PopupMenuItem::new(malakt_words::tell(
+                                malakt_core::bot_translate::BOT_TRANSLATE_LABEL,
+                            ))
+                            .icon(app_icon("bot"))
+                            .disabled(!web)
+                            .on_click(move |_, _, cx| {
+                                ask.update(cx, |terms, cx| {
+                                    terms.activate(Some(id), cx);
+                                    terms.bot_translate(id, cx);
+                                })
+                            }),
+                        )
+                        .item(
                             PopupMenuItem::new(say!("タブを閉じる"))
                                 .icon(app_icon("x"))
                                 .on_click(move |_, _, cx| {

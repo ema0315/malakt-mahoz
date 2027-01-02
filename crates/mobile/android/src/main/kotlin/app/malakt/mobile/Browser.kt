@@ -47,6 +47,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
 
 val HEARS by lazy { listOf(WebViewFeature.WEB_MESSAGE_LISTENER, WebViewFeature.DOCUMENT_START_SCRIPT).all(WebViewFeature::isFeatureSupported) }
 
@@ -414,10 +415,13 @@ fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier, solo: Term
 }
 
 fun pageMenu(m: Mobile, browsing: Browsing, context: Context, at: Rect) {
-    m.layers.menu(at, choices(m, browsing, context), Corner.TopRight)
+    m.run {
+        val menu = m.send(native("page_menu", "url" to browsing.page.orEmpty()))
+        m.layers.menu(at, choices(m, browsing, context, menu), Corner.TopRight)
+    }
 }
 
-private fun choices(m: Mobile, browsing: Browsing, context: Context) = listOf(
+private fun choices(m: Mobile, browsing: Browsing, context: Context, menu: JSONObject) = listOf(
     Choice(tr("ページ内を検索"), "search") { browsing.finding = true },
     Choice(if (browsing.translation == Translated.Done) tr("原文に戻す") else tr("Google で翻訳"), "languages") {
         m.run {
@@ -426,6 +430,7 @@ private fun choices(m: Mobile, browsing: Browsing, context: Context) = listOf(
             else browsing.translate(page.text("script"), page.text("to"))
         }
     },
+    Choice(tr("botで翻訳"), "bot") { m.askBot(menu.text("ask")) },
     Choice(tr("印刷"), "printer") { m.attempt { browsing.print(context) } },
     Choice(tr("URL をコピー"), "copy") { m.copy(browsing.page.orEmpty()) },
     Choice(tr("保存"), "file-down") { browsing.offer(browsing.page) },
