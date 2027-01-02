@@ -16,13 +16,14 @@ use crate::ai::{self, EnvFn, GithubAccount, Session};
 use crate::ai_settings::AiRow;
 use crate::term;
 
-const ROWS: [(&str, AiRow); 10] = [
+const ROWS: [(&str, AiRow); 11] = [
     ("AiCustom", AiRow::Custom),
     ("AiServer", AiRow::Server),
     ("AiChatGpt", AiRow::ChatGpt),
     ("AiUsageShell", AiRow::UsageShell),
     ("AiKey", AiRow::Key),
     ("AiAgentShell", AiRow::AgentShell),
+    ("AiClaudeQuota", AiRow::ClaudeQuota),
     ("AiCoordinator", AiRow::Coordinator),
     ("AiShell", AiRow::Shell),
     ("AiAcpShell", AiRow::AcpShell),
@@ -102,6 +103,10 @@ fn drawn(id: &str, session: &Session, cx: &App) -> Value {
         "AiAgentShell" => {
             let same = say!("標準（{shell}）", shell = terms.acp_shell().name());
             shells(session.agent_profile.as_deref(), &same, cx)
+        }
+        "AiClaudeQuota" => {
+            let value = crate::usage::claude_quota_on(cx).to_string();
+            json!({"look": "switch", "value": value})
         }
         "AiCoordinator" => coordinator(ai::shared(cx).read(cx)),
         "AiServer" => {
@@ -290,6 +295,7 @@ impl Remote {
                 false => s.set_local_url(&value, cx),
             }),
             "AiCoordinator" => root.update(cx, |s, cx| s.set_coordinator(picked, cx)),
+            "AiClaudeQuota" => root.update(cx, |s, cx| s.set_claude_quota(value == "true", cx)),
             _ => {
                 let place = ask["id"].as_str().and_then(|id| id.split_once('/'));
                 let (bot, chat) = place.unwrap_or_default();

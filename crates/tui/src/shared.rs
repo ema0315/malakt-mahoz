@@ -24,7 +24,7 @@ pub const WATCH_ASK: &str = "AiWatchInstruction";
 pub const AUTO_UPDATE: &str = "update.auto";
 const UPDATE_OFF: &str = "off";
 
-const IN_A_TERMINAL: [&str; 51] = [
+const IN_A_TERMINAL: [&str; 52] = [
     LANGUAGE,
     "AutoUpdate",
     "TaskStatus",
@@ -37,6 +37,7 @@ const IN_A_TERMINAL: [&str; 51] = [
     "AiServer",
     "AiKey",
     "AiEffort",
+    "AiClaudeQuota",
     "AiCoordinator",
     "AiShell",
     "AiAcpShell",
@@ -370,6 +371,7 @@ mod tests {
                 LOCAL_URL,
                 KEY,
                 EFFORT,
+                "AiClaudeQuota",
                 COORDINATOR,
                 "AiAutoRun",
                 AUTONOMY,

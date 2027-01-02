@@ -11,9 +11,9 @@ pub struct Help {
     pub prompt: String,
 }
 
-pub fn help(plan: Plan, file: &Path, shell: &Shell) -> Option<Help> {
+pub fn help(plan: Plan, file: &Path, shell: &Shell, experimental: bool) -> Option<Help> {
     match plan {
-        Plan::ClaudeCode => Some(claude(file, shell)),
+        Plan::ClaudeCode => Some(claude(file, shell, experimental)),
         Plan::CursorAgent => Some(grok(
             shell,
             say!("cursor-agent usage --json か agent-host usage --json").to_string(),
@@ -30,7 +30,7 @@ pub fn help(plan: Plan, file: &Path, shell: &Shell) -> Option<Help> {
     }
 }
 
-fn claude(file: &Path, shell: &Shell) -> Help {
+fn claude(file: &Path, shell: &Shell, experimental: bool) -> Help {
     let mut file = file.display().to_string();
     if shell.is_wsl() {
         file = malakt_ai::in_wsl(&file).unwrap_or(file);
@@ -47,8 +47,14 @@ fn claude(file: &Path, shell: &Shell) -> Help {
         say!("・同じフォルダの一時ファイルに書いてから、書き出し先に置き換えてください。フォルダがなければ作ってください。").to_string(),
         say!("・settings.json のコマンドに書くパスは / で区切ってください。").to_string(),
     ];
+    let mut why = vec![say!("ターミナルの Claude Code の statusline が書き出した、60 秒以内の値を表示します。ACP の bot の返事では更新されません。").to_string()];
+    if !experimental {
+        why.push(
+            say!("「実験的機能を有効にする」をオンにすると、設定なしで表示できます。").to_string(),
+        );
+    }
     Help {
-        why: vec![say!("ターミナルの Claude Code の statusline が書き出した、60 秒以内の値を表示します。ACP の bot の返事では更新されません。").to_string()],
+        why,
         prompt: prompt.join("\n"),
     }
 }
@@ -101,17 +107,17 @@ mod tests {
     fn only_the_plans_a_user_can_set_up_offer_help() {
         let file = Path::new("/q7xk2mvp/claude-statusline.json");
         for plan in [Plan::ClaudeCode, Plan::CursorAgent, Plan::GrokBuild] {
-            assert!(help(plan, file, &bash()).is_some(), "{plan:?}");
+            assert!(help(plan, file, &bash(), false).is_some(), "{plan:?}");
         }
         for plan in [Plan::Cursor, Plan::ChatGpt, Plan::Go, Plan::Antigravity] {
-            assert!(help(plan, file, &bash()).is_none(), "{plan:?}");
+            assert!(help(plan, file, &bash(), false).is_none(), "{plan:?}");
         }
     }
 
     #[test]
     fn the_claude_code_prompt_names_the_file_as_its_shell_reaches_it() {
         let file = Path::new(r"C:\q7xk2mvp\ai-files\claude-statusline.json");
-        let prompt = |shell: &Shell| help(Plan::ClaudeCode, file, shell).unwrap().prompt;
+        let prompt = |shell: &Shell| help(Plan::ClaudeCode, file, shell, false).unwrap().prompt;
         let wsl = Shell::Wsl {
             distro: "y9fz3wqd".into(),
         };
@@ -120,9 +126,16 @@ mod tests {
     }
 
     #[test]
+    fn the_switch_is_suggested_only_while_it_is_off() {
+        let file = Path::new("/q7xk2mvp/claude-statusline.json");
+        let why = |on| help(Plan::ClaudeCode, file, &bash(), on).unwrap().why;
+        assert_eq!(why(false).len(), why(true).len() + 1);
+    }
+
+    #[test]
     fn each_grok_build_is_asked_to_check_its_own_command() {
         let file = Path::new("/q7xk2mvp");
-        let prompt = |plan| help(plan, file, &bash()).unwrap().prompt;
+        let prompt = |plan| help(plan, file, &bash(), false).unwrap().prompt;
         assert!(prompt(Plan::CursorAgent).contains("agent-host login"));
         assert!(prompt(Plan::GrokBuild).contains("grok usage --json"));
         assert!(prompt(Plan::GrokBuild).contains("grok login"));
