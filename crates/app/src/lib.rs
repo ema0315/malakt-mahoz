@@ -130,6 +130,7 @@ mod update_note;
 mod update_window;
 pub mod url_drag;
 pub mod usage;
+mod usage_help;
 pub mod warm;
 mod webview;
 pub mod ws_drag;

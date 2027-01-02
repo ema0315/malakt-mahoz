@@ -368,7 +368,8 @@ private let settle: UInt64 = 1_500_000_000
         let today = Calendar.current.startOfDay(for: Date())
         let last = Calendar.current.date(byAdding: .year, value: 4, to: today) ?? today
         let old = links.keys.filter { $0.hasPrefix("occurrence.") }.compactMap { TimeInterval($0.split(separator: ".")[1]) }.min()
-        let first = old.map { Date(timeIntervalSince1970: $0 - 86_400) } ?? today
+        let longest = Calendar.current.date(byAdding: .year, value: -4, to: today) ?? today
+        let first = old.map { min(Date(timeIntervalSince1970: $0 - 86_400), longest) } ?? today
         let (past, coming) = await Task.detached { () -> ([EKEvent], [EKEvent]) in
             let read = { (from: Date, to: Date) in store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: [calendar])) }
             return (first < today ? read(first, today) : [], read(today, last).sorted { $0.startDate < $1.startDate })
@@ -463,7 +464,13 @@ private let settle: UInt64 = 1_500_000_000
         made.title = entry.text("title")
         made.notes = entry.text("description")
         made.isCompleted = entry.flag("done")
+        let before = made.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
         made.dueDateComponents = parsedDate(entry.text("due")).map { Calendar.current.dateComponents(parts, from: $0) }
+        if let before, let due = made.dueDateComponents.flatMap({ Calendar.current.date(from: $0) }), due != before {
+            made.alarms = made.alarms?.map { alarm in
+                alarm.absoluteDate.map { EKAlarm(absoluteDate: $0.addingTimeInterval(due.timeIntervalSince(before))) } ?? alarm
+            }
+        }
         if let due = parsedDate(entry.text("due")) { for before in rings { made.addAlarm(EKAlarm(absoluteDate: due.addingTimeInterval(Double(-before * 60)))) } }
         try store.save(made, commit: true)
         return made.linkKey

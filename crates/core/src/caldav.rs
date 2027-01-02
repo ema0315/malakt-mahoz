@@ -451,7 +451,7 @@ impl Store {
     pub fn read_only_task_ids(&self) -> Result<HashSet<Id>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT i.task_id FROM caldav_items i \
-             JOIN caldav_calendars c ON c.id = i.calendar_id WHERE c.read_only \
+             JOIN caldav_calendars c ON c.id = i.calendar_id WHERE c.read_only AND c.workspace_id IS NOT NULL \
              UNION SELECT t.id FROM tasks t \
              JOIN caldav_calendars c ON c.workspace_id = t.workspace_id WHERE c.read_only",
         )?;

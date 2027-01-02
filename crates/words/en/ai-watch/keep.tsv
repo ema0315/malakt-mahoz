@@ -36,6 +36,8 @@ crates/ai/src/forge_watch.rs	*
 crates/ai/src/fresh.rs	\n\n（アプリからの知らせ: 書き換えられたアーティファクト）\n
 crates/ai/src/handing.rs	\n## ユーザー\n
 crates/ai/src/handing.rs	\n（アプリから: 会話が長いので、ここにあった古いやり取りを省きました。）\n
+crates/ai/src/handing.rs	\n## アシスタント\n
+crates/ai/src/handing.rs	\n## ツール 
 crates/ai/src/handing.rs	（アプリから: 指示とここまでの会話はシステムプロンプトにあります。その続きです。）\n
 crates/ai/src/page.rs	\n…（全 {total} 文字のうち、はじめの {MAX_CHARS} 文字）
 crates/ai/src/script.rs	\n# これまでの会話\n

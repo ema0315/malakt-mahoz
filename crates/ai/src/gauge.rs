@@ -74,6 +74,10 @@ impl Plan {
         )
     }
 
+    pub fn unreadable(self) -> bool {
+        self == Plan::Cursor
+    }
+
     pub fn page(self) -> &'static str {
         match self {
             Plan::ChatGpt | Plan::Codex => meter::CODEX_PAGE,
@@ -454,7 +458,8 @@ impl Gauge {
             Billing::Api(_) => self.bill_drawn(),
         };
         if billing != Billing::Free {
-            told["fault"] = json!(self.fault);
+            let hidden = matches!(billing, Billing::Plan(plan) if plan.unreadable());
+            told["fault"] = json!(self.fault.as_ref().filter(|_| !hidden));
             told["note"] = json!(self.note);
             told["again"] = json!(self.again);
         }
@@ -471,8 +476,19 @@ impl Gauge {
 
     fn plan_drawn(&self, plan: Plan) -> Value {
         let Some(meter) = &self.meter else {
-            let face = if plan.needs_official_usage() {
-                json!({"text": if self.fault.is_some() { meter::unavailable() } else { "…".into() }})
+            let face = if plan.unreadable() {
+                let text = self
+                    .context
+                    .as_ref()
+                    .map_or_else(|| say!("使用量").to_string(), |c| c.text());
+                json!({ "text": text })
+            } else if plan.needs_official_usage() {
+                let text = match &self.fault {
+                    Some(fault) if *fault == meter::unset() => meter::unset(),
+                    Some(_) => meter::unavailable(),
+                    None => "…".into(),
+                };
+                json!({ "text": text })
             } else {
                 json!({"ring": 0., "tone": tone(0.)})
             };
@@ -481,7 +497,7 @@ impl Gauge {
                 "label": say!("使用量"),
                 "head": self.head(self.provider.label(), None, Some(plan.page())),
                 "rows": [],
-                "waiting": self.fault.is_none(),
+                "waiting": self.fault.is_none() && !plan.unreadable(),
             });
         };
         let (peak, now) = (meter.peak(), now_unix());
@@ -753,6 +769,26 @@ mod tests {
             reset_label(now + 4 * 86_400 + 20 * 3600, now),
             "12/14 (月) 9:00 にリセット"
         );
+    }
+
+    #[test]
+    fn an_api_key_grok_build_draws_neither_a_missing_usage_nor_a_wait() {
+        let mut gauge = Gauge::of(Provider::Cursor);
+        gauge.fault = Some(meter::unavailable());
+        let drawn = gauge.drawn();
+        assert!(drawn["fault"].is_null());
+        assert_eq!(drawn["face"]["text"], "使用量");
+        assert_eq!(drawn["waiting"], false);
+        assert_eq!(drawn["head"]["page"], meter::CURSOR_PAGE);
+    }
+
+    #[test]
+    fn claude_code_that_was_never_set_up_says_so_below_the_input() {
+        let mut gauge = Gauge::of(Plan::ClaudeCode.provider());
+        gauge.fault = Some(meter::unset());
+        let drawn = gauge.drawn();
+        assert_eq!(drawn["face"]["text"], "未設定");
+        assert_eq!(drawn["fault"], "未設定");
     }
 
     #[test]
