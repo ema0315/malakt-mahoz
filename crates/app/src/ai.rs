@@ -3759,8 +3759,10 @@ impl Session {
             let model = session.update(cx, |g, _| g.model_picked.take());
             if let Some((whose, opened)) = whose.zip(opened) {
                 self.keep_fitted(&opened, &choice, &whose, cx);
-            } else if session.update(cx, |g, _| std::mem::take(&mut g.effort_picked)) {
-                self.keep_effort(&choice, cx);
+            } else {
+                if session.update(cx, |g, _| std::mem::take(&mut g.effort_picked)) {
+                    self.keep_effort(&choice, cx);
+                }
                 if let Some((provider, model)) = model {
                     self.keep_picked_model(provider, &model, cx);
                 }
