@@ -154,6 +154,8 @@ The documents are written in Japanese.
 - [Automatic updates](docs/update.md)
 - [Export format](docs/export.md)
 
+The Android app translates web pages with [Google Translate](https://cloud.google.com/translate) through ML Kit. ML Kit sends its usage metrics to Google.
+
 ## License
 
 Apache-2.0

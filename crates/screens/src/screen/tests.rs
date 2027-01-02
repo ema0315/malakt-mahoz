@@ -1818,24 +1818,15 @@ fn every_notice_without_a_rule_stays_in_the_list() {
 }
 
 #[test]
-fn the_menu_of_a_page_translates_it_and_goes_back() {
+fn the_menu_of_a_page_has_the_request_that_asks_the_bot_to_translate_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = crate::Client::open(dir.path().join("k92cvb")).unwrap();
-    let mut menu = |url: &str| -> Value {
-        let ask = json!({"op":"native","action":"page_menu","url":url});
-        serde_json::from_str(&m.call(&ask.to_string())).unwrap()
-    };
-    let page = "https://q7xk2mvp.example/a";
-    let shown = menu(page);
-    assert_eq!(shown["name"], "ページを翻訳");
+    let ask =
+        json!({"op":"native","action":"page_menu","url":"https://q7xk2mvp.example/a"});
+    let got: Value = serde_json::from_str(&m.call(&ask.to_string())).unwrap();
     assert_eq!(
-        shown["ask"],
+        got["ask"],
         "https://q7xk2mvp.example/a を日本語に翻訳して"
-    );
-    let back = menu(shown["to"].as_str().unwrap());
-    assert_eq!(
-        (&back["name"], &back["to"]),
-        (&json!("原文に戻す"), &json!(page))
     );
 }
 

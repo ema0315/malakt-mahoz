@@ -113,6 +113,9 @@ class Browsing(app: Context) {
     var away by mutableStateOf("")
         private set
     var moved: (String) -> Unit = {}
+    var translation by mutableStateOf<Translated?>(null)
+        private set
+    private var turn = 0
     private var asked = ""
     val aim get() = page ?: asked
 
@@ -141,6 +144,7 @@ class Browsing(app: Context) {
             override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) {
                 loading = true
                 fault = ""
+                dismissTranslation()
                 read(url)
             }
 
@@ -163,6 +167,24 @@ class Browsing(app: Context) {
         }
         setDownloadListener { url, _, _, _, _ -> if (webURL(url) != null) offer(url) }
         setFindListener { _, count, done -> if (done) missing = count == 0 }
+    }
+
+    fun dismissTranslation() {
+        turn++
+        translation = null
+    }
+
+    suspend fun translate(script: String, to: String) {
+        if (translation == Translated.Running) return
+        val mine = ++turn
+        translation = Translated.Running
+        val result = translatePage(web, script, to) { mine == turn }
+        if (mine == turn) translation = result
+    }
+
+    suspend fun restore(script: String) {
+        dismissTranslation()
+        restorePage(web, script)
     }
 
     private fun read(url: String) {
@@ -360,6 +382,7 @@ fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier, solo: Term
                 RemoveX(tr("閉じる"), "download-close") { browsing.offer(null) }
             }
         }
+        TranslationBar(m, browsing)
         if (browsing.finding) FindBar(browsing)
         Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
             if (browsing.away.isNotEmpty()) Column(Modifier.padding(s(4)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
@@ -393,15 +416,21 @@ fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier, solo: Term
 
 fun pageMenu(m: Mobile, browsing: Browsing, context: Context, at: Rect) {
     m.run {
-        val translation = m.send(native("page_menu", "url" to browsing.page.orEmpty()))
-        m.layers.menu(at, choices(m, browsing, context, translation), Corner.TopRight)
+        val menu = m.send(native("page_menu", "url" to browsing.page.orEmpty()))
+        m.layers.menu(at, choices(m, browsing, context, menu), Corner.TopRight)
     }
 }
 
-private fun choices(m: Mobile, browsing: Browsing, context: Context, translation: JSONObject) = listOf(
+private fun choices(m: Mobile, browsing: Browsing, context: Context, menu: JSONObject) = listOf(
     Choice(tr("ページ内を検索"), "search") { browsing.finding = true },
-    Choice(translation.text("name"), "languages") { browsing.go(translation.text("to")) },
-    Choice(tr("botで翻訳"), "bot") { m.askBot(translation.text("ask")) },
+    Choice(if (browsing.translation == Translated.Done) tr("原文に戻す") else tr("Google で翻訳"), "languages") {
+        m.run {
+            val page = m.send(native("page_script"))
+            if (browsing.translation == Translated.Done) browsing.restore(page.text("script"))
+            else browsing.translate(page.text("script"), page.text("to"))
+        }
+    },
+    Choice(tr("botで翻訳"), "bot") { m.askBot(menu.text("ask")) },
     Choice(tr("印刷"), "printer") { m.attempt { browsing.print(context) } },
     Choice(tr("URL をコピー"), "copy") { m.copy(browsing.page.orEmpty()) },
     Choice(tr("保存"), "file-down") { browsing.offer(browsing.page) },

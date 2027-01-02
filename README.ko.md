@@ -154,6 +154,8 @@ mise run api      # api/*.tsp에서 도구 목록 생성
 - [자동 업데이트](docs/update.md)
 - [내보내기 형식](docs/export.md)
 
+Android 앱의 페이지 번역은 ML Kit의 [Google Translate](https://cloud.google.com/translate)를 사용합니다. ML Kit의 사용 측정값은 Google에 전송됩니다.
+
 ## 라이선스
 
 Apache-2.0

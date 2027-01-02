@@ -15,3 +15,11 @@
 期限が近いタスク@home	Due soon
 アドレス@peer	IP
 「{name}」の AI の更新（{tracked}）を元に戻しますか？	Undo the AI update ({tracked}) to "{name}"?
+Google で翻訳	Translate with Google
+翻訳中	Translating
+翻訳できませんでした	Couldn’t translate
+翻訳の免責事項	Translation disclaimer
+ページの言語を判定できませんでした	Couldn’t detect the page language
+ページの言語の翻訳に対応していません	Translation from this page’s language isn’t supported
+表示言語への翻訳に対応していません	Translation into your display language isn’t supported
+ページは表示言語で書かれています	The page is already in your display language
