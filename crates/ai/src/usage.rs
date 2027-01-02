@@ -667,6 +667,10 @@ pub fn unavailable() -> String {
     say!("未取得").into()
 }
 
+pub fn unset() -> String {
+    say!("未設定").into()
+}
+
 pub fn claude_meter(status: &Value, now: i64) -> Result<Meter, String> {
     let limits = &status["rate_limits"];
     let windows: Vec<_> = [("five_hour", 300), ("seven_day", 10080)]
