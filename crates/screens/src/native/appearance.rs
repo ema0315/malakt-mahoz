@@ -188,6 +188,9 @@ pub fn field(s: &Store, form: &mut Form) -> Result<()> {
         let hex = |color: Option<Color>| color.map(Color::hex).unwrap_or_default();
         let look = &theme.look;
         let scene = theme.scene.key().unwrap_or_default();
+        if !scene.is_empty() && !scene_named(&scene) {
+            continue;
+        }
         let (accent, light, dark) = (hex(look.accent), hex(look.light), hex(look.dark));
         let (clear, blur) = (theme.clear.to_string(), theme.blur.to_string());
         let mut data = Values::new();
