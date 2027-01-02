@@ -97,9 +97,11 @@ pub(super) fn seated(live: &Value, place: &str) -> Value {
     Value::Object(lines.collect())
 }
 
-pub(super) fn merged(phone: &Value, pc: &Value, live: &Value) -> Value {
+pub(super) fn merged(phone: &Value, pc: &Value, live: &Value, q: &str) -> Value {
     let catalog = crate::settings_catalog();
-    let find = |id: &str| {
+    let q = q.to_lowercase();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let find = |places: [&Value; 2], id: &str| {
         let whose = row(id)?;
         let from = match whose {
             Whose::Phone => phone,
@@ -107,6 +109,7 @@ pub(super) fn merged(phone: &Value, pc: &Value, live: &Value) -> Value {
         };
         let spec = || rows(&catalog).find(|spec| spec["id"] == id && !live[id].is_null());
         let line = rows(&from["pages"]).find(|line| line["id"] == id);
+        let added = line.is_none();
         let mut found = line.or_else(spec)?.clone();
         if whose == Whose::Live {
             if live[id].is_null() && !SEATED.contains(&id) {
@@ -118,7 +121,8 @@ pub(super) fn merged(phone: &Value, pc: &Value, live: &Value) -> Value {
         if found["look"] == "catch_os" {
             found["look"] = json!("switch");
         }
-        Some(found)
+        (!added || malakt_screens::screen::setting_matches(&words, &places, &found))
+            .then_some(found)
     };
     let part = |of: &Value, inside: &str, lines: Vec<Value>| {
         let mut part = json!({"id": of["id"], "name": of["name"], "icon": of["icon"]});
@@ -134,14 +138,17 @@ pub(super) fn merged(phone: &Value, pc: &Value, live: &Value) -> Value {
         for (name, value) in live[twin].as_object()? {
             line[name] = value.clone();
         }
-        Some(line)
+        let pc = json!("PC");
+        malakt_screens::screen::setting_matches(&words, &[&pc], &line).then_some(line)
     });
     let own = json!({"id": "Pc", "name": "PC", "icon": "monitor", "rows": own.collect::<Vec<_>>()});
     let pages: Vec<Value> = all(&catalog)
         .filter_map(|page| {
             let sections = all(&page["sections"]).filter_map(|section| {
+                let places = [&page["name"], &section["name"]];
                 let specs = all(&section["rows"]).filter_map(|spec| spec["id"].as_str());
-                part(section, "rows", specs.filter_map(find).collect())
+                let lines = specs.filter_map(|id| find(places, id)).collect();
+                part(section, "rows", lines)
             });
             let own = (page["id"] == "General" && all(&own["rows"]).next().is_some())
                 .then(|| own.clone());

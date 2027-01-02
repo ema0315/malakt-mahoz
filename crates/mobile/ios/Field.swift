@@ -373,7 +373,7 @@ extension UIScrollView {
 
 final class Presses: NSObject, UIGestureRecognizerDelegate {
     private static let shared = Presses()
-    private static var away = false
+    private(set) static var away = false
     static var dismissals = 0
 
     static func watch(_ view: UIView) {

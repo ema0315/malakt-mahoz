@@ -135,7 +135,7 @@ fn system(args: &[String], input: &Path) -> io::Result<Output> {
     Err(io::ErrorKind::NotFound.into())
 }
 
-fn in_wsl(path: &str) -> Option<String> {
+pub fn in_wsl(path: &str) -> Option<String> {
     let (drive, rest) = path.split_once(":\\")?;
     (drive.len() == 1).then(|| {
         format!(

@@ -783,13 +783,14 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         "screen:settings" => {
             let own = at_home(path, input)?;
             if !far.edit {
-                return Ok(whose::merged(&own, &Value::Null, &Value::Null));
+                return Ok(whose::merged(&own, &Value::Null, &Value::Null, &is("q")));
             }
+            let q = is("q");
             std::thread::scope(|both| {
                 let live = both.spawn(|| tell(&far, in_my_language(json!({"do": "live"}))));
                 let theirs = pass(path, far.clone(), ask, input)?;
                 let live = live.join().ok().and_then(Result::ok).unwrap_or_default();
-                Ok(whose::merged(&own, &theirs, &live))
+                Ok(whose::merged(&own, &theirs, &live, &q))
             })
         }
         "screen:look" => look(path, far, ask, input),

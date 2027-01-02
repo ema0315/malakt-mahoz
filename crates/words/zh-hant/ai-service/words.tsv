@@ -412,3 +412,20 @@ pages は「3」か「11-20」の形で指定してください	請以「3」或
 送信先 {name}	傳送目標 {name}
 操作 {name}	操作 {name}
 想定と違う操作です: {what}	與預期不同的操作：{what}
+取得できない理由	無法取得的原因
+AI に送るプロンプト	傳給 AI 的提示詞
+ターミナルの Claude Code の statusline が書き出した、60 秒以内の値を表示します。ACP の bot の返事では更新されません。	顯示終端機中 Claude Code 的 statusline 在 60 秒內寫出的值。ACP bot 的回覆不會更新它。
+{shell} の Claude Code の statusline を設定して、使用量をファイルに書き出してください。	請設定 {shell} 中 Claude Code 的 statusline，把使用量寫入檔案。
+・設定ファイル（~/.claude/settings.json）は、変える前にコピーを取ってください。	- 修改設定檔（~/.claude/settings.json）之前請先複製一份。
+・statusLine の設定があれば、今の表示とほかの設定は変えずに、同じ標準入力の JSON を書き出しにも渡してください。なければ type を command にして追加してください。	- 如果已經設定了 statusLine，請保持目前的顯示和其他設定不變，把標準輸入的同一份 JSON 也傳給寫出處理。沒有的話，請以 type 為 command 新增。
+・書き出すのは rate_limits の five_hour と seven_day の used_percentage と resets_at だけで、標準入力と同じ構造の JSON にしてください。ない枠は省いてください。	- 只寫出 rate_limits 中 five_hour 和 seven_day 的 used_percentage 與 resets_at，JSON 結構與標準輸入相同。沒有的部分請省略。
+・書き出し先: {file}	- 寫出位置: {file}
+・同じフォルダの一時ファイルに書いてから、書き出し先に置き換えてください。フォルダがなければ作ってください。	- 請先寫到同一資料夾的暫存檔，再取代目標檔案。沒有該資料夾就建立。
+・settings.json のコマンドに書くパスは / で区切ってください。	- settings.json 的 command 中的路徑請用 / 分隔。
+cursor-agent usage --json か agent-host usage --json	cursor-agent usage --json 或 agent-host usage --json
+{shell} の Grok Build で、使用量を取得できるようにしてください。	請讓 {shell} 中的 Grok Build 可以取得使用量。
+・{command} が JSON で使用量を返すか確かめてください。	- 請確認 {command} 是否以 JSON 回傳使用量。
+・コマンドがないか対応していなければ、{install} で最新のバージョンを入れてください。	- 如果沒有該指令或不支援，請用 {install} 安裝最新版本。
+・サインインしていなければ、{login} の手順を教えてください。	- 如果還沒有登入，請告訴我 {login} 的步驟。
+・最後に {command} が使用量を返すことを確かめてください。	- 最後請確認 {command} 能回傳使用量。
+{shell} の {command} が返す使用量を表示します。対応するバージョンの Grok Build にサインインすると取得できます。	顯示 {shell} 中 {command} 回傳的使用量。登入支援該功能的 Grok Build 版本後即可取得。
