@@ -12485,7 +12485,7 @@ impl Session {
             .map_err(gone)?;
         }
         if let crate::usage::Billing::Plan(plan) = crate::usage::billing(provider, model) {
-            cx.update(|cx| crate::usage::used(plan, cx));
+            cx.update(|cx| crate::usage::used_in(plan, &seat.shell, cx));
         }
         Ok(value)
     }
@@ -12563,7 +12563,7 @@ impl Session {
                     this,
                     compat,
                     missing,
-                    (&display, &more),
+                    (&display, &more, &shell),
                     &mut agent,
                     writing.as_deref_mut(),
                     cx,
@@ -12612,9 +12612,10 @@ impl Session {
             .await
             .map_err(failed)?;
         let following: Following = Some((&mut turn, writing));
-        let output = Self::read_following(this, &handle, &events, following, true, cx)
-            .await
-            .map_err(failed);
+        let output =
+            Self::read_following(this, &handle, &events, following, true, Some(&shell), cx)
+                .await
+                .map_err(failed);
         let listed = turn.listed().to_vec();
         let mut agent = kept::Agent {
             seat,
@@ -12642,7 +12643,7 @@ impl Session {
         this: &Live,
         compat: &'static Compat,
         missing: &str,
-        (display, more): (&str, &str),
+        (display, more, shell): (&str, &str, &Shell),
         agent: &mut kept::Agent,
         writing: Option<&mut Writing>,
         cx: &mut AsyncApp,
@@ -12662,7 +12663,9 @@ impl Session {
         })
         .map_err(gone)?;
         let following: Following = Some((&mut agent.turn, writing));
-        let output = Self::read_following(this, &agent.handle, &agent.events, following, true, cx)
+        let events = &agent.events;
+        let handle = &agent.handle;
+        let output = Self::read_following(this, handle, events, following, true, Some(shell), cx)
             .await
             .map_err(failed)?;
         acp_text(compat, missing, &agent.turn, output)
@@ -12966,7 +12969,7 @@ impl Session {
             .await
             .map_err(failed)?;
         let following: Following = Some((&mut *stream, writing));
-        let output = Self::read_following(this, &handle, &events, following, false, cx)
+        let output = Self::read_following(this, &handle, &events, following, false, None, cx)
             .await
             .map_err(failed)?;
         let last = handle.was_stopped() && stream.result().is_none()
@@ -13958,7 +13961,7 @@ impl Session {
         let (handle, events, late) =
             Self::start_following(this, &spec, limit, thinking, None, cx).await?;
         let _ends = limit.map(|_| EndsWhenDropped(handle.clone()));
-        let output = Self::read_following(this, &handle, &events, follow, false, cx).await?;
+        let output = Self::read_following(this, &handle, &events, follow, false, None, cx).await?;
         if late.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
@@ -14048,6 +14051,7 @@ impl Session {
         rx: &kept::Events,
         mut follow: Following<'_>,
         stays: bool,
+        quota_in: Option<&Shell>,
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
         let dropped = || std::io::Error::other(say!("チャットが閉じられました"));
@@ -14094,8 +14098,9 @@ impl Session {
                                 Some((stream, writing)) => {
                                     let before = stream.shown().len();
                                     let logged = stream.line(&line);
-                                    if let Some(status) = stream.take_quota() {
-                                        crate::usage::heard(&status, cx);
+                                    let status = stream.take_quota();
+                                    if let Some((status, shell)) = status.zip(quota_in) {
+                                        crate::usage::heard(&status, shell, cx);
                                     }
                                     let changed = s.cli_doing.as_deref() != stream.doing();
                                     if changed && !beside {

@@ -546,7 +546,7 @@ impl Remote {
                 if let crate::usage::Billing::Plan(plan) =
                     crate::usage::billing(asked.provider, &asked.model)
                 {
-                    crate::usage::used(plan, cx);
+                    crate::usage::used_in(plan, &request.shell, cx);
                 }
                 let asks = done.as_deref().is_ok_and(side::asks_other);
                 if let Some(other) = request.other.clone().filter(|_| asks) {
