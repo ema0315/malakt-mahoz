@@ -84,6 +84,7 @@ struct Branch: Equatable {
     private var workspace = ""
     private(set) var routine = ""
     private var fresh = false
+    var recall = ""
     private var turn = 0
     private var rescued: (before: String, after: String)?
     private var job: Task<Void, Never>?
@@ -207,9 +208,9 @@ struct Branch: Equatable {
     private func read() async throws {
         let turn = turn
         if id.isEmpty && !fresh && routine.isEmpty && thread == nil {
-            let last = try await m.read(screen("chats", ["q": ""])).rows("rows").first { $0.obj("bot").selfID == bot }
+            let mine = try await m.read(screen("chats", ["q": ""])).rows("rows").filter { $0.obj("bot").selfID == bot }
             guard turn == self.turn else { return }
-            id = last?.selfID ?? ""
+            id = (mine.first { $0.selfID == recall } ?? mine.first)?.selfID ?? ""
         }
         let next = try await m.read(ask())
         guard turn == self.turn else { return }
@@ -785,6 +786,7 @@ extension Mobile {
         let found = fresh || kept != nil && wanted.isEmpty ? nil : left(own, wanted)
         if let kept, found == nil { return kept }
         let made = found ?? Talk(self, own)
+        if found == nil && !fresh { made.recall = (window ?? self.window).chats[own] ?? "" }
         talks[key] = made
         return made
     }

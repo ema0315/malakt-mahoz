@@ -35,6 +35,7 @@ struct Place: Hashable {
     @Published var name = ""
     private static let local: Set<String> = ["open", "limit", "quick"]
     private var seen = ""
+    var chats: [String: String] = [:]
     @Published var lists: [String: Record] = [:]
     @Published var picked: [String] = []
     @Published var folded: [String] = []
@@ -128,7 +129,7 @@ struct Place: Hashable {
 
     func record() -> Record {
         json([
-            "place": place.json, "task": task, "name": name, "back": back.map(\.json), "ahead": ahead.map(\.json), "lists": lists,
+            "place": place.json, "task": task, "name": name, "back": back.map(\.json), "ahead": ahead.map(\.json), "lists": lists, "chats": chats,
         ])
     }
 
@@ -140,6 +141,7 @@ struct Place: Hashable {
         back = record.rows("back").map { Place($0) }
         ahead = record.rows("ahead").map { Place($0) }
         lists = record.obj("lists").compactMapValues { $0 as? Record }
+        chats = record.obj("chats").compactMapValues { $0 as? String }
         if place.tabbed { terminal.turn(place.kind) }
         return self
     }
@@ -173,5 +175,9 @@ struct Place: Hashable {
         }
     }
 
-    func copied() -> Window { Window().restore(settled(record()) as? Record ?? [:]) }
+    func copied() -> Window {
+        let made = Window().restore(settled(record()) as? Record ?? [:])
+        made.chats = [:]
+        return made
+    }
 }
