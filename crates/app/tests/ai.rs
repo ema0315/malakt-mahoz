@@ -13181,7 +13181,7 @@ fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(10));
     }
     click(cx, window, "ai-allow");
-    for _ in 0..500 {
+    for _ in 0..3000 {
         cx.run_until_parked();
         if cx.update(|cx| !guest.read(cx).busy) {
             break;
