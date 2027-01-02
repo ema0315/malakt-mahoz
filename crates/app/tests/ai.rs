@@ -18510,7 +18510,7 @@ fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut
     let work = world.files.path().join("h3nd8wzr");
     std::fs::create_dir(&work).unwrap();
     let claude = bin.join("claude");
-    executable::write(&claude, "#!/bin/sh\necho ready-q7xk\n");
+    executable::write(&claude, "#!/bin/sh\necho ready-q7xk\nread x\n");
     let ask = |cx: &mut TestAppContext, call: &str, tool: &str, args: serde_json::Value| {
         world.tool(call, tool, args);
         world.reply(text_reply("吾輩は猫である。"));
@@ -21233,6 +21233,7 @@ fn the_switches_of_the_ai_behavior_stay_flipped_after_a_restart(
 
 #[gpui_kit::test]
 fn the_experimental_switch_is_offered_for_claude_code_only(cx: &mut TestAppContext) {
+    agents_do_not_start(cx);
     start(cx);
     let (window, view) = open(cx, size(px(1600.), px(2000.)));
     let shown = |cx: &mut TestAppContext| {
