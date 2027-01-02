@@ -1034,7 +1034,10 @@ fn asked(far: &Far, ask: Value, allowed: bool) -> Result<Value> {
     let live = live(far).context(Away)?;
     ensure!(live.link().open(), Away);
     ensure!(allowed, malakt_words::tell(VIEW_ONLY));
-    let said = live.ask(ask)?;
+    let said = match ask["sync"].is_string() {
+        true => live.long(ask, LONG)?,
+        false => live.ask(ask)?,
+    };
     Ok(if said.is_object() { said } else { json!({}) })
 }
 
