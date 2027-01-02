@@ -6378,7 +6378,7 @@ private let turnLimit = 120
             let account = withExtendedLifetime(store) { store.calendar(withIdentifier: place)?.source?.title ?? "" }
             let whole = account.uppercased().replacingOccurrences(of: " ", with: "")
             let lines = try linesBeside(remove)
-            check(!whole.isEmpty && lines.contains { $0.contains(whole) }, "account of the \(tag) link on one line")
+            check(!whole.isEmpty && lines.contains { $0.contains(whole) }, "account of the \(tag) link on one line: wanted \(whole), read \(lines)")
             await tap(remove)
             await tap("confirm")
             await wait("\(tag) link let go") { button("\(tag)-start") != nil }
