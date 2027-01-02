@@ -457,7 +457,8 @@ pub fn opened_summary(args: &Value, output: &str) -> Option<String> {
 pub fn summary_tab(summary: &str) -> Option<Option<u64>> {
     let rest = summary
         .strip_prefix("ターミナル")
-        .or_else(|| summary.strip_prefix("Terminal"))?;
+        .or_else(|| summary.strip_prefix("Terminal"))
+        .or_else(|| summary.strip_prefix("Open terminal"))?;
     Some(
         rest.trim_start()
             .split([' ', ':'])
@@ -653,10 +654,10 @@ impl Watch {
     }
 }
 
-async fn settle(terminal: &Terminal, wait: f64, idle: f64, cx: &mut AsyncApp) -> bool {
+async fn settle(id: u64, terminal: &Terminal, wait: f64, idle: f64, cx: &mut AsyncApp) -> bool {
     let mut watch = Watch::new(wait, idle, terminal.check(), terminal.words());
     loop {
-        if terminal.exited() {
+        if terminal.exited() || cx.update(|cx| super::shared(cx).read(cx).tab(id).is_none()) {
             return false;
         }
         if let Some(changing) = watch.settled() {
@@ -820,7 +821,7 @@ async fn report(
             .filter(|n| *n > 0)
             .ok_or_else(|| format!("lines は行数です: {value}"))? as usize,
     };
-    let changing = settle(terminal, wait, idle, cx).await;
+    let changing = settle(id, terminal, wait, idle, cx).await;
     let (text, cut) = screen(terminal, lines);
     note_session(id, &text, args, gate, cx)?;
     let mut out = cx.update(|cx| match super::shared(cx).read(cx).tab(id) {

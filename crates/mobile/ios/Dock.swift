@@ -201,7 +201,7 @@ extension Mobile {
     func stop(_ next: Stop, _ window: Window) {
         let place = window.place
         switch next {
-        case .tasks: visit(window, onTasks(place), Place(), onTasks) { Place("list", "all") }
+        case .tasks: visit(window, onTasks(place), pin(Place()) == nil ? Place() : nil, onTasks) { pin(Place("list", "all")) == nil || pin(Place()) != nil ? Place("list", "all") : Place() }
         case .bots: visit(window, place.kind == "bot" && pin(place) == nil, nil) { $0.kind == "bot" && self.pin($0) == nil } _: { self.unpinned }
         case let .bot(id): visit(window, pin(place) == next, nil) { self.pin($0) == next } _: { Place("bot", id) }
         case let .place(to): visit(window, place == to, nil) { $0 == to } _: { to }

@@ -342,7 +342,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     suspend fun send(request: JSONObject, target: String = profile): JSONObject {
         val planned = plans(request)
-        if (!planned && planning(request).isEmpty()) return call(request, target).also { reply -> reply.optJSONObject("github")?.let { github.keep(it, target) } }
+        if (!planned && planning(request).isEmpty()) {
+            val had = github.values(target)["github"]
+            return call(request, target).also { reply -> reply.optJSONObject("github")?.let { if (github.values(target)["github"] == had) github.keep(it, target) } }
+        }
         val token = try { renewed(target) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {

@@ -332,8 +332,9 @@ private let earlierKeys: [String: String] = [
         let target = target ?? profile
         let planned = plans(request)
         guard planned || !planning(request).isEmpty else {
+            let had = try github.values(target)["github"]
             let reply = try await call(request, target)
-            if let account = reply["github"] as? Record { try github.keep(account, target) }
+            if let account = reply["github"] as? Record, try github.values(target)["github"] == had { try github.keep(account, target) }
             return reply
         }
         let token: String

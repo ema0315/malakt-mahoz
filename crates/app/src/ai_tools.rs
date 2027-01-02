@@ -211,6 +211,7 @@ pub fn bot_asking(cx: &mut App) -> bool {
 
 fn runs_beside_the_tabs(name: &str, args: &Value) -> bool {
     name == crate::term::groups::TOOL
+        || matches!(name, "undo" | "redo")
         || name == "browser" && args.get("action").and_then(Value::as_str) != Some("show")
 }
 

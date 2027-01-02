@@ -323,7 +323,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 return Ok(json!({"data": rows}).to_string());
             }
             if *lists_down.lock().unwrap()
-                && (url.ends_with("/go/v1/models") || url == "https://api.cursor.com/v1/models")
+                && (url.ends_with("/go/v1/models") || url == malakt_ai::cursor::MODELS_URL)
             {
                 return Err(format!("{url} に接続できませんでした"));
             }
@@ -346,7 +346,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             if url == "https://g.ij8nrifm.example/v1beta/models" {
                 return Ok(json!({"data": [{"id": "claude-relay"}]}).to_string());
             }
-            if url == "https://api.cursor.com/v1/models" {
+            if url == malakt_ai::cursor::MODELS_URL {
                 let mut fails = cursor_fails.lock().unwrap();
                 if *fails > 0 {
                     *fails -= 1;
@@ -16721,7 +16721,7 @@ fn cursor_models_are_listed_from_its_api(cx: &mut TestAppContext) {
         .fetched
         .lock()
         .unwrap()
-        .contains(&"https://api.cursor.com/v1/models".to_owned()));
+        .contains(&malakt_ai::cursor::MODELS_URL.to_owned()));
 }
 
 fn cursor_chat(cx: &mut TestAppContext, store: Store) -> (World, AnyWindowHandle, Entity<AiPane>) {

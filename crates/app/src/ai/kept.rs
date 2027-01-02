@@ -98,7 +98,8 @@ impl Kept {
         if !malakt_ai::talk::is_worker_prompt(prompt) {
             self.close_workers(chat);
         }
-        self.agents.keep_only(chat, |agent| agent.seat == *seat);
+        self.agents
+            .keep_only(chat, |agent| agent.seat == *seat && !agent.handle.is_done());
         self.agents
             .take(chat, now, |agent| agent.talked.follow(prompt).is_some())
     }

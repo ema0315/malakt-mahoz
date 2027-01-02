@@ -86,20 +86,19 @@ impl Held {
     fn queue(&mut self, id: &str, was: Option<String>, chat: String, listed: Listed) {
         let unwritten = self
             .writes
-            .iter_mut()
+            .iter()
+            .enumerate()
             .rev()
-            .take_while(|write| matches!(write, Write::Save(..)))
-            .find(|write| matches!(write, Write::Save(of, ..) if of == id));
-        match unwritten {
-            Some(Write::Save(_, _, held, held_listed)) if was.as_ref() == Some(held) => {
-                *held = chat;
-                **held_listed = listed;
-            }
-            _ => {
-                let write = Write::Save(id.to_owned(), was, chat, Box::new(listed));
-                self.writes.push_back(write);
-            }
-        }
+            .take_while(|(_, write)| matches!(write, Write::Save(..)))
+            .find(|(_, write)| matches!(write, Write::Save(of, ..) if of == id))
+            .filter(|(_, write)| matches!(write, Write::Save(_, _, held, _) if was.as_ref() == Some(held)))
+            .map(|(at, _)| at);
+        let was = match unwritten.and_then(|at| self.writes.remove(at)) {
+            Some(Write::Save(_, before, ..)) => before,
+            _ => was,
+        };
+        let write = Write::Save(id.to_owned(), was, chat, Box::new(listed));
+        self.writes.push_back(write);
     }
 
     fn write(&mut self, store: &mut Store) -> Result<(), String> {

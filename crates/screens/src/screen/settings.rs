@@ -94,7 +94,7 @@ fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-fn matches(words: &[&str], places: &[&Value], line: &Value) -> bool {
+pub fn matches(words: &[&str], places: &[&Value], line: &Value) -> bool {
     let mut all = String::new();
     let choices = rows(&line["choices"]).iter().map(|c| &c["name"]);
     let former = rows(&line["search"]).iter();

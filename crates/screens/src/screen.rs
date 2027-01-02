@@ -16,6 +16,7 @@ mod stats;
 mod talk;
 
 pub use list::target_of as scope_target;
+pub use settings::matches as setting_matches;
 pub use space::Saved as SavedSpace;
 
 use anyhow::Result;
