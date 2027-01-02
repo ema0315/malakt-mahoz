@@ -3,6 +3,7 @@ use malakt_core::panes::PaneId;
 use malakt_core::Id;
 use malakt_words::say;
 
+use crate::ai::Session;
 use crate::ai_view::{AiPane, PaneMode};
 use crate::{ipc, MainView};
 
@@ -19,6 +20,7 @@ pub struct Seen {
 #[derive(Default)]
 pub struct BotFocus {
     seen: Vec<Seen>,
+    talked: Option<Seen>,
 }
 
 impl BotFocus {
@@ -34,6 +36,13 @@ impl BotFocus {
     }
 
     fn note(&mut self, seen: Seen, active: bool) -> bool {
+        let follows = self
+            .talked
+            .as_ref()
+            .is_none_or(|talked| active || talked.window == seen.window);
+        if seen.bot.is_some() && follows {
+            self.talked = Some(seen.clone());
+        }
         let at = self.seen.iter().position(|s| s.window == seen.window);
         match at {
             Some(at) if self.seen[at] == seen && (!active || at == 0) => false,
@@ -262,8 +271,30 @@ fn show_chat(window: AnyWindowHandle, host: Host, cx: &mut App) {
     });
 }
 
+fn talked_pane(cx: &mut App) -> Option<(AnyWindowHandle, Host, PaneId, Entity<Session>)> {
+    let seen = cx.try_global::<Shared>()?.0.read(cx).talked.clone()?;
+    let pane = seen.pane?;
+    if !cx.windows().contains(&seen.window) {
+        return None;
+    }
+    let host = host_in(seen.window, cx)?;
+    let panes = match &host {
+        Host::Tasks(main) => main,
+        Host::Chat(_, panes) => panes.as_ref()?,
+    }
+    .read(cx);
+    if !panes.layout.panes().contains(&pane) {
+        return None;
+    }
+    let session = panes.pane_talk(pane, cx)?.read(cx).session().clone();
+    Some((seen.window, host, pane, session))
+}
+
 pub fn say_to_chat(text: String, cx: &mut App) {
-    let found = chat_host(cx);
+    let (found, pane, session) = match talked_pane(cx) {
+        Some((window, host, pane, session)) => (Some((window, host)), Some(pane), session),
+        None => (chat_host(cx), None, crate::ai::shared(cx)),
+    };
     let panes = found.as_ref().and_then(|(_, host)| match host {
         Host::Tasks(main) => Some(main.clone()),
         Host::Chat(_, panes) => panes.clone(),
@@ -274,15 +305,18 @@ pub fn say_to_chat(text: String, cx: &mut App) {
         .flatten()
         .collect::<Vec<_>>()
         .join("\n");
-    crate::ai::shared(cx).update(cx, |s, cx| {
-        if !s.send(&text, place, cx) {
+    session.update(cx, |s, cx| {
+        if !s.send_alone(&text, place, cx) {
             if let Some(why) = s.send_blocked(&text, cx) {
                 s.set_error(Some(why.into()), cx);
             }
         }
     });
     match found {
-        Some((window, host)) => show_chat(window, host, cx),
+        Some((window, host)) => match pane {
+            Some(pane) => bring(window, host, Some(pane), None, cx),
+            None => show_chat(window, host, cx),
+        },
         None => {
             ipc::send_note(Some(0), SHOW_CHAT, serde_json::Value::Null, cx);
         }

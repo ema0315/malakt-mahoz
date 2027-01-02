@@ -5783,6 +5783,64 @@ fn upper_case(texts: Vec<String>, _to: &str, done: malakt_mahoz::device_translat
 }
 
 #[cfg(target_os = "macos")]
+thread_local! {
+    static HELD: RefCell<Vec<malakt_mahoz::device_translate::Done>> = RefCell::default();
+}
+
+#[cfg(target_os = "macos")]
+fn held_back(_texts: Vec<String>, _to: &str, done: malakt_mahoz::device_translate::Done) {
+    HELD.with_borrow_mut(|held| held.push(done));
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn a_translation_asked_again_takes_only_the_newest_answer(cx: &mut TestAppContext) {
+    const PAGE: &str = "https://ij8nrifm.example/a";
+    malakt_mahoz::device_translate::use_translator(held_back);
+    let world = start_for(cx, ShellSpot::Docked);
+    let here = shell_place(cx, ShellSpot::Docked);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    add_tab(cx, window, "ブラウザ");
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(cx, window, "ij8nrifm.example/a", "enter");
+    let fake = world.fake(tab);
+    world.send(
+        tab,
+        Event::Load {
+            done: true,
+            url: PAGE.into(),
+        },
+    );
+    ui(cx, window, |_, _| {});
+    for _ in 0..2 {
+        fake.translated.set(false);
+        ui(cx, window, |window, cx| {
+            window.click_with_options(
+                ("browser-tab", tab as usize),
+                ClickOptions::new().with_button(MouseButton::Right),
+                cx,
+            )
+        });
+        pick(cx, window, "ページを翻訳");
+        cx.run_until_parked();
+    }
+    let held = HELD.with_borrow_mut(std::mem::take);
+    assert_eq!(held.len(), 2);
+    for (done, answer) in held.into_iter().zip(["m2vx8rjd", "h5pk7qse"]) {
+        done(Ok(vec![answer.to_owned()]));
+    }
+    cx.run_until_parked();
+    let calls = fake.calls.borrow();
+    let put: Vec<_> = calls
+        .iter()
+        .filter(|c| c.contains("__malaktTranslation.put(["))
+        .collect();
+    assert_eq!(put.len(), 1, "{put:?}");
+    assert!(put[0].ends_with(r#"put(["h5pk7qse"])"#), "{put:?}");
+}
+
+#[cfg(target_os = "macos")]
 fn a_page_is_translated_from_its_menus_here(cx: &mut TestAppContext, spot: ShellSpot) {
     const PAGE: &str = "https://ij8nrifm.example/a";
     malakt_mahoz::device_translate::use_translator(upper_case);

@@ -475,6 +475,7 @@ pub struct Page {
     pub(crate) find_turn: u64,
     pub find_missing: bool,
     pub translated: bool,
+    pub(crate) translate_turn: u64,
     pub(crate) covered: Option<(WindowId, u64)>,
     pub(crate) parked: bool,
     pub(crate) host: Option<u64>,
@@ -644,6 +645,7 @@ impl Page {
             find_turn: 0,
             find_missing: false,
             translated: false,
+            translate_turn: 0,
             covered: None,
             parked: false,
             host: None,
@@ -1428,7 +1430,11 @@ impl Terms {
             self.fail(say!("{url} は翻訳できないページです", url), cx);
             return;
         }
-        let Some(engine) = self.page(id).and_then(|page| page.engine.clone()) else {
+        let Some((engine, turn)) = self.page_mut(id).and_then(|page| {
+            let engine = page.engine.clone()?;
+            page.translate_turn += 1;
+            Some((engine, page.translate_turn))
+        }) else {
             return;
         };
         let (send, found) = async_channel::bounded(1);
@@ -1484,8 +1490,10 @@ impl Terms {
             let Ok(done) = translated.recv().await else {
                 return;
             };
-            this.update(cx, |this, cx| this.put_translation(id, &url, done, cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                this.put_translation(id, &url, turn, done, cx)
+            })
+            .ok();
         })
         .detach();
     }
@@ -1494,12 +1502,13 @@ impl Terms {
         &mut self,
         id: u64,
         url: &str,
+        turn: u64,
         done: Result<Vec<String>, String>,
         cx: &mut Context<Self>,
     ) {
         let Some(engine) = self
             .page(id)
-            .filter(|page| page.url == url)
+            .filter(|page| page.url == url && page.translate_turn == turn)
             .and_then(|page| page.engine.clone())
         else {
             return;
@@ -2888,6 +2897,7 @@ impl Terms {
         match event {
             Event::Load { done, url } => {
                 if !done {
+                    page.translate_turn += 1;
                     page.translated = false;
                     let _ = page.engine.as_ref().map(|e| e.mark_translated(false));
                 }

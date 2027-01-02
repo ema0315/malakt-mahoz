@@ -2784,6 +2784,33 @@ every_place!(
     keeps_what_is_being_written_with_its_bot_here
 );
 
+fn asks_the_bot_being_talked_to_and_keeps_the_draft_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.b.id.clone());
+    let chat = here.chat.clone();
+    ui(&mut here.cx(cx), here.window, |_, cx| {
+        chat.update(cx, |pane, cx| {
+            pane.attach_task("q7xk2mvp", "吾輩は猫である".into(), cx);
+        });
+    });
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+
+    here.cx(cx)
+        .update(|cx| malakt_mahoz::bot_focus::say_to_chat("w9tz4bnc".into(), cx));
+
+    until_here(cx, &here, "w9tz4bnc", |s| {
+        s.shown_items()
+            .iter()
+            .any(|item| matches!(item, Item::User(text) if text.to_string() == "w9tz4bnc"))
+    });
+    assert_eq!(attached_here(cx, &here), ["q7xk2mvp"], "{spot:?}");
+}
+every_place!(
+    every_place_asks_the_bot_being_talked_to_and_keeps_the_draft,
+    asks_the_bot_being_talked_to_and_keeps_the_draft_here
+);
+
 fn attach_file_here(cx: &mut TestAppContext, here: &Here, path: std::path::PathBuf) {
     here.cx(cx).update(|cx| {
         let session = here.chat.read(cx).session().clone();

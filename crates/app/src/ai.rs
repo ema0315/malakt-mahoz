@@ -10578,6 +10578,29 @@ impl Session {
         self.send_shown(text, place, None, cx)
     }
 
+    pub fn send_alone(&mut self, text: &str, place: String, cx: &mut Context<Self>) -> bool {
+        if self.is_mirror() {
+            let text = text.trim();
+            if self.refuses(text, cx).is_some() {
+                return false;
+            }
+            return self.ask_owner(cx, || Cmd::SendAlone {
+                text: text.to_owned(),
+                place,
+            });
+        }
+        let attached = std::mem::take(&mut self.attached);
+        let workspaces = std::mem::take(&mut self.attached_workspaces);
+        let comments = std::mem::take(&mut self.attached_comments);
+        let files = std::mem::take(&mut self.files);
+        let sent = self.send(text, place, cx);
+        self.attached = attached;
+        self.attached_workspaces = workspaces;
+        self.attached_comments = comments;
+        self.files = files;
+        sent
+    }
+
     fn show_sent(
         &mut self,
         text: &str,
