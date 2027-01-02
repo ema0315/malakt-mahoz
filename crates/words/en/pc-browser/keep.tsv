@@ -38,4 +38,4 @@ crates/app/src/browser.rs	タブ {id} には進む先がありません
 crates/app/src/browser.rs	タブ {id} は別のウィンドウにあるため操作できません
 crates/app/src/browser.rs	control に read_browser の controls の番号を渡してください
 crates/app/src/browser.rs	direction に up か down を渡してください
-crates/app/src/browser.rs	その番号のリンクやボタンはページにありません。read_browser で読み直してください
+crates/app/src/browser.rs	その番号のリンクやボタンは画面で押せません。read_browser で読み直してください

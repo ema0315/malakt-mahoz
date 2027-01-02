@@ -4338,6 +4338,10 @@
           "max_chars": {
             "type": "integer",
             "description": "本文の最大の文字数。500〜20000、標準 20000"
+          },
+          "controls_from": {
+            "type": "integer",
+            "description": "返事に next_controls があるときに渡すと、本文を省いて、その番号からの controls を返す"
           }
         },
         "required": [],
