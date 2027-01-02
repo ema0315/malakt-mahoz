@@ -2433,9 +2433,7 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     assert!(!titles.contains(&"はここで始めて".to_owned()));
 }
 
-#[gpui_kit::test]
-fn bell_removes_only_the_chosen_notice(cx: &mut TestAppContext) {
-    use gpui_kit::{point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, VisualTestContext};
+fn bell_with_faults(cx: &mut TestAppContext) -> AnyWindowHandle {
     start(cx);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -2447,38 +2445,93 @@ fn bell_removes_only_the_chosen_notice(cx: &mut TestAppContext) {
     let (window, _) = open(cx, wide());
     cx.run_until_parked();
     click(cx, window, "open-notices");
-    let ids = |cx: &mut TestAppContext| {
-        store(cx, |s| {
-            s.notices(10)
-                .unwrap()
-                .into_iter()
-                .map(|n| n.id)
-                .collect::<Vec<_>>()
-        })
-    };
-    let center = |cx: &mut TestAppContext, ix: usize| {
-        let mut at = Point::default();
-        ui(cx, window, |w, _| {
-            at = w.find(("notice", ix)).bounds().center()
+    window
+}
+
+fn notice_ids(cx: &mut TestAppContext) -> Vec<String> {
+    store(cx, |s| {
+        s.notices(10).unwrap().into_iter().map(|n| n.id).collect()
+    })
+}
+
+fn notice_center(cx: &mut TestAppContext, window: AnyWindowHandle, ix: usize) -> Point<Pixels> {
+    let mut at = Point::default();
+    ui(cx, window, |w, _| {
+        at = w.find(("notice", ix)).bounds().center()
+    });
+    at
+}
+
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn bell_groups_linux_pointer_scroll_until_idle(cx: &mut TestAppContext) {
+    use gpui_kit::{point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, VisualTestContext};
+    let window = bell_with_faults(cx);
+    let mut expected = notice_ids(cx);
+    let send = |cx: &mut TestAppContext, ix, delta, touch_phase| {
+        let position = notice_center(cx, window, ix);
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_event(ScrollEvent {
+            position,
+            delta,
+            touch_phase,
+            source: ScrollSource::Pointer,
+            ..Default::default()
         });
-        at
+        v.run_until_parked();
     };
-    let mut expected = ids(cx);
+    let pixels = |x, y| ScrollDelta::Pixels(point(px(x), px(y)));
+    let lines = |x, y| ScrollDelta::Lines(point(x, y));
+    let moved = TouchPhase::Moved;
+    for vertical in [pixels(0., 32.), lines(0., -1.)] {
+        send(cx, 1, vertical, moved);
+        send(cx, 1, pixels(-90., 0.), moved);
+        next_frame_after(cx, window, 250);
+        assert_eq!(notice_ids(cx), expected);
+    }
+    send(cx, 1, pixels(-90., 0.), moved);
+    send(cx, 1, pixels(0., 0.), TouchPhase::Cancelled);
+    next_frame_after(cx, window, 250);
+    send(cx, 1, pixels(-50., 0.), moved);
+    send(cx, 2, pixels(-90., 0.), moved);
+    next_frame_after(cx, window, 250);
+    for _ in 0..3 {
+        send(cx, 1, lines(-3., 0.), moved);
+    }
+    next_frame_after(cx, window, 250);
+    assert_eq!(notice_ids(cx), expected);
+    for delta in [pixels(-20., 0.), lines(-1.25, 0.)] {
+        for _ in 0..8 {
+            send(cx, 1, delta, moved);
+            next_frame_after(cx, window, 30);
+        }
+        assert_eq!(notice_ids(cx), expected);
+        next_frame_after(cx, window, 250);
+        expected.remove(1);
+        assert_eq!(notice_ids(cx), expected);
+    }
+}
+
+#[gpui_kit::test]
+fn bell_removes_only_the_chosen_notice(cx: &mut TestAppContext) {
+    use gpui_kit::{point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, VisualTestContext};
+    let window = bell_with_faults(cx);
+    let mut expected = notice_ids(cx);
     assert_eq!(expected.len(), 4);
-    let at = center(cx, 1);
+    let at = notice_center(cx, window, 1);
     {
         let mut v = VisualTestContext::from_window(window, cx);
         v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
         v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
         v.run_until_parked();
     }
-    assert_eq!(ids(cx), expected);
+    assert_eq!(notice_ids(cx), expected);
     pick_menu_item(cx, window, "削除");
     expected.remove(1);
-    assert_eq!(ids(cx), expected);
+    assert_eq!(notice_ids(cx), expected);
 
     let pan = |cx: &mut TestAppContext, y, end| {
-        let position = center(cx, 1);
+        let position = notice_center(cx, window, 1);
         let mut v = VisualTestContext::from_window(window, cx);
         for (touch_phase, x, dy) in [
             (TouchPhase::Started, 0., y),
@@ -2497,11 +2550,11 @@ fn bell_removes_only_the_chosen_notice(cx: &mut TestAppContext) {
     };
     pan(cx, 40., TouchPhase::Ended);
     pan(cx, 0., TouchPhase::Cancelled);
-    assert_eq!(ids(cx), expected);
+    assert_eq!(notice_ids(cx), expected);
     pan(cx, 0., TouchPhase::Ended);
     expected.remove(1);
-    assert_eq!(ids(cx), expected);
-    let at = center(cx, 0);
+    assert_eq!(notice_ids(cx), expected);
+    let at = notice_center(cx, window, 0);
     let to = at - point(px(100.), px(0.));
     {
         let mut v = VisualTestContext::from_window(window, cx);
@@ -2511,12 +2564,12 @@ fn bell_removes_only_the_chosen_notice(cx: &mut TestAppContext) {
         v.run_until_parked();
     }
     expected.remove(0);
-    assert_eq!(ids(cx), expected);
+    assert_eq!(notice_ids(cx), expected);
     click(cx, window, ("notice", 0usize));
     ui(cx, window, |w, _| {
         w.find(("notice-copy", 0usize));
     });
-    assert_eq!(ids(cx), expected);
+    assert_eq!(notice_ids(cx), expected);
 }
 
 #[gpui_kit::test]

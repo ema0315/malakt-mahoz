@@ -13904,22 +13904,52 @@ impl MainView {
         })
     }
 
+    fn finish_notice_pan(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, distance)) = self.notice_pan.take() {
+            if distance.x <= -px(72.) {
+                self.remove_notice(&id, cx);
+            }
+        }
+    }
+
     fn pan_notice(&mut self, id: &str, event: &ScrollEvent, cx: &mut Context<Self>) {
         let previous = self.notice_pan.take();
         self.notice_press = None;
-        let ScrollDelta::Pixels(delta) = event.delta else {
-            return;
-        };
+        const LINUX_WHEEL_LINES: f32 = 3.;
+        let ongoing = self.notice_pan_idle.take().is_some();
+        let unphased = cfg!(target_os = "linux")
+            && event.source == ScrollSource::Pointer
+            && event.touch_phase == TouchPhase::Moved
+            && (ongoing || previous.is_none());
+        if unphased {
+            self.notice_pan_idle = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(180))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.notice_pan_idle = None;
+                    this.finish_notice_pan(cx);
+                });
+            }));
+        }
         if event.touch_phase == TouchPhase::Cancelled || event.modifiers != Modifiers::default() {
             return;
         }
-        let (target, mut distance) = if event.touch_phase == TouchPhase::Started {
-            (id.to_owned(), Point::<Pixels>::default())
-        } else if let Some(previous) = previous {
-            previous
-        } else {
-            return;
+        let delta = match event.delta {
+            ScrollDelta::Pixels(delta) => delta,
+            ScrollDelta::Lines(lines) if unphased && lines.x % LINUX_WHEEL_LINES != 0. => {
+                event.delta.pixel_delta(px(16.))
+            }
+            ScrollDelta::Lines(_) => return,
         };
+        let (target, mut distance) =
+            if event.touch_phase == TouchPhase::Started || (unphased && !ongoing) {
+                (id.to_owned(), Point::<Pixels>::default())
+            } else if let Some(previous) = previous {
+                previous
+            } else {
+                return;
+            };
         if target != id {
             return;
         }
@@ -13934,12 +13964,9 @@ impl MainView {
         if distance.x < -px(8.) {
             cx.stop_propagation();
         }
+        self.notice_pan = Some((target, distance));
         if event.touch_phase == TouchPhase::Ended {
-            if distance.x <= -px(72.) {
-                self.remove_notice(id, cx);
-            }
-        } else {
-            self.notice_pan = Some((target, distance));
+            self.finish_notice_pan(cx);
         }
     }
 
