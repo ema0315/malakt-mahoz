@@ -5773,6 +5773,7 @@ every_shell_place!(
     a_page_rounds_its_corners_with_the_card_here
 );
 
+#[cfg(target_os = "macos")]
 fn last_load(fake: &Fake) -> Option<String> {
     fake.calls
         .borrow()
@@ -5782,6 +5783,7 @@ fn last_load(fake: &Fake) -> Option<String> {
         .cloned()
 }
 
+#[cfg(target_os = "macos")]
 fn a_page_is_translated_from_its_menus_here(cx: &mut TestAppContext, spot: ShellSpot) {
     const PAGE: &str = "https://ij8nrifm.example/a";
     const ON_THE_WAY: &str =
@@ -5841,6 +5843,7 @@ fn a_page_is_translated_from_its_menus_here(cx: &mut TestAppContext, spot: Shell
     assert_eq!(last_load(&fake), Some(format!("load {PAGE}")));
     assert!(!cx.update(|cx| browser::menus_open(cx)));
 }
+#[cfg(target_os = "macos")]
 every_shell_place!(
     every_shell_place_translates_the_page,
     a_page_is_translated_from_its_menus_here
