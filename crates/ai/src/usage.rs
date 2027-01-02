@@ -14,8 +14,7 @@ use crate::provider::{Provider, Wire};
 pub const PRICES_URL: &str = "https://models.dev/api.json";
 // https://learn.chatgpt.com/docs/pricing
 pub const CODEX_PAGE: &str = "https://chatgpt.com/codex/settings/usage";
-// https://docs.grok.com/x-subscription/grok-bot
-pub const CURSOR_PAGE: &str = "https://cursor.com/dashboard";
+pub const CURSOR_PAGE: &str = "https://cursor.com/dashboard/usage";
 // https://opencode.ai/docs/console/go/
 pub const GO_PAGE: &str = "https://opencode.ai/console";
 // https://opencode.ai/docs/console/go/
