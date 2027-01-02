@@ -370,6 +370,7 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
     let asked = slack_asked.clone();
     let config = AiConfig {
         cursor: None,
+        sdk: malakt_ai::cursor_sdk::installed_in("q7xk2mvp".into()),
         keys,
         env: Arc::new(|_| None),
         post: Arc::new(move |_, _, body, _| {

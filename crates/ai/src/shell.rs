@@ -1385,6 +1385,18 @@ fn wslenv(spec: &Spec) -> Option<String> {
     Some(names.join(":"))
 }
 
+pub fn command_of(program: &str, args: &[&str]) -> Command {
+    let fresh = malakt_term::env_path::fresh();
+    let path = fresh.clone().or_else(|| std::env::var_os("PATH"));
+    let mut command = Command::new(program_path(program, path.as_deref()));
+    command.args(args);
+    if let Some(fresh) = fresh {
+        command.env("PATH", fresh);
+    }
+    hide_window(&mut command, false);
+    command
+}
+
 fn command(spec: &Spec) -> Command {
     let fresh = malakt_term::env_path::fresh();
     let path = fresh.clone().or_else(|| std::env::var_os("PATH"));

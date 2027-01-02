@@ -237,6 +237,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
     let agents = world.agents.clone();
     let config = AiConfig {
         cursor: CURSOR_API.with(|web| web.take()),
+        sdk: malakt_ai::cursor_sdk::installed_in("q7xk2mvp".into()),
         keys: world.keys.clone(),
         env: Arc::new(|_| None),
         post: Arc::new(move |url, headers, body, on_text| {
@@ -4479,7 +4480,10 @@ fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
             })
             .collect()
     };
-    assert_eq!(under("サブスクリプション"), [Provider::ChatGpt]);
+    assert_eq!(
+        under("サブスクリプション"),
+        [Provider::ChatGpt, Provider::GrokBuild]
+    );
     assert_eq!(under("未設定"), [Provider::Local]);
     let agents = under("ACP エージェント");
     assert_eq!(agents.first().unwrap().label(), "Claude Code");
@@ -4493,7 +4497,7 @@ fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
         .into_iter()
         .filter(|e| matches!(e, Entry::Service(_)))
         .collect();
-    assert_eq!(found.len(), 1);
+    assert_eq!(found.len(), 2);
 }
 
 #[gpui_kit::test]

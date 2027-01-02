@@ -16,10 +16,11 @@ use crate::ai::{self, EnvFn, GithubAccount, Session};
 use crate::ai_settings::AiRow;
 use crate::term;
 
-const ROWS: [(&str, AiRow); 11] = [
+const ROWS: [(&str, AiRow); 12] = [
     ("AiCustom", AiRow::Custom),
     ("AiServer", AiRow::Server),
     ("AiChatGpt", AiRow::ChatGpt),
+    ("AiGrokBuild", AiRow::GrokBuild),
     ("AiUsageShell", AiRow::UsageShell),
     ("AiKey", AiRow::Key),
     ("AiAgentShell", AiRow::AgentShell),
@@ -153,7 +154,7 @@ impl Rows {
             .map(|(id, _)| ((*id).to_owned(), drawn(id, session, cx)))
             .collect();
         Self {
-            held: ["AiKey", "AiChatGpt"]
+            held: ["AiKey", "AiChatGpt", "AiGrokBuild"]
                 .into_iter()
                 .find(|id| shown.contains_key(*id)),
             usage: session
@@ -242,9 +243,10 @@ impl Remote {
             }
             false => Some((line, ask)),
         };
-        let signing_out = waiting.as_ref().is_some_and(|(_, ask)| {
-            ask["ask"]["key"] == "AiChatGpt"
-                && ask["ask"]["value"].as_str().is_none_or(str::is_empty)
+        let signing_out = waiting.as_ref().and_then(|(_, ask)| {
+            let empty = ask["ask"]["value"].as_str().is_none_or(str::is_empty);
+            let grok = ask["ask"]["key"] == "AiGrokBuild";
+            (empty && (grok || ask["ask"]["key"] == "AiChatGpt")).then_some(grok)
         });
         cx.spawn(async move |this, cx| {
             for _ in 0..LONGEST {
@@ -255,9 +257,15 @@ impl Remote {
             }
             match waiting {
                 Some((line, ask)) => {
-                    let failed = signing_out
-                        .then(|| cx.update(|cx| ai::shared(cx).read(cx).chatgpt_error.clone()))
-                        .flatten();
+                    let failed = signing_out.and_then(|grok| {
+                        cx.update(|cx| {
+                            let session = ai::shared(cx).read(cx);
+                            match grok {
+                                true => session.grok_error.clone(),
+                                false => session.chatgpt_error.clone(),
+                            }
+                        })
+                    });
                     match failed {
                         Some(why) => line.answer(&ask, Err(why.to_string())),
                         None => line.answer(&ask, Ok(json!({}))),
@@ -356,6 +364,10 @@ impl Remote {
                 root.update(cx, |s, cx| s.refresh_key(cx));
             }
             "AiChatGpt" => root.update(cx, |s, cx| s.sign_out_chatgpt(cx)),
+            "AiGrokBuild" if !value.is_empty() => {
+                return Err(say!("Grok Build には PC でサインインしてください").into());
+            }
+            "AiGrokBuild" => root.update(cx, |s, cx| s.sign_out_grok(cx)),
             _ => {
                 session.update(cx, |s, cx| match value {
                     "" => s.delete_key(cx),

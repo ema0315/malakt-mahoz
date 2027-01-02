@@ -105,6 +105,7 @@
       {"id": "AiCustom", "name": "名前と接続先", "look": "custom", "folds": true, "words": "AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除"},
       {"id": "AiServer", "name": "サーバー", "look": "server", "folds": true, "words": "AI ローカル Ollama LM Studio llama.cpp vLLM LocalAI Jan URL ポート localhost"},
       {"id": "AiChatGpt", "name": "ChatGPT アカウント", "look": "plan", "words": "AI ChatGPT OpenAI サインイン ログイン プラン SSO"},
+      {"id": "AiGrokBuild", "name": "Grok Build アカウント", "look": "plan", "folds": true, "phoneHidden": true, "words": "AI Grok Build Cursor サインイン ログイン プラン SSO"},
       {"id": "AiUsageShell", "name": "使用量のシェル", "look": "text", "folds": true, "phoneHidden": true, "words": "AI ChatGPT codex 使用量 ターミナル シェル WSL", "search": ["使用量を読む codex を動かすシェル"]},
       {"id": "AiKey", "name": "API キー", "look": "key", "words": "AI キー 鍵"},
       {"id": "AiModel", "name": "モデル", "look": "model"},

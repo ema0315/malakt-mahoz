@@ -34,6 +34,8 @@ pub mod cursor;
 pub mod cursor_api;
 #[cfg(feature = "desktop")]
 pub mod cursor_hook;
+#[cfg(feature = "desktop")]
+pub mod cursor_sdk;
 pub mod doing;
 #[cfg(feature = "desktop")]
 mod download;

@@ -136,7 +136,8 @@ pub fn settle(store: &mut Store, logins: &[Login]) -> Result<Vec<(String, String
         if login.chosen {
             fill(PROVIDER, &service)?;
         }
-        if !login.key.is_empty() && service != Provider::ChatGpt.as_str() {
+        let signed_in = [Provider::ChatGpt, Provider::GrokBuild];
+        if !login.key.is_empty() && !signed_in.iter().any(|p| service == p.as_str()) {
             keys.push((format!("api-key-{service}"), login.key.clone()));
         }
     }

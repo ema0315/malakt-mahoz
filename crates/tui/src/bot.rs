@@ -530,8 +530,12 @@ pub fn checks_in() -> permit::Run {
 }
 
 pub fn only_in_app(provider: Provider) -> bool {
-    use Provider::{ChatGpt, Cursor, OpenCode, OpenCodeGo};
-    provider.is_agent() || matches!(provider, ChatGpt | Cursor | OpenCode | OpenCodeGo)
+    use Provider::{ChatGpt, Cursor, GrokBuild, OpenCode, OpenCodeGo};
+    provider.is_agent()
+        || matches!(
+            provider,
+            ChatGpt | Cursor | GrokBuild | OpenCode | OpenCodeGo
+        )
 }
 
 fn auto_run(store: &Store) -> bool {

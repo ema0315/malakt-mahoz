@@ -6566,6 +6566,18 @@ impl AiPane {
                                 .child(error),
                         )
                     });
+            } else if !has_key && session.provider == malakt_ai::Provider::GrokBuild {
+                start = start.child(feel::gloss(
+                    button("ai-empty-grok-sign-in")
+                        .icon(app_icon("log-in"))
+                        .label(say!("Grok Build で続ける"))
+                        .outline()
+                        .small()
+                        .loading(!matches!(session.grok, crate::ai::ChatGptSignIn::Idle))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.session.update(cx, |s, cx| s.sign_in_grok(cx));
+                        })),
+                ));
             } else if !has_key && session.provider == malakt_ai::Provider::ChatGpt {
                 start = start.child(feel::gloss(
                     button("ai-empty-sign-in")

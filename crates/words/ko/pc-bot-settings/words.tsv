@@ -284,3 +284,6 @@ gh でログインしているアカウント	gh에 로그인한 계정
 タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする	작업의 이슈나 풀 리퀘스트에 진전이 있으면 AI가 작업에 댓글 작성
 ほかのアプリの通知を受け取る	다른 앱의 알림 받기
 上から順に見て、最初に合ったルールの指示でメイン bot が動く	위에서부터 확인해 처음 일치한 규칙의 지시로 메인 bot이 동작
+AI Grok Build Cursor サインイン ログイン プラン SSO	AI Grok Build Cursor 로그인 플랜 SSO
+Grok Build のプランを使用中	Grok Build 플랜 사용 중
+Grok Build アカウント	Grok Build 계정

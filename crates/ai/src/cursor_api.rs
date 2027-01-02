@@ -228,7 +228,7 @@ fn cut_off() -> String {
     say!("Grok Build の返事が途中で終わりました。もう一度送ってください。").into()
 }
 
-fn images_of(prompt: &str) -> Vec<SentImage> {
+pub(crate) fn images_of(prompt: &str) -> Vec<SentImage> {
     let mut images = files::sent_images(prompt);
     images.retain(|image| IMAGE_TYPES.contains(&image.mime) && image.bytes.len() <= IMAGE_BYTES);
     images
