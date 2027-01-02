@@ -168,30 +168,39 @@ fn the_first_release_is_the_first_of_its_month() {
     let release = Release::new();
     release.commit("k3vd", "k3vd (#7)");
     release.git(&["tag", "v0.1.0-rc.7"]);
-    assert_eq!(release.version("next"), "1.0.20261201");
-    assert_eq!(release.version("current"), "1.0.20261200");
+    assert_eq!(release.version("next"), "2.0.20261201");
+    assert_eq!(release.version("current"), "2.0.20261200");
+}
+
+#[test]
+fn the_release_after_a_change_of_the_major_number_starts_at_a_middle_of_zero() {
+    let release = Release::new();
+    release.commit("k3vd", "k3vd (#7)");
+    release.git(&["tag", "v1.2.20270103"]);
+    release.commit("k3vd", "w8pz (#7)");
+    assert_eq!(release.version("next"), "2.0.20270104");
 }
 
 #[test]
 fn the_middle_number_goes_up_for_a_feature_and_stays_for_an_improvement() {
     let release = Release::new();
     release.commit("k3vd", "k3vd (#7)");
-    release.git(&["tag", "v1.4.20261209"]);
+    release.git(&["tag", "v2.4.20261209"]);
     release.commit("k3vd", "w8pz (#17)");
-    assert_eq!(release.version("next"), "1.4.20261210");
-    release.git(&["tag", "v1.4.20261210"]);
+    assert_eq!(release.version("next"), "2.4.20261210");
+    release.git(&["tag", "v2.4.20261210"]);
     release.commit("k3vd", "m4tr (#7)");
-    assert_eq!(release.version("next"), "1.5.20261211");
-    assert_eq!(release.version("current"), "1.4.20261210");
+    assert_eq!(release.version("next"), "2.5.20261211");
+    assert_eq!(release.version("current"), "2.4.20261210");
 }
 
 #[test]
 fn the_count_starts_over_in_a_new_month() {
     let release = Release::new();
     release.commit("k3vd", "k3vd");
-    release.git(&["tag", "v1.4.20261131"]);
+    release.git(&["tag", "v2.4.20261131"]);
     release.commit("k3vd", "w8pz (#17)");
-    assert_eq!(release.version("next"), "1.4.20261201");
+    assert_eq!(release.version("next"), "2.4.20261201");
 }
 
 #[test]
@@ -489,30 +498,30 @@ fn the_android_app_is_signed_with_the_kept_key() {
 fn an_early_tag_leaves_the_version_numbers_alone() {
     let release = Release::new();
     release.commit("k3vd", "k3vd (#17)");
-    release.git(&["tag", "v1.4.20261209"]);
+    release.git(&["tag", "v2.4.20261209"]);
     let head = release.commit("k3vd", "w8pz (#17)");
     release.git(&["tag", &format!("early-{head}")]);
-    assert_eq!(release.version("last"), "1.4.20261209");
-    assert_eq!(release.version("next"), "1.4.20261210");
-    assert_eq!(release.version("current"), "1.4.20261209");
+    assert_eq!(release.version("last"), "2.4.20261209");
+    assert_eq!(release.version("next"), "2.4.20261210");
+    assert_eq!(release.version("current"), "2.4.20261209");
 }
 
 #[test]
 fn a_version_that_is_only_held_for_a_build_leaves_the_numbers_alone() {
     let release = Release::new();
     release.commit("k3vd", "k3vd (#7)");
-    release.git(&["tag", "v1.4.20261209"]);
+    release.git(&["tag", "v2.4.20261209"]);
     let head = release.commit("k3vd", "w8pz (#17)");
     release.script(
         "release-tag.sh",
-        &["hold", "1.4.20261210"],
+        &["hold", "2.4.20261210"],
         &[("GITHUB_SHA", &head)],
     );
-    assert_eq!(release.git(&["rev-parse", "v1.4.20261210"]), head);
-    assert_eq!(release.version("last"), "1.4.20261209");
-    assert_eq!(release.version("next"), "1.4.20261210");
-    release.script("release-tag.sh", &["done", "1.4.20261210"], &[]);
-    assert_eq!(release.version("last"), "1.4.20261210");
+    assert_eq!(release.git(&["rev-parse", "v2.4.20261210"]), head);
+    assert_eq!(release.version("last"), "2.4.20261209");
+    assert_eq!(release.version("next"), "2.4.20261210");
+    release.script("release-tag.sh", &["done", "2.4.20261210"], &[]);
+    assert_eq!(release.version("last"), "2.4.20261210");
 }
 
 fn tidies_a_held_tag(releases: &str, tags: &str, deleted: &str) {
@@ -722,11 +731,11 @@ fn an_early_build_is_a_prerelease_of_its_commit_with_the_hash_uploaded_last() {
     );
     assert_eq!(
         early.calls(),
-        "release view v1.0.20261201-linux.rc-1\n\
-         release create v1.0.20261201-linux.rc-1 --target 0123456789abcdef --prerelease --latest=false --title v1.0.20261201-linux.rc-1 --notes \n\
-         release upload v1.0.20261201-linux.rc-1 dist/malakt-mahoz-early-linux-x86_64.tar.gz --clobber\n\
-         release upload v1.0.20261201-linux.rc-1 dist/minimum-os\n\
-         release upload v1.0.20261201-linux.rc-1 dist/malakt-mahoz-early-linux-x86_64.tar.gz.sha256 --clobber\n"
+        "release view v2.0.20261201-linux.rc-1\n\
+         release create v2.0.20261201-linux.rc-1 --target 0123456789abcdef --prerelease --latest=false --title v2.0.20261201-linux.rc-1 --notes \n\
+         release upload v2.0.20261201-linux.rc-1 dist/malakt-mahoz-early-linux-x86_64.tar.gz --clobber\n\
+         release upload v2.0.20261201-linux.rc-1 dist/minimum-os\n\
+         release upload v2.0.20261201-linux.rc-1 dist/malakt-mahoz-early-linux-x86_64.tar.gz.sha256 --clobber\n"
     );
 }
 
@@ -770,9 +779,9 @@ fn an_early_tag_counts_up_per_os_and_keeps_the_number_of_its_commit() {
         std::fs::write(dist.join("malakt-mahoz-early-macos-aarch64.tar.gz"), "k3vd").unwrap();
         std::fs::write(
             early.place.path().join("tags"),
-            "q7xk\trefs/tags/v1.0.20261201-macos.rc-1\n\
-             w8pz\trefs/tags/v1.0.20261201-macos.rc-2\n\
-             zr8w\trefs/tags/v1.0.20261201-linux.rc-7\n",
+            "q7xk\trefs/tags/v2.0.20261201-macos.rc-1\n\
+             w8pz\trefs/tags/v2.0.20261201-macos.rc-2\n\
+             zr8w\trefs/tags/v2.0.20261201-linux.rc-7\n",
         )
         .unwrap();
         early.run(
@@ -781,7 +790,7 @@ fn an_early_tag_counts_up_per_os_and_keeps_the_number_of_its_commit() {
         );
         assert!(early
             .calls()
-            .starts_with(&format!("release view v1.0.20261201-macos.{tag}\n")));
+            .starts_with(&format!("release view v2.0.20261201-macos.{tag}\n")));
     }
 }
 
@@ -809,7 +818,7 @@ fn a_shell_variable_before_japanese_text_is_braced_for_the_old_bash_of_the_mac()
 #[cfg(unix)]
 #[test]
 fn an_early_release_is_made_before_its_build_and_skipped_when_main_changed_its_workflows() {
-    for (refused, output) in [("", "tag=v1.0.20261201-linux.rc-1\n"), ("1", "")] {
+    for (refused, output) in [("", "tag=v2.0.20261201-linux.rc-1\n"), ("1", "")] {
         let early = Early::new();
         let file = early.place.path().join("output");
         std::fs::write(&file, "").unwrap();
@@ -927,7 +936,7 @@ fn decided_after_every_ci_passed(switch: &str, released: Option<&str>) -> String
 fn main_is_released_when_every_ci_passed() {
     assert_eq!(
         decided_after_every_ci_passed("on", None),
-        "version=1.0.20261201\nrelease=true\n"
+        "version=2.0.20261201\nrelease=true\n"
     );
 }
 
@@ -941,7 +950,7 @@ fn decided_with_the_phone_run(run: &str) -> String {
 fn a_release_uses_the_phone_app_that_ci_built_while_it_is_kept() {
     assert_eq!(
         decided_with_the_phone_run("27"),
-        "version=1.0.20261201\nphone=27\nrelease=true\n"
+        "version=2.0.20261201\nphone=27\nrelease=true\n"
     );
 }
 
@@ -949,7 +958,7 @@ fn a_release_uses_the_phone_app_that_ci_built_while_it_is_kept() {
 fn a_release_builds_the_phone_app_again_when_the_ci_one_is_gone() {
     assert_eq!(
         decided_with_the_phone_run("28"),
-        "version=1.0.20261201\nrelease=true\n"
+        "version=2.0.20261201\nrelease=true\n"
     );
 }
 
@@ -965,14 +974,14 @@ fn a_phone_app_tried_in_english_is_not_released() {
 fn main_is_not_released_while_the_switch_is_off() {
     assert_eq!(
         decided_after_every_ci_passed("off", None),
-        "version=1.0.20261201\nrelease=false\n"
+        "version=2.0.20261201\nrelease=false\n"
     );
 }
 
 #[test]
 fn main_is_not_released_twice() {
     assert_eq!(
-        decided_after_every_ci_passed("on", Some("v1.0.20261201")),
+        decided_after_every_ci_passed("on", Some("v2.0.20261201")),
         "release=false\n"
     );
 }
@@ -1030,7 +1039,7 @@ macro_rules! only_runs_of_every_phone_test_decide_a_release {
                     })
                 }
 
-                const RELEASED: &str = "version=1.0.20261201\nphone=27\nrelease=true\n";
+                const RELEASED: &str = "version=2.0.20261201\nphone=27\nrelease=true\n";
 
                 #[test]
                 fn a_failed_full_run_on_ios_stops_it() {

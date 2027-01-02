@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-major=1
+major=2
 feature=機能
 
 month() { echo "${MALAKT_MONTH:-$(TZ=JST-9 date +%Y%m)}"; }
