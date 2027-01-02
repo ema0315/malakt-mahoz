@@ -496,6 +496,10 @@ impl Tools for Hands<'_, '_> {
         if !self.all.iter().any(|tool| tool.name == name) {
             return Err(format!("「{name}」というツールはありません"));
         }
+        let open = lock::allows_outside(&held(self.store), now_ms() / 1000);
+        if !open.map_err(|why| why.to_string())? {
+            return Err(say!("ロック中です").into());
+        }
         if !self.only_reads(name, args) {
             self.claim().map_err(|why| why.to_string())?;
         }
