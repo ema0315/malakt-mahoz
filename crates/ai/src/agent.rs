@@ -204,8 +204,7 @@ pub fn cd_before(command: &str) -> Option<String> {
     line[..start]
         .replace("&&", ";")
         .split(';')
-        .rev()
-        .find_map(|part| {
+        .filter_map(|part| {
             let part = part.trim();
             let rest = ["cd ", "Set-Location ", "sl ", "chdir "]
                 .iter()
@@ -215,6 +214,7 @@ pub fn cd_before(command: &str) -> Option<String> {
             let path = rest.trim_matches(['"', '\'']);
             (!path.is_empty()).then(|| path.to_owned())
         })
+        .reduce(|from, to| joined_dir(&from, &to))
 }
 
 pub fn joined_dir(base: &str, moved: &str) -> String {
@@ -1302,6 +1302,14 @@ mod tests {
         assert_eq!(
             cd_before("Set-Location h3nd; agent").as_deref(),
             Some("h3nd")
+        );
+        assert_eq!(
+            cd_before("cd q7xk && cd w8rn && claude").as_deref(),
+            Some("q7xk/w8rn")
+        );
+        assert_eq!(
+            cd_before("cd h3nd; cd /srv/q7xk; cd w8rn; claude").as_deref(),
+            Some("/srv/q7xk/w8rn")
         );
         assert_eq!(joined_dir("C:\\q7xk", "w8rn"), "C:\\q7xk\\w8rn");
         assert_eq!(joined_dir("/home/q7xk/", "w8rn"), "/home/q7xk/w8rn");

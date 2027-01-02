@@ -306,6 +306,15 @@ impl Chat {
         }
     }
 
+    pub fn locked_by_app(&mut self) {
+        if self.far.take().is_some() {
+            self.writing.clear();
+            self.queued.clear();
+            self.ids.clear();
+            self.state = State::Idle;
+        }
+    }
+
     pub fn app_answer(&mut self, answer: Decision) -> Option<Value> {
         let ask = std::mem::take(&mut self.far.as_mut()?.ask);
         let answer = match answer {
@@ -1064,6 +1073,15 @@ pub(crate) mod tests {
         chat.reread(&desk.store).unwrap();
         assert!(chat.items().is_empty());
         assert_ne!(chat.id(), "c4");
+    }
+
+    #[test]
+    fn a_locked_app_leaves_the_chat_free_for_the_next_message() {
+        let mut chat = Chat::new("c4", "b2");
+        chat.say_in_app("k3");
+        chat.locked_by_app();
+        assert!(!chat.busy());
+        assert!(!chat.in_app());
     }
 
     #[test]

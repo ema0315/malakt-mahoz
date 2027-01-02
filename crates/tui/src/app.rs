@@ -1800,6 +1800,12 @@ impl App {
                     }
                 }
             }
+            Some("locked") => {
+                for chat in self.chats.values_mut() {
+                    chat.locked_by_app();
+                }
+                self.note(Ok(()));
+            }
             Some("unlocked") => {
                 if let Some(desk) = &mut self.desk {
                     desk.greet();
@@ -4245,6 +4251,9 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
 }
 
 pub fn serve(db: &Path) -> Result<(), String> {
+    let Some(_sole) = wire::sole(db)? else {
+        return Ok(());
+    };
     let (out, inbox) = channel();
     let homes = malakt_ai::tools::skill_home().into_iter().collect();
     let mut app = App::new(db, homes, out.clone()).map_err(|e| e.to_string())?;
