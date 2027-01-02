@@ -33,6 +33,10 @@ pub fn hand_over(store: &mut Store, now: i64) -> Result<()> {
     Ok(())
 }
 
+pub fn drop_handoff(store: &mut Store) -> Result<()> {
+    store.set_setting(HANDED_KEY, None)
+}
+
 pub fn take_over(store: &mut Store, now: i64) -> Result<bool> {
     let Some(at) = store.setting(HANDED_KEY)? else {
         return Ok(false);
@@ -108,6 +112,7 @@ impl Gate {
             .to_string();
         store.set_setting(CLOSED_KEY, Some(&at))?;
         self.closed = Some(at);
+        store.set_setting(HANDED_KEY, None)?;
         forget_use(store)?;
         self.used = 0;
         self.told = 0;

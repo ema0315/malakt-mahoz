@@ -326,6 +326,20 @@ pub const MADE_URLS_HEAD: &str = "作った URL:";
 
 pub const MADE_URLS_ASK: &str = "\n\n(From the app) If this job creates something with a URL, such as a pull request, issue, branch or published page, add at the end of the result, for each thing created, a line containing only 「作った URL: 」 and the URL. The app puts that URL into the URL field of the task.";
 
+fn unwrapped(word: &str) -> &str {
+    let mut word = word.trim_start_matches(['(', '[', '*']);
+    loop {
+        let mut cut = word.trim_end_matches([',', '*', ']']);
+        if cut.matches(')').count() > cut.matches('(').count() {
+            cut = cut.strip_suffix(')').unwrap_or(cut);
+        }
+        if cut == word {
+            return word;
+        }
+        word = cut;
+    }
+}
+
 pub fn made_urls(text: &str) -> Vec<String> {
     let head = MADE_URLS_HEAD.trim_end_matches(':');
     let mut out: Vec<String> = Vec::new();
@@ -338,7 +352,8 @@ pub fn made_urls(text: &str) -> Vec<String> {
             continue;
         };
         let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || "*:：".contains(c));
-        for word in rest.split(|c: char| c.is_whitespace() || "<>()[]`*、,。".contains(c)) {
+        let words = rest.split(|c: char| c.is_whitespace() || "<>`、。".contains(c));
+        for word in words.flat_map(|word| word.split("](")).map(unwrapped) {
             let Some(url) = word
                 .contains("://")
                 .then(|| malakt_core::weblink::clean(word))
@@ -713,6 +728,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_made_url_keeps_its_own_brackets_and_commas_and_drops_what_wraps_it() {
+        let text = "作った URL: https://q7xk2mvp.example/o/r/tree/feature(a)\n\
+                    作った URL: (https://q7xk2mvp.example/a,b)、\n\
+                    作った URL: [k3v](https://q7xk2mvp.example/w_(x))";
+        assert_eq!(
+            made_urls(text),
+            [
+                "https://q7xk2mvp.example/o/r/tree/feature(a)",
+                "https://q7xk2mvp.example/a,b",
+                "https://q7xk2mvp.example/w_(x)",
+            ]
+        );
+    }
 
     #[test]
     fn made_urls_are_read_from_the_lines_the_agent_was_asked_for() {
