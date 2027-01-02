@@ -7848,7 +7848,7 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
         assert!(usage.read(cx).meter(Plan::ClaudeCode).is_none());
         assert_eq!(
             usage.read(cx).meter_error(Plan::ClaudeCode).as_deref(),
-            Some("未取得")
+            Some("未設定")
         );
     });
     click(cx, window, "ai-usage");

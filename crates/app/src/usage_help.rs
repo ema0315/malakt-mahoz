@@ -7,7 +7,7 @@ use crate::usage::Plan;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Help {
-    pub why: String,
+    pub why: Vec<String>,
     pub prompt: String,
 }
 
@@ -48,7 +48,7 @@ fn claude(file: &Path, shell: &Shell) -> Help {
         say!("・settings.json のコマンドに書くパスは / で区切ってください。").to_string(),
     ];
     Help {
-        why: say!("ターミナルの Claude Code の statusline が書き出した、60 秒以内の値を表示します。ACP の bot の返事では更新されません。").to_string(),
+        why: vec![say!("ターミナルの Claude Code の statusline が書き出した、60 秒以内の値を表示します。ACP の bot の返事では更新されません。").to_string()],
         prompt: prompt.join("\n"),
     }
 }
@@ -78,11 +78,11 @@ fn grok(shell: &Shell, command: String, install: &str, login: &str) -> Help {
         ),
     ];
     Help {
-        why: say!(
+        why: vec![say!(
             "{shell} の {command} が返す使用量を表示します。対応するバージョンの Grok Build にサインインすると取得できます。",
             shell = place,
             command
-        ),
+        )],
         prompt: prompt.join("\n"),
     }
 }

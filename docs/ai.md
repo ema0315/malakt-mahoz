@@ -32,8 +32,8 @@ API キーを入れたとき（ローカル AI は、選んだとき）だけ動
 - **プランの使用量**: 使用量を押すとサービスのページを開けます。アプリは使用量のために CLI の認証ファイルやキーチェーンのサインイン情報を読み出しません。スマホから PC に取得を頼むときは両方のアプリを更新してください。
   - Codex は `codex app-server`、Antigravity は `agy usage --json`、Muse Code は `muse usage --json` で読みます。Grok Build と Cursor の ACP は選択したシェルの CLI が `usage --help` で JSON 出力を案内する場合に限り `usage --json` を使います。取得できない場合は「未取得」と表示します。API キーの Grok Build には使用量を取得する方法がないので、サービス名と使用量のページだけを出します。
   - OpenCode Go と OpenCode の ACP で `opencode-go/` のモデルを使う場合は、OpenCode Go 用に設定した API キーで公開の使用量 API を呼びます。ACP では PC 側のキーに対応する使用量です。CLI にだけ設定したキーは使いません。
-  - Claude Code と ACP の Grok Build の「未取得」の横の「?」を押すと、理由と、AI に送ると設定できるプロンプトが出ます。
-  - Claude Code は標準では「未取得」です。連携する場合は、Claude Code の statusline コマンドが標準入力で受け取る JSON のうち、`rate_limits.five_hour` と `rate_limits.seven_day` の `used_percentage` と `resets_at`（Unix 秒）だけを、PC のプロファイルのデータベースの隣の `ai-files/claude-statusline.json` に同じ構造で書き出してください。次は既存のコマンド内で同じ入力を分けて処理するための抽出例です。出力は一時ファイルに書き、完成時に置き換えてください。アプリは statusline の設定を変更しません。
+  - Claude Code の「未設定」「未取得」と、ACP の Grok Build の「未取得」の横の「?」を押すと、理由と、AI に送ると設定できるプロンプトが出ます。
+  - Claude Code は、書き出しのファイルがない間は「未設定」、ファイルが古いか読めないときは「未取得」です。連携する場合は、Claude Code の statusline コマンドが標準入力で受け取る JSON のうち、`rate_limits.five_hour` と `rate_limits.seven_day` の `used_percentage` と `resets_at`（Unix 秒）だけを、PC のプロファイルのデータベースの隣の `ai-files/claude-statusline.json` に同じ構造で書き出してください。次は既存のコマンド内で同じ入力を分けて処理するための抽出例です。出力は一時ファイルに書き、完成時に置き換えてください。アプリは statusline の設定を変更しません。
 
     ```sh
     jq '{rate_limits: ((.rate_limits // {}) | {five_hour, seven_day} | map_values(select(. != null) | {used_percentage, resets_at}))}'

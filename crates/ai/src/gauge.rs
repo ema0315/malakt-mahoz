@@ -483,7 +483,12 @@ impl Gauge {
                     .map_or_else(|| say!("使用量").to_string(), |c| c.text());
                 json!({ "text": text })
             } else if plan.needs_official_usage() {
-                json!({"text": if self.fault.is_some() { meter::unavailable() } else { "…".into() }})
+                let text = match &self.fault {
+                    Some(fault) if *fault == meter::unset() => meter::unset(),
+                    Some(_) => meter::unavailable(),
+                    None => "…".into(),
+                };
+                json!({ "text": text })
             } else {
                 json!({"ring": 0., "tone": tone(0.)})
             };
@@ -775,6 +780,15 @@ mod tests {
         assert_eq!(drawn["face"]["text"], "使用量");
         assert_eq!(drawn["waiting"], false);
         assert_eq!(drawn["head"]["page"], meter::CURSOR_PAGE);
+    }
+
+    #[test]
+    fn claude_code_that_was_never_set_up_says_so_below_the_input() {
+        let mut gauge = Gauge::of(Plan::ClaudeCode.provider());
+        gauge.fault = Some(meter::unset());
+        let drawn = gauge.drawn();
+        assert_eq!(drawn["face"]["text"], "未設定");
+        assert_eq!(drawn["fault"], "未設定");
     }
 
     #[test]

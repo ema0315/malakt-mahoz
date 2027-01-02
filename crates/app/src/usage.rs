@@ -578,6 +578,12 @@ fn read_meter(
         Plan::Codex => meter::codex(env!("CARGO_PKG_VERSION"), None, shell, talk),
         Plan::ClaudeCode => {
             let path = config.files.join(CLAUDE_STATUS_FILE);
+            if path
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                return Err(meter::unset());
+            }
             let snapshot = || {
                 let meta = path.symlink_metadata().ok()?;
                 if !meta.is_file() || meta.len() > 4096 {
@@ -988,10 +994,10 @@ pub fn pill(
                                 .map_or_else(|| say!("使用量").to_string(), |c| c.text()),
                         )
                     } else if meter.is_none() && plan.needs_official_usage() {
-                        d.child(if shown.meter_error(plan).is_some() {
-                            meter::unavailable()
-                        } else {
-                            "…".into()
+                        d.child(match shown.meter_error(plan) {
+                            Some(e) if e == SharedString::from(meter::unset()) => meter::unset(),
+                            Some(_) => meter::unavailable(),
+                            None => "…".into(),
                         })
                     } else {
                         d.child(ring(percent, cx))
@@ -1330,6 +1336,7 @@ fn help_button(plan: Plan) -> AnyElement {
 fn help_block(help: Help, copied: bool, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let Help { why, prompt } = help;
+    let told = why.join(" ");
     let copy = button("ai-usage-copy")
         .outline()
         .xsmall()
@@ -1353,10 +1360,13 @@ fn help_block(help: Help, copied: bool, cx: &App) -> impl IntoElement {
         .child(
             div()
                 .id("ai-usage-why")
-                .aria_label(why.clone())
+                .aria_label(told)
+                .flex()
+                .flex_col()
+                .gap_1()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(why)
+                .children(why.into_iter().map(|line| div().child(line)))
                 .test_support(),
         )
         .child(
@@ -1479,8 +1489,10 @@ fn usage_panel(
                             cx,
                         );
                         let file = usage.config.files.join(CLAUDE_STATUS_FILE);
-                        let help = help(plan, &file, &shell)
-                            .filter(|_| e == SharedString::from(meter::unavailable()));
+                        let missing = [meter::unset(), meter::unavailable()]
+                            .into_iter()
+                            .any(|said| e == SharedString::from(said));
+                        let help = help(plan, &file, &shell).filter(|_| missing);
                         let ask = help.as_ref().map(|_| help_button(plan));
                         let note = usage.meter_error_note(plan);
                         body.child(error_line(e, note, loading, ask))
@@ -1697,12 +1709,8 @@ mod tests {
                 },
             )
         };
-        for plan in [
-            Plan::ClaudeCode,
-            Plan::Cursor,
-            Plan::CursorAgent,
-            Plan::GrokBuild,
-        ] {
+        assert_eq!(read(Plan::ClaudeCode), Err("未設定".into()));
+        for plan in [Plan::Cursor, Plan::CursorAgent, Plan::GrokBuild] {
             assert_eq!(read(plan), Err("未取得".into()));
         }
         let go = AiConfig {
