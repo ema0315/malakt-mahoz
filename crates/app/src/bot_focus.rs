@@ -7,6 +7,7 @@ use crate::ai_view::{AiPane, PaneMode};
 use crate::{ipc, MainView};
 
 const OPEN_BOT: &str = "bot_focus.open";
+const SHOW_CHAT: &str = "bot_focus.chat";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
@@ -241,20 +242,32 @@ fn bring(
     });
 }
 
-pub fn say_to_chat(text: String, cx: &mut App) {
+fn chat_host(cx: &mut App) -> Option<(AnyWindowHandle, Host)> {
     let current = cx
         .try_global::<Shared>()
         .and_then(|s| s.0.read(cx).current(cx).map(|seen| seen.window));
-    let Some(window) = current.or_else(|| cx.active_window()) else {
-        return;
-    };
-    let Some(host) = host_in(window, cx) else {
-        return;
-    };
-    let panes = match &host {
+    current
+        .into_iter()
+        .chain(cx.windows())
+        .find_map(|window| host_in(window, cx).map(|host| (window, host)))
+}
+
+fn show_chat(window: AnyWindowHandle, host: Host, cx: &mut App) {
+    let _ = window.update(cx, |_, window, cx| {
+        window.activate_window();
+        match host {
+            Host::Tasks(main) => main.update(cx, |m, cx| m.show_chat_input(window, cx)),
+            Host::Chat(chat, _) => chat.update(cx, |c, cx| c.focus_input(window, cx)),
+        }
+    });
+}
+
+pub fn say_to_chat(text: String, cx: &mut App) {
+    let found = chat_host(cx);
+    let panes = found.as_ref().and_then(|(_, host)| match host {
         Host::Tasks(main) => Some(main.clone()),
         Host::Chat(_, panes) => panes.clone(),
-    };
+    });
     let here = panes.map(|main| main.read(cx).ai_place());
     let place = [here, crate::browser::ai_place(cx)]
         .into_iter()
@@ -268,10 +281,12 @@ pub fn say_to_chat(text: String, cx: &mut App) {
             }
         }
     });
-    let _ = window.update(cx, |_, window, cx| match host {
-        Host::Tasks(main) => main.update(cx, |m, cx| m.show_chat_input(window, cx)),
-        Host::Chat(chat, _) => chat.update(cx, |c, cx| c.focus_input(window, cx)),
-    });
+    match found {
+        Some((window, host)) => show_chat(window, host, cx),
+        None => {
+            ipc::send_note(Some(0), SHOW_CHAT, serde_json::Value::Null, cx);
+        }
+    }
 }
 
 pub fn open_bot(bot: &str, from: AnyWindowHandle, cx: &mut App) {
@@ -308,6 +323,15 @@ fn ask_bots_window_elsewhere(bot: &str, cx: &mut App) -> bool {
 }
 
 pub(crate) fn serve(cx: &mut App) {
+    ipc::on_note(
+        SHOW_CHAT,
+        |_, _, cx| {
+            if let Some((window, host)) = chat_host(cx) {
+                show_chat(window, host, cx);
+            }
+        },
+        cx,
+    );
     ipc::on_note(
         OPEN_BOT,
         |body, _, cx| {
