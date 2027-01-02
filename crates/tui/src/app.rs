@@ -711,6 +711,7 @@ pub struct App {
     pub area: Rect,
     pub inner: HashMap<PaneId, Rect>,
     dragged: Option<Vec<bool>>,
+    pressed: Option<PaneId>,
     pub tick: usize,
     seen: i64,
     pulse: Pulse,
@@ -800,6 +801,7 @@ impl App {
             area: Rect::default(),
             inner: HashMap::new(),
             dragged: None,
+            pressed: None,
             tick: 0,
             seen: -1,
             pulse: Pulse::default(),
@@ -821,7 +823,10 @@ impl App {
     }
 
     fn refresh(&mut self) -> malakt_core::Result<()> {
-        self.app_open = home::held(&self.db);
+        let was_open = std::mem::replace(&mut self.app_open, home::held(&self.db));
+        if was_open != self.app_open {
+            self.meters.app_changed();
+        }
         if self.app_open {
             self.errands.app_opened();
         }
@@ -3601,6 +3606,7 @@ impl App {
                 match under {
                     Some(id) => {
                         self.set_focus(id);
+                        self.pressed = Some(id);
                         self.mouse_in_shell(id, Button::Left, Press::Press, mouse);
                     }
                     None => self.dragged = self.border_at(mouse.column, mouse.row),
@@ -3608,7 +3614,7 @@ impl App {
             }
             MouseEventKind::Drag(MouseButton::Left) => {
                 let Some(path) = &self.dragged else {
-                    if let Some(id) = under {
+                    if let Some(id) = self.pressed.or(under) {
                         self.mouse_in_shell(id, Button::Left, Press::Move, mouse);
                     }
                     return;
@@ -3625,7 +3631,8 @@ impl App {
                 }
             }
             MouseEventKind::Up(_) => {
-                if let (None, Some(id)) = (self.dragged.take(), under) {
+                let pressed = self.pressed.take().or(under);
+                if let (None, Some(id)) = (self.dragged.take(), pressed) {
                     self.mouse_in_shell(id, Button::Left, Press::Release, mouse);
                 }
             }
@@ -3792,6 +3799,7 @@ impl App {
                 page.hover(ix);
                 true
             }
+            Some(Pane::Settings { at, editor, .. }) if *at == ix && editor.is_some() => false,
             Some(Pane::Settings { at, editor, .. }) => {
                 *at = ix;
                 *editor = None;

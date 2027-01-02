@@ -638,8 +638,8 @@ mod tests {
              - [web PR #54](malakt-mahoz://ref/task/T54) と [#55](malakt-mahoz://ref/task/T55)"
         );
         assert_eq!(
-            chips("the PR #3、`PR #4`、[PR #5](https://e.x/)"),
-            "the [PR #3](malakt-mahoz://ref/task/T3)、`PR #4`、[PR #5](https://e.x/)"
+            chips("the PR #3、`PR #4`、[PR #5](https://q7xk2mvp.example/)"),
+            "the [PR #3](malakt-mahoz://ref/task/T3)、`PR #4`、[PR #5](https://q7xk2mvp.example/)"
         );
         assert_eq!(chips("かとんと見"), "かとんと見");
     }
@@ -659,7 +659,7 @@ mod tests {
             "q7xk2mvp-3hd9x",
             "xv45vilpg",
             "`claude --resume v45vilpg`",
-            "[v45vilpg](https://e.x/)",
+            "[v45vilpg](https://q7xk2mvp.example/)",
             "```\nv45vilpg\n```",
         ] {
             assert_eq!(with_agent_ids(kept, &ids), kept);
@@ -715,8 +715,8 @@ mod tests {
             )
         );
         assert_eq!(
-            chips("[a](https://e.x/)、[b](https://e.y/)"),
-            "[a](https://e.x/)、[b](https://e.y/)"
+            chips("[a](https://q7xk2mvp.example/)、[b](https://k3vd9wqa.example/)"),
+            "[a](https://q7xk2mvp.example/)、[b](https://k3vd9wqa.example/)"
         );
     }
 
@@ -737,10 +737,10 @@ mod tests {
             "- a\n  b\n- c",
             "> a\n> b",
             "詳細はhttps://ij8nrifm.example/a?b=1を見てください。\n次",
-            "（https://e.x/a）",
+            "（https://q7xk2mvp.example/a）",
             "a\r\nb",
-            "```\na\nb  \nhttps://e.xを\n```",
-            "`<https://e.x>`",
+            "```\na\nb  \nhttps://q7xk2mvp.exampleを\n```",
+            "`<https://q7xk2mvp.example>`",
             "かとんと見",
             "",
         ] {
@@ -764,18 +764,21 @@ mod tests {
     #[test]
     fn copies_bare_urls_as_written() {
         assert_eq!(
-            copied("もな[https://e.x/a](https://e.x/a)を"),
-            "もなhttps://e.x/aを"
+            copied("もな[https://q7xk2mvp.example/a](https://q7xk2mvp.example/a)を"),
+            "もなhttps://q7xk2mvp.example/aを"
         );
         assert_eq!(
             copied("で始めて人間。[https://](https://github.com/e/x/issues/5193)"),
             "で始めて人間。https://"
         );
-        assert_eq!(copied("[e.x/abc](https://e.x/abc)を見て"), "e.x/abcを見て");
+        assert_eq!(
+            copied("[q7xk2mvp.example/abc](https://q7xk2mvp.example/abc)を見て"),
+            "q7xk2mvp.example/abcを見て"
+        );
         for same in [
-            "[とい](https://e.x/a)",
-            "[https://e.y](https://e.x/a)",
-            "たた [https://e.x](https://e.x/report) を見て",
+            "[とい](https://q7xk2mvp.example/a)",
+            "[https://k3vd9wqa.example](https://q7xk2mvp.example/a)",
+            "たた [https://q7xk2mvp.example](https://q7xk2mvp.example/report) を見て",
         ] {
             assert_eq!(copied(same), same, "{same}");
         }
@@ -795,8 +798,8 @@ mod tests {
             "a\\\nb",
             "`a  \nb`",
             "    a  \n    b",
-            "[a](https://e.x/)",
-            "[e](https://e.x/)",
+            "[a](https://q7xk2mvp.example/)",
+            "[e](https://q7xk2mvp.example/)",
         ] {
             assert_eq!(copied(same), same, "{same}");
         }
@@ -824,7 +827,10 @@ mod tests {
     #[test]
     fn breaks_lines_inside_emphasis_links_lists_and_quotes() {
         assert_eq!(text("*a\nb*"), "*a   \nb*");
-        assert_eq!(text("[a\nb](https://e.x)"), "[a   \nb](https://e.x)");
+        assert_eq!(
+            text("[a\nb](https://q7xk2mvp.example)"),
+            "[a   \nb](https://q7xk2mvp.example)"
+        );
         assert_eq!(text("- a\n  b\n- c"), "- a   \n  b\n- c");
         assert_eq!(text("> a\n> b"), "> a   \n> b");
         assert_eq!(text("a\n**b**"), "a   \n**b**");
@@ -872,9 +878,18 @@ mod tests {
             text("詳細はhttps://ij8nrifm.example/a?b=1を見てください。"),
             "詳細は<https://ij8nrifm.example/a?b=1>を見てください。"
         );
-        assert_eq!(text("（https://e.x/a）"), "（<https://e.x/a>）");
-        assert_eq!(text("の当 https://e.x/a。"), "の当 <https://e.x/a>。");
-        assert_eq!(text("の当https://e.x/(a)です"), "の当<https://e.x/(a)>です");
+        assert_eq!(
+            text("（https://q7xk2mvp.example/a）"),
+            "（<https://q7xk2mvp.example/a>）"
+        );
+        assert_eq!(
+            text("の当 https://q7xk2mvp.example/a。"),
+            "の当 <https://q7xk2mvp.example/a>。"
+        );
+        assert_eq!(
+            text("の当https://q7xk2mvp.example/(a)です"),
+            "の当<https://q7xk2mvp.example/(a)>です"
+        );
     }
 
     #[test]
@@ -882,10 +897,10 @@ mod tests {
         for source in [
             "もな https://ij8nrifm.example",
             "https://ij8nrifm.example",
-            "とい:http://e.x",
-            "の当https://e.x/a.",
-            "の当(https://e.x/a)",
-            "の当https://e.x/wiki/A_(b)",
+            "とい:http://q7xk2mvp.example",
+            "の当https://q7xk2mvp.example/a.",
+            "の当(https://q7xk2mvp.example/a)",
+            "の当https://q7xk2mvp.example/wiki/A_(b)",
             "[とい](https://ij8nrifm.example)",
             "[https://ij8nrifm.exampleを見て](https://ij8nrifm.example)",
             "<https://ij8nrifm.example>",
@@ -900,19 +915,19 @@ mod tests {
     #[test]
     fn links_and_breaks_together() {
         assert_eq!(
-            text("捕えてhttps://e.x\n次の行"),
-            "捕えてhttps://e.x   \n次の行"
+            text("捕えてhttps://q7xk2mvp.example\n次の行"),
+            "捕えてhttps://q7xk2mvp.example   \n次の行"
         );
         assert_eq!(
-            text("1: https://e.xです\n2: とい"),
-            "1: <https://e.x>です   \n2: とい"
+            text("1: https://q7xk2mvp.exampleです\n2: とい"),
+            "1: <https://q7xk2mvp.example>です   \n2: とい"
         );
     }
 
     #[test]
     fn ai_text_keeps_line_breaks_as_markdown() {
-        let r = with_links("一行目\n二行目はhttps://e.xです");
-        assert_eq!(r.text, "一行目\n二行目は<https://e.x>です");
+        let r = with_links("一行目\n二行目はhttps://q7xk2mvp.exampleです");
+        assert_eq!(r.text, "一行目\n二行目は<https://q7xk2mvp.example>です");
         assert_eq!(with_links("かとんと見").text, "かとんと見");
     }
 
@@ -932,11 +947,11 @@ mod tests {
 
     #[test]
     fn maps_positions_around_wrapped_urls() {
-        let source = "の当https://e.xです\n次";
+        let source = "の当https://q7xk2mvp.exampleです\n次";
         let r = with_line_breaks(source);
         let url = r.text.find("https").unwrap();
-        let back = r.to_source(url)..r.to_source(url + "https://e.x".len());
-        assert_eq!(&source[back], "https://e.x");
+        let back = r.to_source(url)..r.to_source(url + "https://q7xk2mvp.example".len());
+        assert_eq!(&source[back], "https://q7xk2mvp.example");
         let tail = r.text.find("です").unwrap();
         assert_eq!(&source[r.to_source(tail)..], "です\n次");
     }
@@ -960,16 +975,31 @@ mod tests {
     #[test]
     fn リンクの終わりは句読点と対のない閉じ括弧を含めない() {
         for (input, want) in [
-            ("https://e.x/a", "https://e.x/a"),
-            ("https://e.x/a.", "https://e.x/a"),
-            ("https://e.x/a,;!?", "https://e.x/a"),
-            ("https://e.x/a)", "https://e.x/a"),
-            ("https://e.x/a(b)", "https://e.x/a(b)"),
-            ("https://e.x/a(b))", "https://e.x/a(b)"),
-            ("https://e.x/a).", "https://e.x/a"),
-            ("https://e.x/a(b).", "https://e.x/a(b)"),
-            ("https://e.x/a を見て", "https://e.x/a"),
-            ("https://e.x/a<b", "https://e.x/a"),
+            ("https://q7xk2mvp.example/a", "https://q7xk2mvp.example/a"),
+            ("https://q7xk2mvp.example/a.", "https://q7xk2mvp.example/a"),
+            (
+                "https://q7xk2mvp.example/a,;!?",
+                "https://q7xk2mvp.example/a",
+            ),
+            ("https://q7xk2mvp.example/a)", "https://q7xk2mvp.example/a"),
+            (
+                "https://q7xk2mvp.example/a(b)",
+                "https://q7xk2mvp.example/a(b)",
+            ),
+            (
+                "https://q7xk2mvp.example/a(b))",
+                "https://q7xk2mvp.example/a(b)",
+            ),
+            ("https://q7xk2mvp.example/a).", "https://q7xk2mvp.example/a"),
+            (
+                "https://q7xk2mvp.example/a(b).",
+                "https://q7xk2mvp.example/a(b)",
+            ),
+            (
+                "https://q7xk2mvp.example/a を見て",
+                "https://q7xk2mvp.example/a",
+            ),
+            ("https://q7xk2mvp.example/a<b", "https://q7xk2mvp.example/a"),
         ] {
             assert_eq!(&input[..url_end(input)], want, "{input}");
         }

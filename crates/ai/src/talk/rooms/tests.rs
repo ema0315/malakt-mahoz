@@ -532,7 +532,7 @@ fn a_question_about_progress_during_an_answer_is_saved_at_once() {
     let (rooms, mock, store) = rooms();
     mock.with(|world| world.route = Some(Ok(REPLY)));
     thinking(&rooms);
-    saved_at_once_with_its_reaction(&mock, &rooms, &store, "進捗は？");
+    saved_at_once_with_its_reaction(&mock, &rooms, &store, SECOND);
 }
 
 #[test]
