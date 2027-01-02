@@ -16226,3 +16226,28 @@ fn typing_stays_with_the_pane_through_the_tmux_keys(cx: &mut TestAppContext) {
     assert_eq!(pane_count(cx, &panes), 2);
     assert_eq!(cx.update(|cx| cx.windows().len()), windows + 1);
 }
+
+fn keeps_an_edited_message_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = &mut here.cx(cx);
+    world.say_back("書生");
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    click_here(cx, &here, ("ai-edit", 0usize));
+    pump(cx, on);
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(on, here.window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(on, here.window, &format!("{spot:?} {choice:?}"));
+    }
+}
+
+every_place!(
+    every_place_keeps_an_edited_message_inside_the_round_corners,
+    keeps_an_edited_message_inside_the_round_corners_here
+);
