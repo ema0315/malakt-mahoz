@@ -20,13 +20,18 @@
             taken.forEach((node, i) => {
                 if (typeof texts[i] !== 'string') return
                 const before = node.data
+                const option = node.parentElement.closest('option:not([value])')
+                if (option) option.setAttribute('value', option.value)
                 node.data = before.match(/^\s*/)[0] + texts[i] + before.match(/\s*$/)[0]
-                changed.push({ node, before })
+                changed.push({ node, before, option })
             })
             taken = []
         },
         restore() {
-            changed.forEach((change) => { change.node.data = change.before })
+            changed.forEach((change) => {
+                change.node.data = change.before
+                change.option?.removeAttribute('value')
+            })
             changed = []
             taken = []
         },

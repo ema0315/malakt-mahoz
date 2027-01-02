@@ -150,6 +150,10 @@ pub enum Cmd {
         text: String,
         place: String,
     },
+    SendAlone {
+        text: String,
+        place: String,
+    },
     SendNow {
         text: String,
         place: String,
@@ -1000,6 +1004,9 @@ impl ipc::Shared for Session {
             Cmd::SearchLocal => self.search_local(cx),
             Cmd::Send { text, place } => {
                 self.send(&text, place, cx);
+            }
+            Cmd::SendAlone { text, place } => {
+                self.send_alone(&text, place, cx);
             }
             Cmd::SendNow { text, place } => {
                 self.send_now(&text, place, cx);
