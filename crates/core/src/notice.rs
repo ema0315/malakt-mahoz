@@ -704,6 +704,15 @@ impl Store {
         )?)
     }
 
+    pub fn unread_bot_reports(&self) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT 1 FROM notices WHERE kind = 'bot_check_in' AND read_at IS NULL",
+            )?
+            .exists([])?)
+    }
+
     pub fn mark_notice_read(&mut self, id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE notices SET read_at = ?2 WHERE id = ?1 AND read_at IS NULL",

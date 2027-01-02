@@ -64,7 +64,7 @@ bot の指定が間違っていたため、実行できませんでした	Couldn
 ページにツール「{name}」がありません	The page has no tool named “{name}”
 ページのツールが失敗しました	The page's tool failed
 {e}（作ったワークスペースも消せませんでした。{more}）	{e} (The new workspace couldn't be deleted either. {more})
-{folder} に {file} がありません	{folder} has no {file}
+{folder} に {file} がありません	{folder} does not have {file}
 {folder} の {file} が UTF-8 の文字ではありません	{file} in {folder} isn't UTF-8 text
 {name} に頼む: {prompt}	Ask {name}: {prompt}
 {path} は文字のファイルではないので、中身を返せません（{size} バイト）	Couldn't return the contents of {path} because it isn't a text file ({size} bytes)

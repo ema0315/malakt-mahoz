@@ -267,7 +267,9 @@ fn spoken(args: &[String]) -> Vec<String> {
     args
 }
 
-fn run_on(pc: &Pc, args: &[String], input: &str, v: &Values) -> Result<Told> {
+fn run_on(s: &Store, pc: &Pc, args: &[String], input: &str, v: &Values) -> Result<Told> {
+    let saved = pcs::saved(s)?.iter().any(|kept| kept.id == pc.id);
+    let known = || !saved || pcs::registered(s, &pc.id);
     let id = part(v, "id").to_owned();
     if !id.is_empty() {
         on_pc().insert(id.clone(), String::new());
@@ -289,7 +291,7 @@ fn run_on(pc: &Pc, args: &[String], input: &str, v: &Values) -> Result<Told> {
             "columns": part(v, "columns").parse::<u32>().unwrap_or(0),
         },
     });
-    let going = || id.is_empty() || on_pc().contains_key(&id);
+    let going = || known() && (id.is_empty() || on_pc().contains_key(&id));
     let says = |text: &str| {
         if let Some(shown) = on_pc().get_mut(&id) {
             *shown = latest(text).to_owned();
@@ -297,6 +299,10 @@ fn run_on(pc: &Pc, args: &[String], input: &str, v: &Values) -> Result<Told> {
     };
     let done = pc::done(&caller, ask, &going, &says);
     on_pc().remove(&id);
+    if !known() {
+        pc::close(&pc.id);
+        bail!(tell(pc::UNLINKED));
+    }
     pc::settle(work::busy());
     let reply = done.map_err(|e| {
         if is_old_pc(&e.to_string()) {
@@ -324,7 +330,7 @@ fn account_on_pc(s: &Store, v: &Values) -> Result<Value> {
     let pc = place(s, v)?.context(tell(APART))?;
     let args: Vec<String> = LOGIN.iter().map(|arg| (*arg).to_owned()).collect();
     let v = Values::from([("pcSecret".to_owned(), part(v, "pcSecret").to_owned())]);
-    let told = run_on(&pc, &args, "", &v)?;
+    let told = run_on(s, &pc, &args, "", &v)?;
     let last = told.output.lines().last().unwrap_or_default();
     let text = match told.code {
         0 => format!("@{last}"),
@@ -336,7 +342,7 @@ fn account_on_pc(s: &Store, v: &Values) -> Result<Value> {
 
 pub(crate) fn run(s: &Store, args: &[String], input: &str, v: &Values) -> Result<Told> {
     if let Some(pc) = place(s, v)? {
-        return run_on(&pc, args, input, v);
+        return run_on(s, &pc, args, input, v);
     }
     let folder = s
         .path()

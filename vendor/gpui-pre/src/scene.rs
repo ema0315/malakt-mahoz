@@ -235,6 +235,10 @@ impl Scene {
         if Primitive::from(sprite).clipped_bounds().is_empty() {
             return;
         }
+        self.animate_sprite(sprite, animation);
+    }
+
+    fn animate_sprite(&mut self, sprite: MonochromeSprite, animation: SpriteAnimation) {
         for sprite in self.sprite_pieces(sprite) {
             let sprite = MonochromeSprite {
                 animation: SpriteAnimationId(self.animations.len() as u32),
@@ -258,6 +262,10 @@ impl Scene {
         if Primitive::from(sprite).clipped_bounds().is_empty() {
             return;
         }
+        self.animate_image(sprite, animation);
+    }
+
+    fn animate_image(&mut self, sprite: PolychromeSprite, animation: SpriteAnimation) {
         let pieces = match self.round_masks(&Primitive::PolychromeSprite(sprite), true) {
             Some(masks) => masks
                 .into_iter()
@@ -568,7 +576,7 @@ impl Scene {
                             prev_scene.animations.get(sprite.animation.0 as usize)
                         && let Some(bounds) = animation.image
                     {
-                        self.insert_animated_image(
+                        self.animate_image(
                             PolychromeSprite { bounds, ..*sprite },
                             *animation,
                         );
@@ -586,7 +594,7 @@ impl Scene {
                             Some((shimmer, at)) => {
                                 self.insert_shimmering_sprite(sprite, shimmer, at)
                             }
-                            None => self.insert_animated_sprite(sprite, *animation),
+                            None => self.animate_sprite(sprite, *animation),
                         }
                     } else {
                         self.insert_primitive(primitive.clone());
