@@ -140,7 +140,11 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
     let id = text(&spec["id"]);
     let desktop = native::on_desktop();
     let hidden = spec["phoneHidden"] == true
-        && !(desktop && matches!(id, "AiUsageShell" | "AiAgentShell" | "AiAcpShell"));
+        && !(desktop
+            && matches!(
+                id,
+                "AiUsageShell" | "AiAgentShell" | "AiAcpShell" | "AiClaudeQuota"
+            ));
     let hidden = hidden || (cfg!(target_os = "android") && spec["androidHidden"] == true);
     if hidden || !shown(id, values) {
         return Ok(None);

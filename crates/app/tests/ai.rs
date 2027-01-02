@@ -21137,6 +21137,35 @@ fn the_switches_of_the_ai_behavior_stay_flipped_after_a_restart(
     }
 }
 
+#[gpui_kit::test]
+fn the_experimental_switch_is_offered_for_claude_code_only(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, size(px(1600.), px(2000.)));
+    let shown = |cx: &mut TestAppContext| {
+        open_section(
+            cx,
+            window,
+            &view,
+            malakt_mahoz::state::CustomizeSection::AiModel,
+        );
+        found(cx, window, "ai-claude-quota")
+    };
+    assert!(!shown(cx));
+    click(cx, window, "dialog-close");
+    let claude = *Provider::ALL
+        .iter()
+        .find(|p| p.as_str() == "acp-claude")
+        .unwrap();
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(claude, cx)));
+    cx.run_until_parked();
+    assert!(shown(cx));
+    assert_eq!(setting(cx, "ai.claude_quota"), None);
+    click(cx, window, "ai-claude-quota");
+    cx.run_until_parked();
+    assert_eq!(setting(cx, "ai.claude_quota").as_deref(), Some("1"));
+}
+
 fn scoped_settings(
     cx: &mut TestAppContext,
     section: malakt_mahoz::state::CustomizeSection,

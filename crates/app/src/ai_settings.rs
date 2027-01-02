@@ -7,6 +7,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_ai::gauge::CLAUDE_AGENT;
 use malakt_ai::keys::Source;
 use malakt_ai::Provider;
 use malakt_words::{mark, say};
@@ -156,6 +157,7 @@ pub enum AiRow {
     Model,
     Effort,
     AgentShell,
+    ClaudeQuota,
     Coordinator,
     ChatGpt,
     UsageShell,
@@ -180,7 +182,7 @@ pub enum AiRow {
 }
 
 impl AiRow {
-    pub const ALL: [AiRow; 28] = [
+    pub const ALL: [AiRow; 29] = [
         AiRow::Bots,
         AiRow::Service,
         AiRow::Custom,
@@ -191,6 +193,7 @@ impl AiRow {
         AiRow::Model,
         AiRow::Effort,
         AiRow::AgentShell,
+        AiRow::ClaudeQuota,
         AiRow::Coordinator,
         AiRow::AutoRun,
         AiRow::Autonomy,
@@ -220,6 +223,7 @@ impl AiRow {
             | AiRow::Model
             | AiRow::Effort
             | AiRow::AgentShell
+            | AiRow::ClaudeQuota
             | AiRow::Coordinator
             | AiRow::ChatGpt
             | AiRow::UsageShell
@@ -250,6 +254,7 @@ impl AiRow {
             AiRow::Model => say!("モデル"),
             AiRow::Effort => say!("考える深さ"),
             AiRow::AgentShell => say!("シェル"),
+            AiRow::ClaudeQuota => say!("実験的機能を有効にする"),
             AiRow::Coordinator => say!("振り分けのモデル"),
             AiRow::ChatGpt => say!("ChatGPT アカウント"),
             AiRow::UsageShell => say!("使用量のシェル"),
@@ -278,6 +283,7 @@ impl AiRow {
         Some(match self {
             AiRow::Coordinator => say!("考え中に送ったメッセージの振り分け"),
             AiRow::AutoRun => say!("コマンド実行を確認なしで行う"),
+            AiRow::ClaudeQuota => say!("使用量を設定なしで表示"),
             AiRow::Routines => say!("bot への指示を定期実行"),
             AiRow::Schedules => {
                 say!("タスクを定期作成")
@@ -350,6 +356,7 @@ impl AiRow {
             AiRow::Effort => say!("AI 考える"),
             AiRow::AgentShell => say!("AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell"),
             AiRow::Autonomy => say!("AI 許可 確認 拒否 コマンド 権限"),
+            AiRow::ClaudeQuota => say!("AI Claude Code ACP 実験的 使用量"),
             AiRow::ChatGpt => say!("AI ChatGPT OpenAI サインイン ログイン プラン SSO"),
             AiRow::Key => say!("AI キー 鍵"),
             AiRow::Shell => say!("ターミナル シェル"),
@@ -396,6 +403,7 @@ impl AiRow {
                 | AiRow::Model
                 | AiRow::Effort
                 | AiRow::AgentShell
+                | AiRow::ClaudeQuota
                 | AiRow::Key
                 | AiRow::ChatGpt
         )
@@ -411,6 +419,7 @@ impl AiRow {
             AiRow::ChatGpt => pick.provider == Provider::ChatGpt,
             AiRow::UsageShell => pick.on_chatgpt_plan(),
             AiRow::AgentShell => pick.provider.is_agent(),
+            AiRow::ClaudeQuota => pick.provider.as_str() == CLAUDE_AGENT,
             AiRow::Key => pick.provider != Provider::ChatGpt && !pick.provider.is_agent(),
             AiRow::WatchMinutes | AiRow::WatchInstruction => session.watch.enabled,
             AiRow::CatchOs => crate::catch::shared(cx).read(cx).supported,
@@ -1823,6 +1832,20 @@ impl AiSettings {
             AiRow::AcpShell => self.acp_shell_choice(cx).into_any_element(),
             AiRow::UsageShell => self.usage_shell_choice(cx).into_any_element(),
             AiRow::AgentShell => self.agent_shell_choice(cx).into_any_element(),
+            AiRow::ClaudeQuota => {
+                let on = crate::usage::claude_quota_on(cx);
+                crate::render::on_off(
+                    on,
+                    Switch::new("ai-claude-quota")
+                        .checked(on)
+                        .on_click(cx.listener(|this, on: &bool, _, cx| {
+                            let on = *on;
+                            this.session.update(cx, |s, cx| s.set_claude_quota(on, cx));
+                            cx.notify();
+                        })),
+                    cx,
+                )
+            }
             AiRow::Account => {
                 let (account, signed_in): (SharedString, bool) = match session.github() {
                     GithubAccount::Login(login) => (format!("@{login}").into(), true),
