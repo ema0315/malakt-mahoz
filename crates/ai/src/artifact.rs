@@ -307,6 +307,7 @@ pub enum Wrote {
 pub struct Answer {
     pub script: String,
     pub wrote: Wrote,
+    pub rest: Vec<malakt_core::direct::Area>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,9 +354,17 @@ pub fn answer(text: &str, from: &str, store: &mut Store, unlocked: bool) -> Opti
         Ok((value, wrote)) => (serde_json::json!({ "ok": value }), wrote),
         Err(error) => (serde_json::json!({ "error": error }), Wrote::Nothing),
     };
+    let saved = reply.get("ok").is_some()
+        && asked.get("name").and_then(serde_json::Value::as_str) == Some(direct::SAVE);
+    let rest = saved
+        .then(|| asked.pointer("/args/rest").cloned())
+        .flatten()
+        .and_then(|rest| serde_json::from_value(rest).ok())
+        .unwrap_or_default();
     Some(Answer {
         script: format!("window.__malaktData({id}, {reply});"),
         wrote,
+        rest,
     })
 }
 
@@ -1317,6 +1326,30 @@ mod tests {
         );
         assert!(store.undo().unwrap());
         assert_eq!(store.artifact(&made.id).unwrap().body, written);
+    }
+
+    #[test]
+    fn only_a_save_that_went_through_hands_back_the_writing_it_did_not_send() {
+        let mut store = Store::open_in_memory().unwrap();
+        let made = store
+            .create_artifact(None, "q7xk2mvp", Kind::Markdown, "名前はまだ無い。\n")
+            .unwrap();
+        let edit = format!("{}{}", page_url(&made.id), &direct::EDIT_PATH[1..]);
+        let gone =
+            serde_json::json!({"id": "w3n8c5rd", "nth": 0, "at": 7, "html": "<p>どこで</p>"});
+        let blocks = serde_json::json!([{"html": "<p>吾輩は猫である。</p>"}]);
+        let part = serde_json::json!({"id": made.id, "at": made.updated_at, "blocks": blocks});
+        let asked = serde_json::json!({"id": 5, "name": direct::SAVE,
+            "args": {"parts": [part], "rest": [gone]}});
+        let mut rest = |from: &str| {
+            answer(&asked.to_string(), from, &mut store, true)
+                .unwrap()
+                .rest
+        };
+        assert!(rest(&page_url(&made.id)).is_empty());
+        let left: malakt_core::direct::Area = serde_json::from_value(gone.clone()).unwrap();
+        assert_eq!(rest(&edit), [left]);
+        assert!(rest(&edit).is_empty());
     }
 
     #[test]

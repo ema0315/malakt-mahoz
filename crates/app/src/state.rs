@@ -3209,7 +3209,7 @@ impl MainView {
             .map(|p| format!("{} {}", p.token_id(), p.name()))
             .collect();
         let mut cache = self.mention_cache.borrow_mut();
-        if cache.0 != ids || cache.1.len() >= 512 {
+        if cache.0 != ids {
             *cache = (ids, HashMap::new());
         }
         if let Some(text) = cache.1.get(body) {
