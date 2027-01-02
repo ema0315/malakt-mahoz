@@ -77,8 +77,8 @@ class Accounts(private val m: Mobile) {
         return kept.token
     }
 
-    private fun keep(account: JSONObject, token: String) =
-        if (m.mirrored) Unit else m.connections.write(prefix + account.text("id"), Connection(account.text("server"), account.text("binding"), token))
+    private fun keep(account: JSONObject, token: String, far: Boolean) =
+        if (far) Unit else m.connections.write(prefix + account.text("id"), Connection(account.text("server"), account.text("binding"), token))
 
     private fun change(about: (String) -> String, block: suspend () -> Unit) {
         m.run {
@@ -142,11 +142,12 @@ class Accounts(private val m: Mobile) {
         send("discover", "provider" to provider, "endpoint" to endpoint, "model" to user, "token" to token).obj("found")
 
     suspend fun add(found: JSONObject, chosen: List<String>, name: String, token: String) {
-        val reply = try { send("add", "found" to "$found", "chosen" to "${wrap(chosen)}", "name" to name, "token" to if (m.mirrored) token else "") }
+        val far = m.mirrored
+        val reply = try { send("add", "found" to "$found", "chosen" to "${wrap(chosen)}", "name" to name, "token" to if (far) token else "") }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error(tr("アカウントを保存できませんでした。{why}", "why" to failure.message.orEmpty())) }
         val id = reply.text("added")
-        try { keep(checkNotNull(find(reply, id)), token) }
+        try { keep(checkNotNull(find(reply, id)), token, far) }
         catch (failure: Exception) {
             val more = runCatching { send("remove", "id" to id) }.exceptionOrNull() ?: throw failure
             error(tr("{first}（追加したアカウントも外せませんでした。{why}）", "first" to failure.message.orEmpty(), "why" to more.message.orEmpty()))
@@ -157,8 +158,9 @@ class Accounts(private val m: Mobile) {
     }
 
     suspend fun reenter(account: JSONObject, token: String) {
+        val far = m.mirrored
         reach("refresh", account, token)
-        keep(account, token)
+        keep(account, token, far)
         m.load()
         sync(account.text("id"))
     }

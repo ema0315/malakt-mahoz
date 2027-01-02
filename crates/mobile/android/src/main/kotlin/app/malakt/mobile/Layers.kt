@@ -202,7 +202,10 @@ class Layers(private val scope: CoroutineScope) {
 
     fun closeMenus() = stack.filterIsInstance<MenuLayer>().forEach(::close)
 
-    fun clear() = stack.toList().forEach(::close)
+    fun clear() {
+        held = emptyList()
+        stack.toList().forEach(::close)
+    }
 
     fun outside(layer: Layer): Boolean {
         if (layer !is DialogLayer) return true
