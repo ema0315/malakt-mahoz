@@ -116,6 +116,10 @@ fn told(session: &Session) -> Value {
 }
 
 fn choose(session: &mut Session, ask: &Value, cx: &mut Context<Session>) -> Result<(), String> {
+    let picked = ["service", "model", "effort", "param"];
+    if picked.iter().all(|key| ask[*key].is_null()) {
+        return Ok(());
+    }
     session.error = None;
     if ask["service"] == ADD {
         session.add_custom(cx);

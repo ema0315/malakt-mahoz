@@ -64,6 +64,7 @@ pub fn chip(
         .pl(GAP / 2.)
         .pr_1p5()
         .rounded_full()
+        .overflow_hidden()
         .bg(if selected {
             theme.selection
         } else {

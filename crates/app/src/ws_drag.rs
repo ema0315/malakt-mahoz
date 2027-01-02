@@ -262,7 +262,13 @@ impl MainView {
             (None, None) => self.ws_rows.at(at),
             _ => None,
         };
+        let waiting = self.ws_drag.as_ref().is_some_and(|d| !d.moved);
         self.drag_ws_to(at, spot, cx);
+        let started = self.ws_drag.as_ref().filter(|d| waiting && d.moved);
+        if let Some(id) = started.map(|d| d.id.clone()) {
+            let carried = self.ws_carried(&id);
+            crate::far_drag::over(None, screen, &carried, window, cx);
+        }
         self.drag_ws_chat(chat, cx);
     }
 

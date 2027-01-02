@@ -7778,6 +7778,7 @@ impl MainView {
                                     .py_2()
                                     .rounded(COMMENT_BUBBLE)
                                     .rounded_tl(px(4.))
+                                    .overflow_hidden()
                                     .bg(theme.foreground.opacity(0.08))
                                     .text_sm()
                                     .text_color(theme.muted_foreground)

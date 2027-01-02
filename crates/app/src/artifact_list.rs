@@ -71,6 +71,7 @@ impl MainView {
         self.artifact_edit = None;
         self.artifact_selected = None;
         self.modal = Modal::Artifacts;
+        self.sidebar_open = false;
         self.load_artifacts(cx);
         self.inputs.artifact_search.update(cx, |s, cx| {
             s.set_value("", window, cx);

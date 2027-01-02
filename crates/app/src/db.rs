@@ -245,6 +245,12 @@ impl Db {
             return;
         }
         if self.unlocked && lock::is_enabled(&self.store).unwrap_or(false) {
+            if let Err(error) = lock::drop_handoff(&mut self.store) {
+                eprintln!(
+                    "{}",
+                    say!("ロックを解除した状態を保存できませんでした: {error}", error)
+                );
+            }
             if let Err(error) = self.gate.keep_use(&mut self.store, self.last_input) {
                 eprintln!(
                     "{}",

@@ -280,8 +280,7 @@ impl Downloads {
                 self.next = self
                     .items
                     .iter()
-                    .map(|i| i.id)
-                    .filter(|id| *id < CHILD_IDS)
+                    .map(|i| i.id % CHILD_IDS)
                     .max()
                     .unwrap_or(0)
                     + 1;
