@@ -22,6 +22,7 @@ import UIKit
 
     func keep(_ account: Record, _ profile: String) throws {
         let secret = account.text("secret")
+        // https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api
         try m.connections.write("github.\(profile)", secret.isEmpty ? nil : Connection("https://api.github.com", account.text("account"), token: secret))
         objectWillChange.send()
     }

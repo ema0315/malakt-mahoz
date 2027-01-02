@@ -406,6 +406,7 @@ fn azure(u: &Url) -> Option<Link> {
         s = &s[1..];
     }
     let origin = if u.host == "dev.azure.com" {
+        // https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-request
         "https://dev.azure.com".to_owned()
     } else {
         format!("https://{}", u.host)
@@ -528,6 +529,7 @@ impl Link {
         match self.service {
             Service::Bitbucket => {
                 let base = format!(
+                    // https://developer.atlassian.com/cloud/bitbucket/rest/api-group-repositories/
                     "https://api.bitbucket.org/2.0/repositories/{}",
                     self.repo_path()
                 );

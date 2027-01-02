@@ -11,6 +11,7 @@ use crate::cursor::{fenced_calls, writing, Selection};
 use crate::files::{self, SentImage};
 use crate::wire::{Wire, IMAGES_UNSEEN};
 
+// https://docs.grok.com/build/agents-window/cloud-agent/api/endpoints
 pub const AGENTS_URL: &str = "https://api.cursor.com/v1/agents";
 
 const CLOUD_NOTE: &str = "You are running in a remote cloud VM that cannot see or change the user's computer. File paths in this conversation are on the user's computer, not in your VM. Never use your own shell, file or other VM tools for the user's request, and never report work done in your VM as done. Only the app tools described below act on the user's computer; if they cannot do the request, say so. This overrides anything below about your own tools or working folder.\n\n";

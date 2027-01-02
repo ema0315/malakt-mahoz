@@ -10,10 +10,12 @@ use serde_json::{json, Value};
 use crate::gauge::Plan;
 use crate::provider::{Provider, Wire};
 
+// https://models.dev/
 pub const PRICES_URL: &str = "https://models.dev/api.json";
 pub const CODEX_PAGE: &str = "https://chatgpt.com/codex/settings/usage";
 pub const CURSOR_PAGE: &str = "https://cursor.com/dashboard?tab=usage";
 pub const GO_PAGE: &str = "https://opencode.ai/console";
+// https://opencode.ai/docs/console/go/
 pub const GO_USAGE_URL: &str = "https://opencode.ai/inference/go/v1/usage";
 pub const CLAUDE_PAGE: &str = "https://claude.ai/settings/usage";
 pub const GROK_PAGE: &str = "https://grok.com/dashboard/usage";

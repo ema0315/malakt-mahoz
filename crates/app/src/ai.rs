@@ -14476,6 +14476,7 @@ fn read_models(
             ("x-api-key", key),
             ("anthropic-version", "2026-10-21".to_owned()),
         ];
+        // https://platform.claude.com/docs/en/api/models/list
         let text = (config.get)("https://api.anthropic.com/v1/models?limit=100", &headers)?;
         let value: Value = serde_json::from_str(&text)
             .map_err(|e| malakt_ai::fault(say!("モデルの一覧を読めませんでした。"), e))?;

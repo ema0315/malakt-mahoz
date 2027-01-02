@@ -19,10 +19,14 @@ pub struct Source {
 impl Source {
     pub fn github() -> Self {
         Self {
+            // https://docs.github.com/en/rest/releases/releases
             latest: "https://api.github.com/repos/ema0315/malakt-mahoz/releases/latest".into(),
+            // https://docs.github.com/en/rest/releases/releases
             releases: "https://api.github.com/repos/ema0315/malakt-mahoz/releases?per_page=100"
                 .into(),
+            // https://docs.github.com/en/rest/commits/commits
             compare: "https://api.github.com/repos/ema0315/malakt-mahoz/compare/".into(),
+            // https://docs.github.com/en/rest/releases/assets
             downloads: "https://github.com/ema0315/malakt-mahoz/releases/download/".into(),
             os: os::version(),
         }

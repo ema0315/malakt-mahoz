@@ -9,8 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub type List = Vec<(String, Option<String>)>;
 
 pub const PC: &str = "acp://pc";
+// https://platform.claude.com/docs/en/api/messages/create
 pub const CLAUDE: &str = "https://api.anthropic.com/v1/messages";
 
+// https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
 pub const API: &str = "https://api.openai.com/v1/chat/completions";
 
 pub fn endpoint(p: Provider) -> String {

@@ -131,6 +131,7 @@ impl Provider {
 
     fn server(self) -> Option<&'static str> {
         match self {
+            // https://www.fastmail.com/help/articles/1500000278342/
             Provider::Fastmail => Some("https://caldav.fastmail.com/"),
             _ => None,
         }

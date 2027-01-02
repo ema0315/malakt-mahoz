@@ -5,13 +5,16 @@ use serde_json::{json, Value};
 
 use crate::usage::Tokens;
 
+// https://developers.openai.com/api/reference/resources/images/methods/generate
 pub const IMAGES_URL: &str = "https://api.openai.com/v1/images/generations";
+// https://developers.openai.com/api/reference/resources/models/methods/list
 const MODELS_URL: &str = "https://api.openai.com/v1/models";
 const MODEL_HEAD: &str = "gpt-image-";
 const TEXT_IN_RATE: f64 = 5.;
 const IMAGE_IN_RATE: f64 = 8.;
 const IMAGE_OUT_RATE: f64 = 30.;
 const STEM_CHARS: usize = 40;
+// https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
 pub const SPEECH_URL: &str = "https://api.openai.com/v1/chat/completions";
 const SPEECH_HEAD: &str = "gpt-audio-";
 const SPEECH_VOICE: &str = "marin";

@@ -81,6 +81,7 @@ fn target(provider: &str, raw: &str) -> Result<String> {
     Ok(match provider {
         "clickup" => clickup::BASE.to_owned(),
         "notion" => notion::BASE.to_owned(),
+        // https://www.fastmail.com/help/articles/1500000278342/
         "fastmail" => "https://caldav.fastmail.com/".to_owned(),
         "slack" => {
             let ids = slack::list_ids(raw)

@@ -108,6 +108,7 @@ impl Link {
 
     pub fn api_request(&self) -> (String, &'static str) {
         let (path, accept) = self.api();
+        // https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api
         (format!("https://api.github.com/{path}"), accept)
     }
 

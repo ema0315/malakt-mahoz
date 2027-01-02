@@ -2,6 +2,7 @@ import Foundation
 import Security
 
 let pcAgent = "acp://pc"
+// https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
 let planEndpoint = "https://api.openai.com/v1/responses"
 
 struct Connection: Equatable {

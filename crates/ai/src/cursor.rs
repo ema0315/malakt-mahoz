@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::chatgpt::GetFn;
 
+// https://docs.grok.com/build/agents-window/cloud-agent/api/endpoints
 pub const MODELS_URL: &str = "https://api.cursor.com/v1/models";
 
 const EFFORT: &str = "effort";

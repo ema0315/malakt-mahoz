@@ -11,6 +11,9 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+// https://developers.openai.com/siwc/website#before-you-begin
+// https://developers.openai.com/siwc/token-sharing-open-source/sign-in
+// https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
 pub const ISSUER: &str = "https://auth.openai.com";
 pub const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
 pub const TOKEN_URL: &str = "https://auth.openai.com/api/accounts/oauth/token";
