@@ -1184,12 +1184,6 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                         items.RemoveValueAtIndex(index)?;
                         items.InsertValueAtIndex(index, &print)?;
                     }
-                    if let Some(title) = crate::browser::translate::page_menu_label(&shown) {
-                        let translate = custom(&HSTRING::from(title), Event::Translate)?;
-                        unsafe { items.InsertValueAtIndex(index + 1, &translate)? };
-                        index += 1;
-                        count += 1;
-                    }
                 }
                 ("openLinkInNewWindow", Some(url)) => {
                     unsafe { items.RemoveValueAtIndex(index)? };
@@ -1546,17 +1540,6 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                 }
                 return false;
             }
-            if hit.context_is_selection() {
-                return false;
-            }
-            let Some(title) = crate::browser::translate::page_menu_label(&shown) else {
-                return false;
-            };
-            let action = webkit2gtk::gio::SimpleAction::new("malakt-translate", None);
-            let send = send.clone();
-            action.connect_activate(move |_, _| send(Event::Translate));
-            menu.append(&ContextMenuItem::new_separator());
-            menu.append(&ContextMenuItem::from_gaction(&action, title, None));
             false
         });
     Ok(())
