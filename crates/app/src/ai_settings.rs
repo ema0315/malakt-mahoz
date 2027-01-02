@@ -160,6 +160,7 @@ pub enum AiRow {
     ClaudeQuota,
     Coordinator,
     ChatGpt,
+    GrokBuild,
     UsageShell,
     Key,
     AutoRun,
@@ -182,12 +183,13 @@ pub enum AiRow {
 }
 
 impl AiRow {
-    pub const ALL: [AiRow; 29] = [
+    pub const ALL: [AiRow; 30] = [
         AiRow::Bots,
         AiRow::Service,
         AiRow::Custom,
         AiRow::Server,
         AiRow::ChatGpt,
+        AiRow::GrokBuild,
         AiRow::UsageShell,
         AiRow::Key,
         AiRow::Model,
@@ -226,6 +228,7 @@ impl AiRow {
             | AiRow::ClaudeQuota
             | AiRow::Coordinator
             | AiRow::ChatGpt
+            | AiRow::GrokBuild
             | AiRow::UsageShell
             | AiRow::Key => AiGroup::Model,
             AiRow::AutoRun
@@ -257,6 +260,7 @@ impl AiRow {
             AiRow::ClaudeQuota => say!("実験的機能を有効にする"),
             AiRow::Coordinator => say!("振り分けのモデル"),
             AiRow::ChatGpt => say!("ChatGPT アカウント"),
+            AiRow::GrokBuild => say!("Grok Build アカウント"),
             AiRow::UsageShell => say!("使用量のシェル"),
             AiRow::Key => say!("API キー"),
             AiRow::AutoRun => say!("オート実行"),
@@ -358,6 +362,7 @@ impl AiRow {
             AiRow::Autonomy => say!("AI 許可 確認 拒否 コマンド 権限"),
             AiRow::ClaudeQuota => say!("AI Claude Code ACP 実験的 使用量"),
             AiRow::ChatGpt => say!("AI ChatGPT OpenAI サインイン ログイン プラン SSO"),
+            AiRow::GrokBuild => say!("AI Grok Build Cursor サインイン ログイン プラン SSO"),
             AiRow::Key => say!("AI キー 鍵"),
             AiRow::Shell => say!("ターミナル シェル"),
             AiRow::AcpShell => say!("AI ACP エージェント ターミナル シェル WSL PowerShell"),
@@ -406,6 +411,7 @@ impl AiRow {
                 | AiRow::ClaudeQuota
                 | AiRow::Key
                 | AiRow::ChatGpt
+                | AiRow::GrokBuild
         )
     }
 
@@ -417,10 +423,14 @@ impl AiRow {
             AiRow::Effort => !pick.effort_choices().is_empty() || !pick.model_controls().is_empty(),
             AiRow::Coordinator => !session.provider.runs_cli(),
             AiRow::ChatGpt => pick.provider == Provider::ChatGpt,
+            AiRow::GrokBuild => pick.provider == Provider::GrokBuild,
             AiRow::UsageShell => pick.on_chatgpt_plan(),
             AiRow::AgentShell => pick.provider.is_agent(),
             AiRow::ClaudeQuota => pick.provider.as_str() == CLAUDE_AGENT,
-            AiRow::Key => pick.provider != Provider::ChatGpt && !pick.provider.is_agent(),
+            AiRow::Key => {
+                !matches!(pick.provider, Provider::ChatGpt | Provider::GrokBuild)
+                    && !pick.provider.is_agent()
+            }
             AiRow::WatchMinutes | AiRow::WatchInstruction => session.watch.enabled,
             AiRow::CatchOs => crate::catch::shared(cx).read(cx).supported,
             AiRow::CatchRecent => !crate::catch::shared(cx).read(cx).recent.is_empty(),
@@ -1179,14 +1189,28 @@ impl AiSettings {
         self.session.update(cx, |s, cx| s.set_local_url(base, cx));
     }
 
-    fn chatgpt_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn account_row(&self, grok: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let session = self.pick.read(cx);
-        let error = session.chatgpt_error.clone();
+        let (error, signing, own) = match grok {
+            true => (&session.grok_error, &session.grok, Source::GrokBuild),
+            false => (&session.chatgpt_error, &session.chatgpt, Source::ChatGpt),
+        };
+        let error = error.clone();
+        let id =
+            move |chatgpt: &'static str, build: &'static str| if grok { build } else { chatgpt };
+        let plan_note = match grok {
+            true => say!("Grok Build のプランを使用中"),
+            false => say!("ChatGPT のプランを使用中"),
+        };
+        let go_on = match grok {
+            true => say!("Grok Build で続ける"),
+            false => say!("ChatGPT で続ける"),
+        };
         let errors = |d: Div| {
             d.children(error.clone().map(|e| {
                 div()
-                    .id("ai-chatgpt-error")
+                    .id(id("ai-chatgpt-error", "ai-grok-error"))
                     .text_xs()
                     .text_color(theme.danger)
                     .child(e)
@@ -1195,18 +1219,18 @@ impl AiSettings {
         };
         if matches!(session.key, KeyState::Unknown) {
             return div()
-                .id("ai-chatgpt-state")
+                .id(id("ai-chatgpt-state", "ai-grok-state"))
                 .text_sm()
                 .text_color(theme.muted_foreground)
                 .child(say!("確認中…"))
                 .test_support()
                 .into_any_element();
         }
-        let body = match (&session.chatgpt, &session.key) {
+        let body = match (signing, &session.key) {
             (ai::ChatGptSignIn::Waiting(_), _) => row()
                 .gap_1()
                 .child(
-                    button("ai-chatgpt-waiting")
+                    button(id("ai-chatgpt-waiting", "ai-grok-waiting"))
                         .label(say!("ブラウザでサインイン中"))
                         .outline()
                         .small()
@@ -1215,23 +1239,23 @@ impl AiSettings {
                         .on_click(|_, _, _| {}),
                 )
                 .child(feel::gloss(
-                    icon_button("ai-chatgpt-cancel", "x", say!("キャンセル")).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.pick.update(cx, |s, cx| s.cancel_chatgpt(cx))
-                        }),
-                    ),
+                    icon_button(
+                        id("ai-chatgpt-cancel", "ai-grok-cancel"),
+                        "x",
+                        say!("キャンセル"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pick.update(cx, |s, cx| match grok {
+                            true => s.cancel_grok(cx),
+                            false => s.cancel_chatgpt(cx),
+                        })
+                    })),
                 )),
-            (
-                chatgpt,
-                KeyState::Present {
-                    masked,
-                    source: Source::ChatGpt,
-                },
-            ) => row()
+            (signing, KeyState::Present { masked, source }) if *source == own => row()
                 .gap_1()
                 .child(
                     row()
-                        .id("ai-chatgpt-state")
+                        .id(id("ai-chatgpt-state", "ai-grok-state"))
                         .gap_2()
                         .pr_1()
                         .child(
@@ -1240,28 +1264,35 @@ impl AiSettings {
                                 .text_color(theme.muted_foreground),
                         )
                         .child(div().text_sm().child(masked.clone()))
-                        .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(say!(
-                                "ChatGPT のプランを使用中"
-                            ))
-                            .build(window, cx)
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(plan_note).build(window, cx)
                         })
                         .test_support(),
                 )
                 .child(feel::gloss(
-                    icon_button("ai-chatgpt-sign-out", "log-out", say!("サインアウト"))
-                        .disabled(matches!(chatgpt, ai::ChatGptSignIn::SigningOut))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.pick.update(cx, |s, cx| s.sign_out_chatgpt(cx));
-                        })),
+                    icon_button(
+                        id("ai-chatgpt-sign-out", "ai-grok-sign-out"),
+                        "log-out",
+                        say!("サインアウト"),
+                    )
+                    .disabled(matches!(signing, ai::ChatGptSignIn::SigningOut))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pick.update(cx, |s, cx| match grok {
+                            true => s.sign_out_grok(cx),
+                            false => s.sign_out_chatgpt(cx),
+                        });
+                    })),
                 )),
             _ => row().child(
-                button("ai-chatgpt-sign-in")
-                    .label(say!("ChatGPT で続ける"))
+                button(id("ai-chatgpt-sign-in", "ai-grok-sign-in"))
+                    .label(go_on)
                     .outline()
                     .small()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.pick.update(cx, |s, cx| s.sign_in_chatgpt(cx));
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pick.update(cx, |s, cx| match grok {
+                            true => s.sign_in_grok(cx),
+                            false => s.sign_in_chatgpt(cx),
+                        });
                     })),
             ),
         };
@@ -1658,7 +1689,8 @@ impl AiSettings {
                     })
                     .into_any_element()
             }
-            AiRow::ChatGpt => self.chatgpt_row(cx),
+            AiRow::ChatGpt => self.account_row(false, cx),
+            AiRow::GrokBuild => self.account_row(true, cx),
             AiRow::Key => {
                 let saved = match &session.key {
                     KeyState::Present { masked, source }
@@ -1685,6 +1717,9 @@ impl AiSettings {
                             say!("環境変数 {name}", name = provider.env_var()).into(),
                         ),
                         Source::ChatGpt => ("circle-user-round", say!("ChatGPT アカウント").into()),
+                        Source::GrokBuild => {
+                            ("circle-user-round", say!("Grok Build アカウント").into())
+                        }
                     };
                     return row()
                         .gap_1()

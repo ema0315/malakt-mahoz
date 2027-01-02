@@ -2178,10 +2178,10 @@ mod tests {
             "PaneKeys" => &[("set_app_options", "pane_keys")],
             "Plugins" => &[("set_plugin_enabled", "enabled")],
             "PluginFolders" => &[("plugin_folder", "path")],
-            "ButtonSize" | "BrowserData" | "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey"
-            | "AiAccount" | "AiCatchRecent" | "Devices" | "Calendar" | "RemindersApp"
-            | "CalDav" | "PhoneAccess" | "Pcs" | "McpKeys" | "McpKeyless" | "McpHttp" | "Keys"
-            | "AiClaudeQuota" => USER_ONLY,
+            "ButtonSize" | "BrowserData" | "AiCustom" | "AiServer" | "AiChatGpt"
+            | "AiGrokBuild" | "AiKey" | "AiAccount" | "AiCatchRecent" | "Devices" | "Calendar"
+            | "RemindersApp" | "CalDav" | "PhoneAccess" | "Pcs" | "McpKeys" | "McpKeyless"
+            | "McpHttp" | "Keys" | "AiClaudeQuota" => USER_ONLY,
             _ => return None,
         })
     }

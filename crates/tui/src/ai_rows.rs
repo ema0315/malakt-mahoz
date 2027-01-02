@@ -218,7 +218,7 @@ pub fn key_state(keychain: &dyn KeyStore, provider: Provider) -> Result<Kept, St
 }
 
 fn takes_a_key(provider: Provider) -> bool {
-    provider != Provider::ChatGpt && !provider.is_agent()
+    !matches!(provider, Provider::ChatGpt | Provider::GrokBuild) && !provider.is_agent()
 }
 
 pub fn fill(

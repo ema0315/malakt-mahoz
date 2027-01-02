@@ -136,6 +136,7 @@ fn start_with(cx: &mut TestAppContext, mut store: Store, bots: (AiBot, AiBot, Ai
     }
     let config = AiConfig {
         cursor: None,
+        sdk: malakt_ai::cursor_sdk::installed_in("q7xk2mvp".into()),
         keys,
         env: Arc::new(|_| None),
         post: Arc::new({

@@ -152,7 +152,7 @@ pub fn billing(provider: Provider, model: &str) -> Billing {
             Billing::Plan(Plan::OpenCode)
         }
         Provider::ChatGpt => Billing::Plan(Plan::ChatGpt),
-        Provider::Cursor => Billing::Plan(Plan::Cursor),
+        Provider::Cursor | Provider::GrokBuild => Billing::Plan(Plan::Cursor),
         Provider::OpenCodeGo => Billing::Plan(Plan::Go),
         provider if provider.as_str() == CODEX_AGENT => Billing::Plan(Plan::Codex),
         provider if provider.as_str() == CLAUDE_AGENT => Billing::Plan(Plan::ClaudeCode),

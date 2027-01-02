@@ -284,3 +284,6 @@ gh でログインしているアカウント	gh 已登入的帳戶
 タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする	任務的 issue 或拉取請求有進展時，AI 會在任務中新增評論
 ほかのアプリの通知を受け取る	接收其他應用程式的通知
 上から順に見て、最初に合ったルールの指示でメイン bot が動く	從上到下匹配，主 bot 按第一條匹配規則的指示行動
+AI Grok Build Cursor サインイン ログイン プラン SSO	AI Grok Build Cursor 登入 套餐 SSO
+Grok Build のプランを使用中	正在使用 Grok Build 套餐
+Grok Build アカウント	Grok Build 帳戶

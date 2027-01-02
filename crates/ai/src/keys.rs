@@ -129,6 +129,7 @@ pub enum Source {
     Env,
     None,
     ChatGpt,
+    GrokBuild,
 }
 
 pub fn lookup(
@@ -148,6 +149,11 @@ pub fn lookup(
         return Ok(crate::chatgpt::Account::load(store)?
             .filter(|account| account.signed_in())
             .map(|account| (account.secret(), Source::ChatGpt)));
+    }
+    if provider == Provider::GrokBuild {
+        return Ok(crate::cursor_sdk::Account::load(store)?
+            .filter(|account| account.signed_in())
+            .map(|account| (account.secret(), Source::GrokBuild)));
     }
     let found = match store.get(provider) {
         Ok(Some(key)) => Ok(Some((key, Source::Keychain))),
@@ -176,6 +182,9 @@ pub fn shown(key: &str, source: Source) -> String {
         Source::ChatGpt => crate::chatgpt::Account::from_secret(key)
             .and_then(|account| account.email)
             .unwrap_or_else(|| "ChatGPT".into()),
+        Source::GrokBuild => crate::cursor_sdk::Account::from_secret(key)
+            .and_then(|account| account.email)
+            .unwrap_or_else(|| "Grok Build".into()),
         _ => masked(key),
     }
 }

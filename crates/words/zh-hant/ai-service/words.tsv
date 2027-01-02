@@ -433,3 +433,12 @@ cursor-agent usage --json か agent-host usage --json	cursor-agent usage --json 
 使用量を設定なしで表示	無需設定即可顯示用量
 AI Claude Code ACP 実験的 使用量	AI Claude Code ACP 實驗 用量
 「実験的機能を有効にする」をオンにすると、設定なしで表示できます。	開啟「啟用實驗性功能」後，無需設定即可顯示。
+Grok Build にサインインしてください	請登入 Grok Build
+Grok Build にサインインし直してください。	請重新登入 Grok Build。
+Grok Build にサインインできませんでした。	無法登入 Grok Build。
+Grok Build のサインイン	Grok Build 登入
+Grok Build が返事をできませんでした。別のモデルかサービスで送ってください。	Grok Build 無法回覆。請改用其他模型或服務傳送。
+Grok Build につながりません。少し待ってから送ってください。	無法連線到 Grok Build。請稍後再傳送。
+Grok Build の SDK を入れられませんでした。	無法安裝 Grok Build 的 SDK。
+Grok Build の SDK を起動できませんでした。	無法啟動 Grok Build 的 SDK。
+Node.js 22.13 以降が必要です。nodejs.org から入れてください。	需要 Node.js 22.13 或更新版本。請從 nodejs.org 安裝。

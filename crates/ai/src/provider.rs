@@ -30,6 +30,7 @@ pub enum Provider {
     OpenCode,
     OpenCodeGo,
     Cursor,
+    GrokBuild,
     Local,
     Compat(&'static Compat),
 }
@@ -342,13 +343,14 @@ impl<'de> serde::Deserialize<'de> for Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 24] = [
+    pub const ALL: [Provider; 25] = [
         Provider::Claude,
         Provider::ChatGpt,
         Provider::OpenAi,
         Provider::OpenCode,
         Provider::OpenCodeGo,
         Provider::Cursor,
+        Provider::GrokBuild,
         Provider::Local,
         Provider::Compat(&Compat::BUILT_IN[0]),
         Provider::Compat(&Compat::BUILT_IN[1]),
@@ -386,7 +388,7 @@ impl Provider {
 
     pub fn access(self) -> Access {
         match self {
-            Provider::ChatGpt => Access::Plan,
+            Provider::ChatGpt | Provider::GrokBuild => Access::Plan,
             Provider::Local => Access::Local,
             provider if provider.is_agent() => Access::Acp,
             _ => Access::Api,
@@ -403,7 +405,7 @@ impl Provider {
     }
 
     pub fn runs_cli(self) -> bool {
-        self == Provider::Cursor || self.is_agent()
+        matches!(self, Provider::Cursor | Provider::GrokBuild) || self.is_agent()
     }
 
     pub fn as_str(self) -> &'static str {
@@ -414,6 +416,7 @@ impl Provider {
             Provider::OpenCode => "opencode",
             Provider::OpenCodeGo => "opencode-go",
             Provider::Cursor => "cursor",
+            Provider::GrokBuild => "grok-build",
             Provider::Local => "local",
             Provider::Compat(compat) => compat.id,
         }
@@ -431,7 +434,7 @@ impl Provider {
             Provider::OpenAi => "ChatGPT",
             Provider::OpenCode => "OpenCode",
             Provider::OpenCodeGo => "OpenCode Go",
-            Provider::Cursor => "Grok Build",
+            Provider::Cursor | Provider::GrokBuild => "Grok Build",
             Provider::Local => say!("ローカル AI"),
             Provider::Compat(compat) => compat.name,
         }
@@ -440,7 +443,7 @@ impl Provider {
     pub fn env_var(self) -> &'static str {
         match self {
             Provider::Claude => "ANTHROPIC_API_KEY",
-            Provider::ChatGpt => "",
+            Provider::ChatGpt | Provider::GrokBuild => "",
             Provider::OpenAi => "OPENAI_API_KEY",
             Provider::OpenCode | Provider::OpenCodeGo => "OPENCODE_API_KEY",
             Provider::Cursor => "CURSOR_API_KEY",
@@ -482,13 +485,13 @@ impl Provider {
                 "claude-haiku-5-5",
                 "gpt-6-luna",
             ],
-            Provider::Cursor | Provider::Local | Provider::Compat(_) => &[],
+            Provider::Cursor | Provider::GrokBuild | Provider::Local | Provider::Compat(_) => &[],
         }
     }
 
     fn presets(self) -> (&'static [&'static str], bool) {
-        let cursor =
-            self == Provider::Cursor || self.compat().is_some_and(|c| c.id == "acp-cursor");
+        let cursor = matches!(self, Provider::Cursor | Provider::GrokBuild)
+            || self.compat().is_some_and(|c| c.id == "acp-cursor");
         match cursor {
             true => (&CURSOR_PRESETS, true),
             false => (self.models(), false),
@@ -534,7 +537,8 @@ impl Provider {
     }
 
     pub fn supports_effort(self) -> bool {
-        self != Provider::Cursor && self.compat().is_none_or(|c| c.shape != Shape::Gemini)
+        !matches!(self, Provider::Cursor | Provider::GrokBuild)
+            && self.compat().is_none_or(|c| c.shape != Shape::Gemini)
     }
 
     pub fn catalog_url(self) -> Option<&'static str> {
@@ -949,6 +953,7 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
             Err(say!("OpenCode の送り先は、モデルの一覧から決めます").into())
         }
         Provider::Cursor => Err(say!("Grok Build は CLI（agent コマンド）で呼び出します").into()),
+        Provider::GrokBuild => Err(say!("Grok Build にサインインしてください").into()),
         Provider::Local => Err(say!("ローカル AI の送り先は、サーバーから決めます").into()),
         Provider::Compat(compat) => {
             if compat.base.is_empty() {
@@ -1533,6 +1538,7 @@ mod tests {
             "openai",
             "opencode-go",
             "cursor",
+            "grok-build",
             "local",
             "gemini",
             "acp-claude",
@@ -1548,6 +1554,11 @@ mod tests {
                 ("openai", Access::Api, "ChatGPT　API".to_owned()),
                 ("opencode-go", Access::Api, "OpenCode Go　API".to_owned()),
                 ("cursor", Access::Api, "Grok Build　API".to_owned()),
+                (
+                    "grok-build",
+                    Access::Plan,
+                    "Grok Build　サブスク".to_owned()
+                ),
                 ("local", Access::Local, "ローカル AI".to_owned()),
                 ("gemini", Access::Api, "Gemini　API".to_owned()),
                 ("acp-claude", Access::Acp, "Claude Code　ACP".to_owned()),

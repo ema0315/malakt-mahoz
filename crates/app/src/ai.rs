@@ -10,6 +10,7 @@ use malakt_ai::ansi;
 use malakt_ai::chatgpt;
 use malakt_ai::check;
 use malakt_ai::cursor_api::{self, Failed};
+use malakt_ai::cursor_sdk;
 use malakt_ai::files::{FilePart, Kind, Shelf};
 use malakt_ai::forge;
 use malakt_ai::github::{self, Link};
@@ -805,6 +806,7 @@ pub fn no_folder(dir: &str) -> String {
 
 pub const UNSENT_NO_KEY: &str = mark!("API キーなし");
 pub const UNSENT_SIGNED_OUT: &str = mark!("ChatGPT にサインインしていません");
+pub const UNSENT_GROK_SIGNED_OUT: &str = mark!("Grok Build にサインインしていません");
 pub const UNSENT_BOT_GONE: &str = mark!("bot が削除されました");
 pub const UNSENT_KEY_FAILED: &str = mark!("API キーの読み込みエラー");
 
@@ -996,6 +998,7 @@ pub struct AiConfig {
     pub post: Arc<PostFn>,
     pub get: Arc<GetFn>,
     pub cursor: Option<Arc<dyn malakt_ai::cursor_api::Web>>,
+    pub sdk: Arc<dyn cursor_sdk::Node>,
     pub probe: Arc<ProbeFn>,
     pub form: Arc<chatgpt::FormFn>,
     pub gh: Arc<dyn Fn(&Link) -> Spec + Send + Sync>,
@@ -1060,6 +1063,10 @@ pub fn files_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("ai-files"))
 }
 
+pub fn grok_dir() -> PathBuf {
+    files_dir().with_file_name("grok-build")
+}
+
 impl Default for AiConfig {
     fn default() -> Self {
         Self {
@@ -1068,6 +1075,7 @@ impl Default for AiConfig {
             post: Arc::new(malakt_ai::http::post_json_with),
             get: Arc::new(malakt_ai::http::get_text),
             cursor: Some(cursor_api::over_http()),
+            sdk: cursor_sdk::installed_in(grok_dir()),
             probe: Arc::new(malakt_ai::http::probe),
             form: Arc::new(malakt_ai::http::post_form),
             gh: Arc::new(Link::gh),
@@ -1395,6 +1403,8 @@ pub struct Session {
     pub key: KeyState,
     pub chatgpt: ChatGptSignIn,
     pub chatgpt_error: Option<SharedString>,
+    pub grok: ChatGptSignIn,
+    pub grok_error: Option<SharedString>,
     github: GithubAccount,
     github_read: u64,
     github_known: u64,
@@ -2222,6 +2232,10 @@ impl Session {
         (self.config.keys.clone(), self.config.env.clone())
     }
 
+    pub(crate) fn sdk(&self) -> Arc<dyn cursor_sdk::Node> {
+        self.config.sdk.clone()
+    }
+
     pub(crate) fn agent_search(&self) -> Arc<AgentsFn> {
         self.config.agents.clone()
     }
@@ -2400,6 +2414,8 @@ impl Session {
             key: KeyState::Unknown,
             chatgpt: ChatGptSignIn::Idle,
             chatgpt_error: None,
+            grok: ChatGptSignIn::Idle,
+            grok_error: None,
             github: GithubAccount::Unknown,
             github_read: 0,
             github_known: 0,
@@ -8837,7 +8853,7 @@ impl Session {
             }
             return;
         }
-        if provider == Provider::Cursor {
+        if matches!(provider, Provider::Cursor | Provider::GrokBuild) {
             if matches!(self.key, KeyState::Present { .. }) && !self.catalog_fresh {
                 self.fetch_models(cx);
             }
@@ -9037,7 +9053,7 @@ impl Session {
     }
 
     pub fn cursor_entry(&self, model: &str) -> Option<&malakt_ai::cursor::Entry> {
-        let Some((Provider::Cursor, catalog)) = &self.catalog else {
+        let Some((Provider::Cursor | Provider::GrokBuild, catalog)) = &self.catalog else {
             return None;
         };
         catalog
@@ -9061,7 +9077,7 @@ impl Session {
         if self.provider == Provider::ChatGpt {
             return speed::controls(self.model());
         }
-        if self.provider != Provider::Cursor {
+        if !matches!(self.provider, Provider::Cursor | Provider::GrokBuild) {
             return Vec::new();
         }
         self.cursor_entry(self.model())
@@ -9336,7 +9352,9 @@ impl Session {
     }
 
     pub(crate) fn settling(&self) -> bool {
-        matches!(self.chatgpt, ChatGptSignIn::SigningOut)
+        [&self.chatgpt, &self.grok]
+            .iter()
+            .any(|sign_in| matches!(sign_in, ChatGptSignIn::SigningOut))
             || self.github_reading()
             || self.local_searching
     }
@@ -9485,6 +9503,86 @@ impl Session {
                 this.chatgpt_error = result.err().map(Into::into);
                 this.read_keyed(cx);
                 if this.provider == Provider::ChatGpt {
+                    this.refresh_key(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn sign_in_grok(&mut self, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::SignInGrok) {
+            return;
+        }
+        if !matches!(self.grok, ChatGptSignIn::Idle) {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.grok = ChatGptSignIn::Waiting(cancel.clone());
+        self.grok_error = None;
+        let (keys, node) = (self.config.keys.clone(), self.config.sdk.clone());
+        let (opened, opens) = async_channel::bounded::<String>(1);
+        let signing = cx.background_executor().spawn(async move {
+            cursor_sdk::sign_in(&*node, &*keys, &cancel, &mut |url| {
+                let _only_the_first_page_is_opened = opened.try_send(url.to_owned());
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(url) = opens.recv().await {
+                cx.update(|cx| cx.open_url(&url));
+            }
+            let result = signing.await;
+            let _ = this.update(cx, |this, cx| {
+                this.grok = ChatGptSignIn::Idle;
+                match result {
+                    Ok(_) => {
+                        this.grok_error = None;
+                        this.read_keyed(cx);
+                        if this.provider == Provider::GrokBuild {
+                            this.refresh_key(cx);
+                        }
+                    }
+                    Err(Failed::Stopped) => {}
+                    Err(why) => this.grok_error = Some(why.why().into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn cancel_grok(&mut self, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::CancelGrok) {
+            return;
+        }
+        if let ChatGptSignIn::Waiting(cancel) = &self.grok {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn sign_out_grok(&mut self, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::SignOutGrok) {
+            return;
+        }
+        if !matches!(self.grok, ChatGptSignIn::Idle) {
+            return;
+        }
+        self.grok = ChatGptSignIn::SigningOut;
+        self.grok_error = None;
+        let keys = self.config.keys.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { cursor_sdk::sign_out(&*keys) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.grok = ChatGptSignIn::Idle;
+                this.grok_error = result.err().map(Into::into);
+                this.read_keyed(cx);
+                if this.provider == Provider::GrokBuild {
                     this.refresh_key(cx);
                 }
                 cx.notify();
@@ -10575,6 +10673,9 @@ impl Session {
         self.refuses(text, cx).or(match self.key {
             KeyState::Missing if self.provider == Provider::ChatGpt => {
                 Some(tell(UNSENT_SIGNED_OUT))
+            }
+            KeyState::Missing if self.provider == Provider::GrokBuild => {
+                Some(tell(UNSENT_GROK_SIGNED_OUT))
             }
             KeyState::Missing if self.provider.needs_key() => Some(tell(UNSENT_NO_KEY)),
             KeyState::Failed(_) => Some(tell(UNSENT_KEY_FAILED)),
@@ -12370,6 +12471,23 @@ impl Session {
             work,
             remembers,
         } = ask;
+        if let Cli::Grok = cli {
+            let asked = CursorAsk {
+                key,
+                model,
+                prompt: &prompt,
+                keep: keep.as_ref(),
+            };
+            let value = Self::ask_grok(this, config, asked, writing, cx)
+                .await
+                .map_err(Failed::why)?;
+            if let crate::usage::Billing::Plan(plan) =
+                crate::usage::billing(Provider::GrokBuild, model)
+            {
+                cx.update(|cx| crate::usage::used(plan, cx));
+            }
+            return Ok(value);
+        }
         if let (Cli::Cursor, Some(web)) = (cli, config.cursor.clone()) {
             if key.is_empty() {
                 return Err(say!("Grok Build の API キーを「設定」に入れてください。").into());
@@ -12392,7 +12510,7 @@ impl Session {
         }
         let (agent, need) = match cli {
             Cli::Acp(_, compat) => (true, side::Need::agent(compat.id, compat.base)),
-            Cli::Cursor => (false, side::Need::cursor(!key.is_empty())),
+            Cli::Cursor | Cli::Grok => (false, side::Need::cursor(!key.is_empty())),
         };
         let (around, held, spare) = this
             .update(cx, |s, cx| {
@@ -12403,7 +12521,7 @@ impl Session {
             .map_err(|_| say!("チャットが閉じられました").to_owned())?;
         let (asked, looked) = (work.clone(), around.clone());
         let ready: fn(&Shell, &side::Need) -> bool = match cli {
-            Cli::Cursor => side::cursor_ready,
+            Cli::Cursor | Cli::Grok => side::cursor_ready,
             Cli::Acp(..) => side::ready,
         };
         let (mut seat, again) = cx
@@ -12453,7 +12571,7 @@ impl Session {
                             }
                         })?,
                 ),
-                Cli::Cursor => (
+                Cli::Cursor | Cli::Grok => (
                     Provider::Cursor,
                     Self::ask_cursor(this, config, &seat, ask, cx).await?,
                 ),
@@ -12773,6 +12891,140 @@ impl Session {
             }
         }
         answering.await
+    }
+
+    async fn ask_grok(
+        this: &Live,
+        config: &AiConfig,
+        ask: CursorAsk<'_>,
+        mut writing: Option<&mut Writing>,
+        cx: &mut AsyncApp,
+    ) -> Result<Value, Failed> {
+        let CursorAsk {
+            key,
+            model,
+            prompt,
+            keep,
+        } = ask;
+        let account = cursor_sdk::Account::from_secret(key)
+            .ok_or_else(|| Failed::Refused(say!("Grok Build にサインインしてください").into()))?;
+        Self::load_grok_models(this, config, &account, cx)
+            .await
+            .map_err(Failed::Refused)?;
+        let selection = this
+            .update(cx, |s, _| s.cursor_selection(model))
+            .map_err(|e| Failed::Broke(gone(e)))?;
+        let chosen = malakt_ai::cursor::cli_model(&selection);
+        let worker = malakt_ai::talk::is_worker_prompt(prompt);
+        let held = keep.and_then(|keep| {
+            let now = cx.background_executor().now();
+            let mut kept = keep.lock();
+            if !worker {
+                kept.close_workers(&keep.chat);
+            }
+            kept.cursors.take(&keep.chat, now, |held| {
+                held.program == GROK_SDK
+                    && held.model == chosen
+                    && held.key == key
+                    && held.talked.follow(prompt).is_some()
+            })
+        });
+        let follow = held.as_ref().and_then(|held| {
+            let more = held.talked.follow(prompt)?;
+            Some((held.id.as_str(), more.to_owned()))
+        });
+        let mut done = None;
+        if let Some((agent, more)) = follow {
+            let ask = (more, Some(agent.to_owned()));
+            let writing = writing.as_deref_mut();
+            match Self::run_grok(config, &account, &selection, ask, writing, cx).await {
+                Ok(answered) => done = Some(answered),
+                Err(Failed::Refused(_)) => {}
+                Err(failed) => return Err(failed),
+            }
+        }
+        let done = match done {
+            Some(done) => done,
+            None => {
+                let ask = (prompt.to_owned(), None);
+                Self::run_grok(config, &account, &selection, ask, writing, cx).await?
+            }
+        };
+        if let Some(keep) = keep {
+            let executor = cx.background_executor();
+            let cursor = kept::Cursor {
+                program: GROK_SDK.to_owned(),
+                model: chosen,
+                key: key.to_owned(),
+                id: done.agent.clone(),
+                talked: Talked::new(prompt.to_owned(), done.result.clone()),
+                worker,
+            };
+            keep.lock().cursors.put(&keep.chat, executor.now(), cursor);
+            keep.sweep_later(executor);
+        }
+        cursor_api::response(&done).map_err(Failed::Broke)
+    }
+
+    async fn run_grok(
+        config: &AiConfig,
+        account: &cursor_sdk::Account,
+        selection: &malakt_ai::cursor::Selection,
+        (prompt, agent): (String, Option<String>),
+        mut writing: Option<&mut Writing>,
+        cx: &mut AsyncApp,
+    ) -> Result<cursor_api::Done, Failed> {
+        let (node, account, selection) = (config.sdk.clone(), account.clone(), selection.clone());
+        let stopped = StopOnDrop(Arc::new(AtomicBool::new(false)));
+        let flag = stopped.0.clone();
+        let (said, says) = async_channel::unbounded::<String>();
+        let answering = cx.background_executor().spawn(async move {
+            let ask = cursor_sdk::Ask {
+                account: &account,
+                model: &selection,
+                prompt: &prompt,
+                agent: agent.as_deref(),
+            };
+            cursor_sdk::answer(&*node, &grok_dir(), &ask, &flag, &|text| {
+                let _only_the_newest_text_matters = said.try_send(text.to_owned());
+            })
+        });
+        while let Ok(text) = says.recv().await {
+            if let Some(writing) = writing.as_deref_mut() {
+                writing.show(&text);
+            }
+        }
+        answering.await
+    }
+
+    async fn load_grok_models(
+        this: &Live,
+        config: &AiConfig,
+        account: &cursor_sdk::Account,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let loaded = this
+            .update(cx, |s, _| {
+                matches!(&s.catalog, Some((Provider::GrokBuild, _)))
+            })
+            .map_err(gone)?;
+        if loaded {
+            return Ok(());
+        }
+        let (node, account) = (config.sdk.clone(), account.clone());
+        let catalog = cx
+            .background_executor()
+            .spawn(async move { cursor_sdk::catalog(&*node, &account) })
+            .await
+            .map_err(|e| say!("Grok Build のモデルの一覧を取得できませんでした。{e}", e))?;
+        let catalog = Arc::new(
+            catalog
+                .into_iter()
+                .map(malakt_ai::cursor::catalog_model)
+                .collect::<Vec<_>>(),
+        );
+        this.update(cx, |s, _| s.catalog = Some((Provider::GrokBuild, catalog)))
+            .map_err(gone)
     }
 
     async fn load_cursor_models(
@@ -14209,26 +14461,32 @@ impl Session {
 enum Cli {
     Acp(Provider, &'static Compat),
     Cursor,
+    Grok,
 }
 
 impl Cli {
     fn of(provider: Provider) -> Option<Self> {
         match provider.compat().filter(|c| c.is_agent()) {
             Some(compat) => Some(Self::Acp(provider, compat)),
-            None => (provider == Provider::Cursor).then_some(Self::Cursor),
+            None => match provider {
+                Provider::Cursor => Some(Self::Cursor),
+                Provider::GrokBuild => Some(Self::Grok),
+                _ => None,
+            },
         }
     }
 
     fn no_prompt(self) -> String {
         let name = match self {
             Self::Acp(_, compat) => compat.name,
-            Self::Cursor => "Grok Build",
+            Self::Cursor | Self::Grok => "Grok Build",
         };
         say!("{name} に渡す文章を作れませんでした", name)
     }
 }
 
 const CURSOR_API: &str = "api";
+const GROK_SDK: &str = "sdk";
 
 struct CursorAsk<'a> {
     key: &'a str,
@@ -14237,7 +14495,7 @@ struct CursorAsk<'a> {
     keep: Option<&'a kept::Keep>,
 }
 
-struct StopOnDrop(Arc<AtomicBool>);
+pub(crate) struct StopOnDrop(pub(crate) Arc<AtomicBool>);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
@@ -14517,6 +14775,21 @@ fn read_models(
     config: &AiConfig,
     provider: Provider,
 ) -> Result<(NamedModels, Option<Vec<CatalogModel>>), String> {
+    if provider == Provider::GrokBuild {
+        let account = cursor_sdk::Account::load(&*config.keys)?
+            .filter(cursor_sdk::Account::signed_in)
+            .ok_or(say!("Grok Build にサインインしてください"))?;
+        let entries = cursor_sdk::catalog(&*config.sdk, &account)?;
+        let models = entries
+            .iter()
+            .map(|e| (e.id.clone(), Some(e.label.clone())))
+            .collect::<Vec<_>>();
+        let catalog = entries
+            .into_iter()
+            .map(malakt_ai::cursor::catalog_model)
+            .collect::<Vec<_>>();
+        return Ok::<_, String>((models, Some(catalog)));
+    }
     if provider == Provider::Cursor {
         let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
             .ok_or(say!("API キーが設定されていません"))?;

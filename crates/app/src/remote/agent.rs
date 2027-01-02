@@ -1,9 +1,12 @@
 use malakt_words::{mark, say, tell};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use gpui_kit::*;
 use malakt_ai::cursor::{self, Control};
+use malakt_ai::cursor_sdk;
 use malakt_ai::provider::{CatalogModel, Compat};
 use malakt_ai::shell::{self, Follow};
 use malakt_ai::side;
@@ -109,6 +112,45 @@ fn listed(models: &[CatalogModel]) -> Value {
     })
 }
 
+fn grok_listed(catalog: &[cursor::Entry]) -> Value {
+    let rows: Vec<Value> = catalog
+        .iter()
+        .map(|entry| {
+            let values = cursor::chosen(entry, None);
+            let knobs: Vec<Value> = cursor::controls(entry)
+                .iter()
+                .map(|control| {
+                    let value = cursor::param_value(&values, &control.id).unwrap_or_default();
+                    knob(control, value, Some(value))
+                })
+                .collect();
+            let mut row = json!({"id": entry.id, "name": entry.label});
+            if !knobs.is_empty() {
+                row["controls"] = json!(knobs);
+            }
+            row
+        })
+        .collect();
+    json!({"models": rows, "current": "", "efforts": [], "controls": []})
+}
+
+fn grok_selection(
+    catalog: &[cursor::Entry],
+    model: &str,
+    settings: &[(String, String)],
+) -> Option<cursor::Selection> {
+    let entry = catalog
+        .iter()
+        .find(|entry| entry.id == model)
+        .or_else(|| catalog.first())?;
+    let mut params = cursor::chosen(entry, None);
+    for (id, value) in settings {
+        params.retain(|param| &param.id != id);
+        params.push(cursor::Param::new(id, value));
+    }
+    Some(cursor::api_selection(entry, &params, &[]))
+}
+
 fn kept(shelf: &malakt_ai::files::Shelf, name: &str, data: Vec<u8>) -> Result<String, String> {
     let part = shelf.put(name, data)?;
     let path = part.path.to_string_lossy().into_owned();
@@ -176,6 +218,9 @@ impl Remote {
             return self.finds(&key, &text("shell"), cx);
         }
         let wanted = text("agent");
+        if wanted == Provider::GrokBuild.as_str() {
+            return self.grok(&key, &ask, cx);
+        }
         let Some((provider, compat)) = answering(&wanted, cx) else {
             self.finish(&key, Err(tell(NO_SUCH).into()));
             return;
@@ -210,6 +255,59 @@ impl Remote {
             });
         });
         self.waits_for(&key, task);
+    }
+
+    fn grok(&mut self, key: &Key, ask: &Value, cx: &mut Context<Self>) {
+        let prompt = ask["prompt"]
+            .as_str()
+            .map(|prompt| carried(prompt, &ask["files"]));
+        let prompt = match prompt.transpose() {
+            Ok(prompt) => prompt,
+            Err(why) => return self.finish(key, Err(why)),
+        };
+        let model = ask["model"].as_str().unwrap_or_default().to_owned();
+        let chosen = settings(&ask["settings"]);
+        let (keys, _) = ai::shared(cx).read(cx).key_config();
+        let node = ai::shared(cx).read(cx).sdk();
+        let stopped = ai::StopOnDrop(Arc::new(AtomicBool::new(false)));
+        let flag = stopped.0.clone();
+        let (said, says) = async_channel::unbounded::<String>();
+        let working = cx.background_executor().spawn(async move {
+            let account = cursor_sdk::Account::load(&*keys)?
+                .filter(cursor_sdk::Account::signed_in)
+                .ok_or_else(|| tell(ai::UNSENT_GROK_SIGNED_OUT).to_string())?;
+            let catalog = cursor_sdk::catalog(&*node, &account)?;
+            let Some(prompt) = prompt else {
+                return Ok(grok_listed(&catalog));
+            };
+            let selection = grok_selection(&catalog, &model, &chosen)
+                .ok_or_else(|| say!("Grok Build のモデルがありません").to_string())?;
+            let asked = cursor_sdk::Ask {
+                account: &account,
+                model: &selection,
+                prompt: &prompt,
+                agent: None,
+            };
+            let done = cursor_sdk::answer(&*node, &ai::grok_dir(), &asked, &flag, &|text| {
+                let _only_the_newest_text_matters = said.try_send(text.to_owned());
+            })
+            .map_err(malakt_ai::cursor_api::Failed::why)?;
+            Ok(json!({"text": done.result}))
+        });
+        let at = key.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let _stops_node_when_dropped = stopped;
+            while let Ok(mut text) = says.recv().await {
+                while let Ok(later) = says.try_recv() {
+                    text = later;
+                }
+                let _ = this.update(cx, |this, _| this.tells(&at, &text));
+                cx.background_executor().timer(EVERY).await;
+            }
+            let done = working.await;
+            let _ = this.update(cx, |this, _| this.finish(&at, done));
+        });
+        self.waits_for(key, task);
     }
 
     fn finds(&mut self, key: &Key, shell: &str, cx: &mut Context<Self>) {

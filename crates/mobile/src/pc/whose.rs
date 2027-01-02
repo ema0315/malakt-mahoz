@@ -39,18 +39,19 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         | "People" | "McpKeys" | "McpKeyless" | "CalDav" | "McpHttp" | "Plugins" | "TabsBeside" => {
             Whose::Pc
         }
-        "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey" | "AiAgentShell" | "AiCoordinator"
-        | "AiShell" | "AiAcpShell" | "AiAccount" | "AiUsageShell" | "AiClaudeQuota"
-        | "PaneKeys" => Whose::Live,
+        "AiCustom" | "AiServer" | "AiChatGpt" | "AiGrokBuild" | "AiKey" | "AiAgentShell"
+        | "AiCoordinator" | "AiShell" | "AiAcpShell" | "AiAccount" | "AiUsageShell"
+        | "AiClaudeQuota" | "PaneKeys" => Whose::Live,
         _ if TWINS.iter().any(|(_, twin)| *twin == id) => Whose::Live,
         _ => return None,
     })
 }
 
-const SEATED: [&str; 8] = [
+const SEATED: [&str; 9] = [
     "AiCustom",
     "AiServer",
     "AiChatGpt",
+    "AiGrokBuild",
     "AiUsageShell",
     "AiKey",
     "AiAgentShell",

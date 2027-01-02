@@ -38,7 +38,7 @@ fn service_of(provider: Provider) -> Option<&'static str> {
             "mistral" => "mistral",
             _ => return None,
         },
-        Provider::Cursor | Provider::Local => return None,
+        Provider::Cursor | Provider::GrokBuild | Provider::Local => return None,
     })
 }
 

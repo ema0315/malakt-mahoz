@@ -231,6 +231,9 @@ pub enum Cmd {
     },
     SignInChatgpt,
     SignOutChatgpt,
+    SignInGrok,
+    CancelGrok,
+    SignOutGrok,
     Stop,
     SuggestIcon {
         workspace: String,
@@ -421,6 +424,7 @@ macro_rules! plain_fields {
             seats,
             key,
             chatgpt_error,
+            grok_error,
             github,
             github_read,
             listed,
@@ -694,6 +698,15 @@ impl ipc::Shared for Session {
         );
         put(
             &mut map,
+            "grok",
+            &match self.grok {
+                ChatGptSignIn::Idle => ChatGptShown::Idle,
+                ChatGptSignIn::Waiting(_) => ChatGptShown::Waiting,
+                ChatGptSignIn::SigningOut => ChatGptShown::SigningOut,
+            },
+        );
+        put(
+            &mut map,
             "pending",
             &self.pending.as_ref().map(|p| PendingShown {
                 text: p.text.clone(),
@@ -811,6 +824,13 @@ impl ipc::Shared for Session {
         }
         if let Some(chatgpt) = ipc::field::<ChatGptShown>(&fields, "chatgpt") {
             self.chatgpt = match chatgpt {
+                ChatGptShown::Idle => ChatGptSignIn::Idle,
+                ChatGptShown::Waiting => ChatGptSignIn::Waiting(Default::default()),
+                ChatGptShown::SigningOut => ChatGptSignIn::SigningOut,
+            };
+        }
+        if let Some(grok) = ipc::field::<ChatGptShown>(&fields, "grok") {
+            self.grok = match grok {
                 ChatGptShown::Idle => ChatGptSignIn::Idle,
                 ChatGptShown::Waiting => ChatGptSignIn::Waiting(Default::default()),
                 ChatGptShown::SigningOut => ChatGptSignIn::SigningOut,
@@ -1039,6 +1059,9 @@ impl ipc::Shared for Session {
             Cmd::SetWidths { chat, shell } => self.set_widths(chat, shell, cx),
             Cmd::SignInChatgpt => self.sign_in_chatgpt(cx),
             Cmd::SignOutChatgpt => self.sign_out_chatgpt(cx),
+            Cmd::SignInGrok => self.sign_in_grok(cx),
+            Cmd::CancelGrok => self.cancel_grok(cx),
+            Cmd::SignOutGrok => self.sign_out_grok(cx),
             Cmd::Stop => self.stop(cx),
             Cmd::SuggestIcon { workspace, name } => self.suggest_icon(workspace, name, cx),
             Cmd::ToggleReaction { ix, emoji } => self.toggle_reaction(ix, &emoji, cx),
