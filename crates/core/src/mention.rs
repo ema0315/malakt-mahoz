@@ -115,7 +115,8 @@ pub fn call(text: &str, name: &str) -> String {
 pub fn matches(query: &str, name: &str) -> bool {
     let name = handle(name).to_lowercase();
     let query = query.to_lowercase();
-    name.starts_with(&query)
+    let kana = |text: &str| text.chars().map(hiragana).collect::<String>();
+    kana(&name).starts_with(&kana(&query))
         || [true, false]
             .into_iter()
             .any(|hepburn| romaji(&name, hepburn).starts_with(&romaji(&query, hepburn)))

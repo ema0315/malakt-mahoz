@@ -1117,11 +1117,17 @@ mod tests {
         let (mut s, ws) = store();
         let rule = weekly_at("2026-11-30", "15:00");
         let r = s
-            .create_routine(Some(&ws), None, "週次", Some(&rule), "2026-11-30 12:00")
+            .create_routine(
+                Some(&ws),
+                None,
+                "名前はまだ無い",
+                Some(&rule),
+                "2026-11-30 12:00",
+            )
             .unwrap();
         assert!(s.run_routine_now(&r.id).is_err());
         assert!(!s.routine_due("2026-11-30 13:00").unwrap());
-        s.update_routine(&r.id, &prompt("書く"), "2026-11-30 12:00")
+        s.update_routine(&r.id, &prompt("吾輩は猫である"), "2026-11-30 12:00")
             .unwrap();
         s.run_routine_now(&r.id).unwrap();
         s.run_routine_now(&r.id).unwrap();
@@ -1149,7 +1155,7 @@ mod tests {
             .unwrap();
         assert_eq!(s.claim_routine("2026-11-30 15:00").unwrap(), None);
         assert_eq!(s.routine(&empty.id).unwrap().next_at, "2026-12-07 15:00");
-        s.update_routine(&empty.id, &prompt("書く"), "2026-11-30 15:01")
+        s.update_routine(&empty.id, &prompt("吾輩は猫である"), "2026-11-30 15:01")
             .unwrap();
         let off = RoutinePatch {
             enabled: Some(false),
@@ -1174,9 +1180,15 @@ mod tests {
         let rule = weekly_at("2026-11-30", "15:00");
         s.undo_mark().unwrap();
         let r = s
-            .create_routine(Some(&ws), None, "週次", Some(&rule), "2026-11-30 12:00")
+            .create_routine(
+                Some(&ws),
+                None,
+                "名前はまだ無い",
+                Some(&rule),
+                "2026-11-30 12:00",
+            )
             .unwrap();
-        s.update_routine(&r.id, &prompt("書く"), "2026-11-30 12:00")
+        s.update_routine(&r.id, &prompt("吾輩は猫である"), "2026-11-30 12:00")
             .unwrap();
         s.undo_mark().unwrap();
         assert!(s.claim_routine("2026-11-30 15:00").unwrap().is_some());
@@ -1260,9 +1272,15 @@ mod tests {
         let (mut s, ws) = store();
         let rule = weekly_at("2026-11-30", "15:00");
         let r = s
-            .create_routine(Some(&ws), None, "週次", Some(&rule), "2026-11-30 12:00")
+            .create_routine(
+                Some(&ws),
+                None,
+                "名前はまだ無い",
+                Some(&rule),
+                "2026-11-30 12:00",
+            )
             .unwrap();
-        s.update_routine(&r.id, &prompt("書く"), "2026-11-30 12:00")
+        s.update_routine(&r.id, &prompt("吾輩は猫である"), "2026-11-30 12:00")
             .unwrap();
         let finish = |s: &mut Store| {
             s.finish_due_routine(&r.id, "2026-11-30 15:00", "2026-11-30 15:01")

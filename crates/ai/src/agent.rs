@@ -845,7 +845,7 @@ mod tests {
             program: cli.program().into(),
             session: (resume || cli.names_session()).then(|| ID.to_owned()),
             resume,
-            prompt: "PR #12 を「レビュー」して".into(),
+            prompt: "吾輩は猫である".into(),
             options: " --model sonnet ".into(),
             inner_dir: None,
             reads: Vec::new(),
@@ -1017,7 +1017,7 @@ mod tests {
             let line = format!("claude -p --session-id {ID} --model sonnet");
             assert_eq!(spec.display, line);
             assert_eq!(spec.args.last(), Some(&line));
-            assert_eq!(spec.stdin.as_deref(), Some("PR #12 を「レビュー」して"));
+            assert_eq!(spec.stdin.as_deref(), Some("吾輩は猫である"));
             assert_eq!(spec.env, quiet());
         }
         let agy = spec_of(&bash(), &run(Cli::Agy, false));
@@ -1028,13 +1028,13 @@ mod tests {
         let line: Value = serde_json::from_str(agy.stdin.as_deref().unwrap()).unwrap();
         assert_eq!(
             line,
-            serde_json::json!({"event": "user", "message": {"content": "PR #12 を「レビュー」して"}})
+            serde_json::json!({"event": "user", "message": {"content": "吾輩は猫である"}})
         );
         assert!(agy.stdin.unwrap().ends_with("}\n"));
         assert_eq!(agy.env, Vec::new());
         for cli in [Cli::Cursor, Cli::OpenCode] {
             let cmd = spec_of(&Shell::Cmd, &run(cli, false));
-            assert_eq!(cmd.stdin.as_deref(), Some("PR #12 を「レビュー」して"));
+            assert_eq!(cmd.stdin.as_deref(), Some("吾輩は猫である"));
             assert!(!cmd.args.last().unwrap().contains("PROMPT"), "{cmd:?}");
         }
     }
@@ -1143,7 +1143,7 @@ mod tests {
         assert!(file.path().starts_with(dir.path()));
         assert_eq!(
             std::fs::read_to_string(file.path()).unwrap(),
-            "PR #12 を「レビュー」して"
+            "吾輩は猫である"
         );
         assert!(power.env.contains(&(
             ENV_PROMPT_FILE.to_owned(),
@@ -1160,7 +1160,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(agy.stdin, None);
-        assert!(!agy.env.iter().any(|(_, v)| v.contains("レビュー")));
+        assert!(!agy.env.iter().any(|(_, v)| v.contains("吾輩は猫")));
 
         let wsl = Shell::Wsl {
             distro: "Ubuntu".into(),
