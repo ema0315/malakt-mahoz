@@ -148,8 +148,13 @@ fn cites_url(s: &[u8], i: usize) -> bool {
     let below = String::from_utf8_lossy(&s[i..]);
     let cited = below.lines().find(|line| !is_citation(line));
     own_line
-        && cited
-            .is_some_and(|line| !line.trim_start().starts_with("//") && line.contains("https://"))
+        && cited.is_some_and(|line| {
+            !line.trim_start().starts_with("//") && names_something_external(line)
+        })
+}
+
+fn names_something_external(line: &str) -> bool {
+    line.contains("https://") || line.contains("usage --json")
 }
 
 fn rust(s: &[u8]) -> Vec<usize> {
@@ -530,6 +535,8 @@ fn source_urls_directly_above_an_external_url_are_allowed() {
         "const A: &str = \"https://r5mt28.example\";\n",
         "    // https://q7xk2mvp.example/d\n",
         "    url: \"https://r5mt28.example/e\",\n",
+        "// https://q7xk2mvp.example/f\n",
+        "const U: &str = \"r5mt28 usage --json\";\n",
     );
     assert_eq!(comments(Kind::Rust, text), Vec::<usize>::new());
 }

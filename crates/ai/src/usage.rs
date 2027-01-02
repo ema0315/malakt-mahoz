@@ -12,15 +12,22 @@ use crate::provider::{Provider, Wire};
 
 // https://models.dev/
 pub const PRICES_URL: &str = "https://models.dev/api.json";
+// https://learn.chatgpt.com/docs/pricing
 pub const CODEX_PAGE: &str = "https://chatgpt.com/codex/settings/usage";
 pub const CURSOR_PAGE: &str = "https://cursor.com/dashboard?tab=usage";
+// https://opencode.ai/docs/console/go/
 pub const GO_PAGE: &str = "https://opencode.ai/console";
 // https://opencode.ai/docs/console/go/
 pub const GO_USAGE_URL: &str = "https://opencode.ai/inference/go/v1/usage";
+// https://code.claude.com/docs/en/costs
 pub const CLAUDE_PAGE: &str = "https://claude.ai/settings/usage";
+// https://docs.grok.com/build/agents-window/help/models-and-usage/usage-limits
 pub const GROK_PAGE: &str = "https://grok.com/dashboard/usage";
+// https://antigravity.google/docs/cli/reference/
 pub const AGY_PAGE: &str = "https://antigravity.google";
+// https://antigravity.google/docs/cli/commands/usage/
 pub const AGY_USAGE: &str = "agy usage --json";
+// https://dev.meta.ai/docs/muse-code/auth
 pub const MUSE_PAGE: &str = "https://dev.meta.ai/usage";
 pub const MUSE_USAGE: &str = "muse usage --json";
 const MUSE_WINDOW_MINUTES: i64 = 300;
